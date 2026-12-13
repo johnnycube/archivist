@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -329,5 +331,23 @@ func TestConfigPinsOIDCCallbacks(t *testing.T) {
 		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "PUBLIC_URL") {
 			t.Errorf("PUBLIC_URL=%q: err = %v", bad, err)
 		}
+	}
+}
+
+// The server closes the blob directory to other users of the host when it
+// starts, also one that an earlier version left readable.
+func TestNewBlobsProtectsTheStore(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, "blobs")
+	if err := os.Mkdir(dir, 0o755); err != nil { // the mode v0.1.0 used
+		t.Fatal(err)
+	}
+	newBlobs(config{DataDir: data})
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Errorf("mode %o, want 700", got)
 	}
 }

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 Format: Keep a Changelog. Versioning: Semantic Versioning.
+
+## [Unreleased]
+
+### Fixed
+- `docker-compose.yml` starts again: PostgreSQL is back on 16, as in v0.1.0. Version 19 was only on `main`, refused the volume of an existing installation and ended on a new one as well. If you changed the volume path to run 18 or 19, dump the database with that version first and restore it into 16
+- Every setting of `.env.example` works with `docker compose`. OIDC, session, import and quota settings were ignored there. Look through an existing `.env` before you upgrade: lines without effect so far now count. Needs Docker Compose 2.24 or newer
+- The README's command for moving blobs to S3 started a second server instead
+
+### Security
+- Stored exports and media are readable by the server's user only. Until now every user of the host could read them when the data directory is mounted from it. An existing store is closed when the server starts
+
 ## [0.1.0] - 2026-11-08
 
 First public release.

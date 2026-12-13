@@ -24,6 +24,16 @@ func NewFS(dir string) *FS { return &FS{Dir: dir} }
 
 var _ app.Blobs = (*FS)(nil)
 
+// Protect creates the store's root and closes it to other users of the host.
+// The root's mode alone does that for everything below it, so stores written
+// by v0.1.0, which were readable by everybody, need no walk over their files.
+func (f *FS) Protect() error {
+	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(f.Dir, 0o700) //nolint:gosec // a directory: without the x bit its owner could not open it
+}
+
 func (f *FS) path(userID, key string) string {
 	sum := sha256.Sum256([]byte(key))
 	h := hex.EncodeToString(sum[:])
@@ -55,7 +65,7 @@ func (f *FS) Put(ctx context.Context, userID, key string, r io.Reader) error {
 	if _, err := os.Stat(dst); err == nil {
 		return nil // write-once: first import wins, re-imports never rewrite
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".blob-*")
@@ -70,11 +80,12 @@ func (f *FS) Put(ctx context.Context, userID, key string, r io.Reader) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	// Re-check to narrow the overwrite race, then make the object read-only.
+	// Re-check to narrow the overwrite race, then make the object read-only,
+	// for the owner alone: exports are private.
 	if _, err := os.Stat(dst); err == nil {
 		return nil
 	}
-	if err := os.Chmod(tmp.Name(), 0o444); err != nil {
+	if err := os.Chmod(tmp.Name(), 0o400); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)

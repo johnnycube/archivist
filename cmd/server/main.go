@@ -290,7 +290,13 @@ func newBlobs(cfg config) (app.Blobs, func(ctx context.Context) error) {
 	if cfg.S3.Endpoint == "" {
 		dir := filepath.Join(cfg.DataDir, "blobs")
 		slog.Info("blob store: filesystem (set BLOB_S3_ENDPOINT for S3/MinIO)", "dir", dir)
-		return blob.NewFS(dir), nil
+		store := blob.NewFS(dir)
+		if err := store.Protect(); err != nil {
+			// Not fatal: the directory may belong to another user and still be
+			// writable through its group.
+			slog.Warn("blob store: cannot restrict the directory to this user; others on the host may be able to read exports", "dir", dir, "err", err)
+		}
+		return store, nil
 	}
 	s3, err := blob.NewS3(blob.S3Config{
 		Endpoint:  cfg.S3.Endpoint,
