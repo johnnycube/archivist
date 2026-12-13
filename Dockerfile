@@ -31,7 +31,7 @@ ARG VERSION=docker
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 RUN go build -trimpath -mod=readonly -ldflags "-X main.version=${VERSION}" -o /out/archivist ./cmd/server
 # archivist-blobs moves an existing /data/blobs filesystem store into S3:
-#   docker compose run --rm app /app/archivist-blobs migrate-to-s3 -from /data/blobs
+#   docker compose run --rm --entrypoint /app/archivist-blobs app migrate-to-s3 -from /data/blobs
 RUN go build -trimpath -mod=readonly -o /out/archivist-blobs ./cmd/archivist-blobs
 # The data directory, owned by the runtime user (the runtime stage cannot RUN).
 RUN mkdir -p /out/data

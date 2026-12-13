@@ -8,8 +8,11 @@ services:
   db:
     # Pinned to a minor release so a `pull` never changes the database under you
     # silently; bump deliberately (minor upgrades within 16.x need no dump/restore).
+    # A new major version does not start on an existing volume, and from 18 on the
+    # image wants another mount path: it needs a dump, a restore and upgrade notes
+    # (renovate.json leaves major versions out for that reason).
     # Keep in step with PG_IMAGE in the Makefile.
-    image: postgres:19.0-alpine
+    image: postgres:16.15-alpine
     # Deliberately no `ports:` — the database is reachable only from the
     # compose network. For a local psql use `docker compose exec db psql -U archivist`.
     environment:
@@ -29,17 +32,25 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Every setting of .env.example works from .env. The ones under
+    # `environment` below win over the file. Needs Docker Compose 2.24 or newer.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgres://archivist:archivist@db:5432/archivist?sslmode=disable
       MIGRATE: "1"
       ADDR: ":8080"
       DATA_DIR: /data
+      # deploy/deploy.sh reads these from .env too; the app has no use for them.
+      REGISTRY_TOKEN: ""
+      DOCKER_REGISTRY_GITEA_TOKEN: ""
       # Blob store: the filesystem under /data/blobs (this volume). For an S3
       # object store add deploy/compose.s3.yml, which sets BLOB_S3_*.
       #
-      # The settings below come from .env, so a production setup changes
-      # .env only (README, "Running it for real"). The defaults suit a first
-      # start on http://localhost: plain-HTTP cookies, no proxy in front.
+      # A production setup changes .env only (README, "Running it for real").
+      # The defaults below suit a first start on http://localhost: plain-HTTP
+      # cookies, no proxy in front.
       # Behind an HTTPS reverse proxy set COOKIE_SECURE=1, TRUSTED_PROXIES=1
       # (the number of proxies in front) and PUBLIC_URL.
       COOKIE_SECURE: ${COOKIE_SECURE:-0}

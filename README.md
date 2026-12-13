@@ -21,7 +21,7 @@ PostgreSQL.
 ## Run it
 
 With Docker (or podman) and the published image — `linux/amd64` and
-`linux/arm64`:
+`linux/arm64`. Docker Compose has to be 2.24 or newer:
 
 ```bash
 git clone --branch v0.1.0 https://github.com/johnnycube/archivist && cd archivist
@@ -443,7 +443,7 @@ while it copies:
 BLOB_S3_ENDPOINT=http://s3:9000 BLOB_S3_ACCESS_KEY=… BLOB_S3_SECRET_KEY=… \
   archivist-blobs migrate-to-s3 -from ./data/blobs        # make migrate-blobs
 # in compose:
-docker compose run --rm app /app/archivist-blobs migrate-to-s3 -from /data/blobs
+docker compose run --rm --entrypoint /app/archivist-blobs app migrate-to-s3 -from /data/blobs
 ```
 
 Re-run until it reports `copied 0`, then restart the server with the
