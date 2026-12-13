@@ -1,0 +1,126 @@
+# Site configuration of https://archivist.johanneskueber.com. Build: `hugo --minify` in this directory, check: shared/check.sh.
+
+baseURL: https://archivist.johanneskueber.com/
+locale: en
+title: Archivist
+enableRobotsTXT: true
+enableGitInfo: false
+disableKinds: [taxonomy, term, rss]
+
+# versions:begin (written by shared/versions.py, do not edit)
+defaultContentVersion: v0.1 # the latest release, at the root of the site
+versions:
+  v0.1: { weight: 1 }
+  next: { weight: 1000 }
+# versions:end
+
+outputs:
+  home: [html, llms]
+  section: [html, markdown]
+  page: [html, markdown]
+
+module:
+  # Hextra v0.13.0, commit adf732f8d97cb8e149d4aba232a449d41cd9e38c. Pinned in go.mod and go.sum, vendored in _vendor/,
+  # so a build needs no network.
+  imports:
+    - path: github.com/imfing/hextra
+  mounts:
+    # version-mounts:begin (written by shared/versions.py, do not edit)
+    - { source: content, target: content, files: ["! releases/**", "! versions.md"], sites: { matrix: { versions: [next] } } }
+    - { source: versions/v0.1/content, target: content, sites: { matrix: { versions: [v0.1] } } }
+    - { source: content/versions.md, target: content/versions.md, sites: { matrix: { versions: [v0.1] } } }
+    # version-mounts:end
+    # shared/ is what every docs site has (shared/README.md). The site's own files win over it, so the order matters: of
+    # two mounts Hugo takes the first for layouts and the last for assets.
+    - { source: layouts, target: layouts }
+    - { source: shared/layouts, target: layouts }
+    - { source: shared/assets, target: assets }
+    - { source: assets, target: assets }
+    - { source: static, target: static }
+    - { source: shared/licenses, target: static/licenses }
+    - { source: shared/assets/vendor/flexsearch/LICENSE, target: static/licenses/flexsearch-Apache-2.0.txt }
+    - { source: versions/versions.json, target: data/versions.json }
+    - { source: ../LICENSE, target: static/licenses/LICENSE.txt }
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+  highlight:
+    noClasses: false
+
+menu:
+  main:
+    - { name: Docs, pageRef: /docs, weight: 1 }
+    - { name: Search, weight: 8, params: { type: search } }
+    - { name: GitHub, weight: 9, url: "https://github.com/johnnycube/archivist", params: { icon: github } }
+  footer:
+    - { name: Docs, pageRef: /docs, weight: 1 }
+    - { name: Versions, pageRef: /versions, weight: 2 }
+    - { name: Source on GitHub, url: "https://github.com/johnnycube/archivist", weight: 3 }
+    - { name: Licences, pageRef: /licences, weight: 4 }
+
+params:
+  # Meta description of the home page and the project's description in the structured data: 80 to 160 characters.
+  description: >-
+    Self-hosted archive for the data exports (GDPR takeouts) of your accounts: 14 services, from Google Takeout to
+    WhatsApp and Instagram, on one searchable timeline.
+  repoURL: https://github.com/johnnycube/archivist
+  # The notes of a release, with {version} for 1.2.3; linked from /versions/.
+  releaseURL: https://github.com/johnnycube/archivist/releases/tag/v{version}
+  imprintURL: https://johanneskueber.com/imprint/
+  author: { name: Johannes Küber, url: "https://johanneskueber.com/" }
+
+  seo: # documented in shared/layouts/_partials/docs/seo.html and social-image.html
+    homeTitle: Archivist – self-hosted archive for your data exports
+    type: SoftwareApplication
+    # One or two paragraphs for /llms.txt: what it is, for whom, what it needs. Facts only.
+    summary: |
+      Archivist is a self-hosted, multi-user web application that imports the official data-export ZIPs of 14 services
+      (Reddit, X/Twitter, Instagram, Facebook, Google Takeout, WhatsApp, Telegram, Snapchat, Discord, TikTok, Spotify,
+      LinkedIn, ChatGPT, Claude) and shows their records as events on one timeline with full-text search and filters. The
+      uploaded ZIPs are kept unchanged and can be read again by a later version. It does not connect to the services
+      itself: the user requests each export and uploads the file.
+
+      It is a Go server with an embedded web interface and needs PostgreSQL; a Docker Compose file starts both. Files go to
+      the local disk or to an S3-compatible object store. Logins are local passwords and, optionally, OpenID Connect. Only
+      the Facebook importer was developed against a real export; the other 13 are tested with synthetic exports.
+    software:
+      codeRepository: https://github.com/johnnycube/archivist
+      license: https://spdx.org/licenses/MIT.html
+      applicationCategory: UtilitiesApplication
+      operatingSystem: Linux
+      programmingLanguage: [Go, JavaScript, Svelte]
+      softwareRequirements: PostgreSQL 16, Docker with Compose or Podman
+      isAccessibleForFree: true
+    cardTitle: Archivist, a self-hosted archive for the data exports of your accounts
+    card: { base: og/card.png, font: og/title.ttf, color: "#f2f6fa", x: 80, y: 72, size: 68, width: 1040 }
+
+  navbar:
+    displayTitle: true
+    displayLogo: true
+    logo: { path: favicon.svg, width: 24, height: 24 }
+  page:
+    width: normal
+    contextMenu: { enable: false } # its menu links to outside chat services
+  theme:
+    default: system
+    displayToggle: true
+  footer:
+    enable: true
+    displayCopyright: false
+    displayPoweredBy: false
+    text: Archivist is licensed under the [MIT licence](/licenses/LICENSE.txt).
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch: { version: "0.8.143", js: vendor/flexsearch/flexsearch.bundle.min.js, index: content, tokenize: forward }
+  icons:
+    remote: { enable: false } # would be downloaded during the build
+  externalLinkDecoration: true
+  editURL: { enable: false }
+  displayUpdatedDate: false
+  highlight:
+    copy: { enable: true, display: always }
+  imageZoom: { enable: false }
+  comments: { enable: false }

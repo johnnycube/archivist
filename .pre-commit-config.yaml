@@ -8,13 +8,13 @@ default_stages: [pre-commit]
 fail_fast: false
 
 repos:
-  # Hygiene (prek built-ins, offline). Fixtures and the built UI are excluded:
-  # they must stay byte-exact.
+  # Hygiene (prek built-ins, offline). Fixtures, the built UI and the docs
+  # site's vendored theme are excluded: they must stay byte-exact.
   - repo: builtin
     hooks:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: &generated ^(internal/webui/dist/|.*/testdata/)
+        exclude: &generated ^(internal/webui/dist/|.*/testdata/|site/_vendor/|site/shared/assets/vendor/)
       - id: end-of-file-fixer
         exclude: *generated
       - id: mixed-line-ending
