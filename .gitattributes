@@ -4,3 +4,6 @@
 *.{png,jpg,jpeg,gif,webp,ico,icns,pdf,woff,woff2,ttf,otf,jar,keystore,zip,gz,tgz,7z,mp3,mp4,wav,ogg,so,dylib,dll,exe,bin} binary
 # WhatsApp exports are CRLF on disk; the fixtures must stay byte-exact.
 providers/whatsapp/testdata/**/_chat.txt -text
+# Third-party files of the docs site, byte-exact like upstream
+site/_vendor/** linguist-vendored -text
+site/shared/assets/vendor/** linguist-vendored -text

@@ -25,6 +25,13 @@
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "packageRules": [
     {
+      "description": "Docs site: the theme is vendored and updated together with its overrides",
+      "matchFileNames": [
+        "site/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Go: mise.toml and the Dockerfile's golang image move together (scripts/check-toolchain.sh fails when they differ)",
       "matchDepNames": [
         "go",
