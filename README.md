@@ -12,6 +12,8 @@ PostgreSQL.
 
 ![The timeline of the demo archive: every source on one histogram, filters by category and source, events grouped by day](docs/screenshots/timeline.png)
 
+- Documentation, with a page per service on how to get your export:
+  **[archivist.johanneskueber.com](https://archivist.johanneskueber.com)**.
 - Design and implementation status: [`ARCHITECTURE.md`](./ARCHITECTURE.md). It
   is a design document; its status table says which parts exist.
 - Supported platforms, export formats and verification status:
@@ -68,7 +70,7 @@ Archivist is meant for a single node behind an HTTPS reverse proxy.
 4. **Backups** (below) and **upgrades**: `deploy/deploy.sh <version>` pulls a
    release, restarts and waits until it is ready
    ([Deploying](#deploying-from-the-container-registry)); read the release
-   notes and [`docs/upgrading.md`](./docs/upgrading.md) first.
+   notes and the [upgrade page](https://archivist.johanneskueber.com/docs/upgrade/) first.
 
 ### Backups
 

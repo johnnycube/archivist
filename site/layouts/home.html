@@ -1,0 +1,96 @@
+{{- /*
+  The home page: what Archivist is, then one day as a register. The boxes are the exports, the entries are the events
+  Archivist made of them, both from the front matter of content/_index.md. The filter is checkboxes and CSS, so it works
+  without JavaScript; the script only writes the number of visible events. The sections below are the page's Markdown.
+*/ -}}
+{{ define "main" }}
+  {{- $day := .Params.day -}}
+  {{- $numbers := dict -}}
+  {{- range $i, $box := $day.boxes }}{{ $numbers = merge $numbers (dict $box.id (add $i 1)) }}{{ end -}}
+  <div class="hx:mx-auto hx:flex hextra-max-page-width">
+    {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+    <main id="content" class="av-home">
+      <header class="av-hero">
+        <h1>{{ replace .Params.statement "self-hosted" "<span>self-hosted</span>" | safeHTML }}</h1>
+        <div>
+          <p>{{ .Params.lead }}</p>
+          <p class="av-actions">
+            <a class="av-button" href="{{ partial "docs/link.html" "/docs/getting-started" }}">Get started</a>
+            <a href="{{ partial "docs/link.html" "/docs/sources" }}">What it reads from each service</a>
+          </p>
+        </div>
+      </header>
+
+      <section class="av-day" aria-labelledby="day">
+        <form class="av-finder" id="finder">
+          <h2 id="day">{{ $day.heading }}</h2>
+          <p>{{ $day.intro }}</p>
+          <fieldset>
+            <legend class="av-sr">Show only events from these exports</legend>
+            <ul class="av-shelves" role="list">
+              {{- range $day.boxes }}
+              <li>
+                <label class="av-box" data-box="{{ .id }}">
+                  <input type="checkbox" name="box" value="{{ .id }}" autocomplete="off">
+                  <span class="av-label">
+                    <b><span class="av-number">{{ index $numbers .id }}</span> {{ .name }}</b>
+                    <span>{{ .years }}</span>
+                    <span>{{ .count }} events</span>
+                  </span>
+                  <span class="av-hole" aria-hidden="true"></span>
+                </label>
+              </li>
+              {{- end }}
+              <li class="av-gap"><a href="{{ partial "docs/link.html" "/docs/sources" }}">Seven more it can read</a></li>
+            </ul>
+          </fieldset>
+          <p class="av-found"><span data-found></span><a href="#register">Go to the register</a></p>
+        </form>
+        <div class="av-register" id="register">
+          <div class="av-register-head">
+            <h3>Saturday, 16 September 2023</h3>
+            <p><button type="reset" form="finder" class="av-reset">Show all</button><span data-count="{{ $day.events }}" aria-live="polite">{{ $day.events }} events</span></p>
+          </div>
+          <ol role="list">
+            {{- range $day.entries }}
+            <li data-box="{{ .box }}" data-events="{{ .events | default 1 }}">
+              <time datetime="2023-09-16T{{ .time }}Z">{{ .time }}</time>
+              <div class="av-entry">
+                <p class="av-title">{{ .title }}</p>
+                {{- with .body }}<p>{{ . }}</p>{{ end }}
+                {{- with .picture }}
+                  {{- $image := resources.Get .src }}
+                  <img src="{{ $image.RelPermalink }}" width="{{ $image.Width }}" height="{{ $image.Height }}" alt="{{ .alt }}">
+                {{- end }}
+                <details>
+                  <summary><span class="av-mark"><span class="av-number">{{ index $numbers .box }}</span></span><span class="av-file">{{ replaceRE `([/_])` `$1<wbr>` (htmlEscape .file) | safeHTML }}</span></summary>
+                  <pre tabindex="0"><code>{{ .record }}</code></pre>
+                  <p class="av-kept">Archivist keeps it as <code>{{ .type }}</code>, record <code>{{ .id }}</code></p>
+                </details>
+              </div>
+            </li>
+            {{- end }}
+          </ol>
+          <p class="av-note">Times are UTC. The number is the box, the path is the file inside it.</p>
+        </div>
+      </section>
+
+      <div class="av-notes content">
+        {{- range after 1 (split .Content "<h2") }}<section>{{ printf "<h2%s" . | safeHTML }}</section>{{ end -}}
+      </div>
+    </main>
+  </div>
+  <script>
+    (() => {
+      const day = document.querySelector(".av-day"), form = day.querySelector("form"), count = day.querySelector("[data-count]"), found = day.querySelector("[data-found]");
+      count.dataset.live = "";
+      const write = () => {
+        const on = [...form.querySelectorAll("input:checked")].map((box) => box.value);
+        const shown = [...day.querySelectorAll("li[data-events]")].filter((li) => !on.length || on.includes(li.dataset.box)).reduce((sum, li) => sum + +li.dataset.events, 0);
+        found.textContent = count.textContent = on.length ? `${shown} of ${count.dataset.count} events` : `${shown} events`;
+      };
+      form.addEventListener("change", write);
+      form.addEventListener("reset", () => setTimeout(write));
+    })();
+  </script>
+{{ end }}

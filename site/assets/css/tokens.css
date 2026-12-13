@@ -1,0 +1,55 @@
+/*
+ * The site's palette and corners, light and dark. The shared stylesheets use the --poc-* names and nothing else, so a
+ * change of colour happens here. shared/check.sh compares the accent with the --primary-* values and measures the
+ * contrast of every text. Light is paper in a reading room, dark is the store room: the blues are those of the logo.
+ */
+:root {
+  --poc-page: #fbfcfd; /* behind everything */
+  --poc-inset: #edf1f5; /* set-in blocks, hover */
+  --poc-raised: #f6f8fa; /* buttons on code */
+  --poc-line: #c9d3dd; /* hairlines */
+  --poc-ink: #15202c; /* text */
+  --poc-muted: #4e5d6c; /* captions and labels */
+  --poc-accent: #1f55a8; /* links and the main button */
+  /* The accent as hsl for Hextra, which builds its own scale from it. Hue and saturation are the accent's; the links
+     get 0.9 times this lightness. */
+  --primary-hue: 216.4deg;
+  --primary-saturation: 68.8%;
+  --primary-lightness: 43%;
+  --poc-accent-strong: #163f80; /* the main button under the pointer */
+  --poc-on-accent: #ffffff; /* text on the accent */
+  --poc-focus: #1f55a8; /* the focus outline */
+  --poc-radius: 0.25rem;
+
+  /* the boxes of the home page: grey-blue archive board, steel shelves, paper labels */
+  --av-board: #7f92a5;
+  --av-lid: #8fa1b3;
+  --av-board-edge: #64788c;
+  --av-shelf: #3c4c5c;
+  --av-paper: #ffffff;
+  --av-paper-ink: #15202c;
+  --av-hole: #2a3744;
+}
+.dark {
+  --poc-page: #10161d;
+  --poc-inset: #18212b;
+  --poc-raised: #222e3a;
+  --poc-line: #32404e;
+  --poc-ink: #e3e9ef;
+  --poc-muted: #9dafbf;
+  --poc-accent: #86b4fb;
+  --primary-hue: 216.4deg;
+  --primary-saturation: 93.6%;
+  --primary-lightness: 78%;
+  --poc-accent-strong: #aecdfd;
+  --poc-on-accent: #0b1a30;
+  --poc-focus: #86b4fb;
+
+  --av-board: #42566a;
+  --av-lid: #4d6378;
+  --av-board-edge: #2f3f4f;
+  --av-shelf: #6f8398;
+  --av-paper: #d7dfe6;
+  --av-paper-ink: #15202c;
+  --av-hole: #0c1218;
+}

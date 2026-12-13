@@ -1,0 +1,526 @@
+/* Everything of this site alone: its fonts and its home page. Colours come from tokens.css. */
+@font-face {
+  font-family: Bitter;
+  src: url("/fonts/Bitter.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sometype Mono";
+  src: url("/fonts/SometypeMono.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+:root {
+  --hx-font-sans: Bitter, ui-serif, Georgia, serif;
+  --hx-font-mono: "Sometype Mono", ui-monospace, monospace;
+  --hx-default-font-family: var(--hx-font-sans);
+  --hx-default-mono-font-family: var(--hx-font-mono);
+}
+.content :is(h1, h2, h3) {
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.content img {
+  border: 1px solid var(--poc-line);
+  border-radius: var(--poc-radius);
+}
+
+/* on a phone, words in tables stay whole; a table of names in code needs the breaks to fit */
+.content table:not(:has(td:first-child code)) :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+/* Code in three inks, the theme's own colours are too pale on this background: text, quoted values, and what is not typed */
+:root .content .highlight .chroma span {
+  color: inherit;
+  font-weight: inherit;
+}
+:root .content .highlight .chroma span:is(.s, .s1, .s2, .se, .sb, .sh, .m, .mi, .mf) {
+  color: var(--poc-accent);
+}
+:root .content .highlight .chroma span:is(.c, .c1, .cm, .go, .gp) {
+  color: var(--poc-muted);
+}
+
+/* ---- home: the headline over the page, then the shelves beside the register ---- */
+.av-home {
+  --av-left: 23rem;
+  --av-gap: 3.5rem;
+  width: 100%;
+  min-width: 0;
+  padding: 3rem 1.5rem 4rem;
+}
+.av-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.av-number {
+  font-variant-numeric: lining-nums;
+}
+.av-hero h1 {
+  max-width: 28ch;
+  margin: 0 0 1.25rem;
+  font-size: clamp(1.875rem, 1.2rem + 2.9vw, 3.25rem);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.av-hero h1 span {
+  white-space: nowrap;
+}
+.av-hero p {
+  max-width: 62ch;
+  margin: 0 0 1.25rem;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+.av-hero .av-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  font-size: 1rem;
+}
+.av-actions a:not(.av-button) {
+  color: var(--poc-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.av-button {
+  padding: 0.6rem 1.1rem;
+  border-radius: var(--poc-radius);
+  background: var(--poc-accent);
+  color: var(--poc-on-accent);
+  font-weight: 600;
+}
+.av-button:hover {
+  background: var(--poc-accent-strong);
+}
+
+.av-day {
+  display: grid;
+  gap: 2rem var(--av-gap);
+  margin-top: 3rem;
+}
+.av-day h2,
+.av-notes h2 {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.av-finder > p {
+  margin: 0.75rem 0 1.5rem;
+  color: var(--poc-muted);
+  line-height: 1.55;
+}
+.av-finder fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+/* steel shelves: two boxes on each board */
+.av-shelves {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+  border-inline: 5px solid var(--av-shelf);
+  padding: 0;
+  list-style: none;
+}
+.av-shelves li {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  border-bottom: 7px solid var(--av-shelf);
+  padding: 0.85rem 0.35rem 0;
+}
+.av-shelves li:nth-child(odd) {
+  padding-left: 0.7rem;
+}
+.av-shelves li:nth-child(even) {
+  padding-right: 0.7rem;
+}
+.av-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--av-board-edge);
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+  padding: 1.35rem 0.55rem 0.55rem;
+  background: linear-gradient(var(--av-lid) 0 0.95rem, var(--av-board-edge) 0.95rem calc(0.95rem + 1px), var(--av-board) 0);
+  cursor: pointer;
+  transition: transform 0.14s ease-out;
+}
+.av-box input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+  scroll-margin-block: 5rem; /* clear of the page's head and of .av-found */
+}
+.av-label {
+  display: grid;
+  width: 100%;
+  border-left: 5px solid var(--box);
+  padding: 0.35rem 0.45rem 0.4rem;
+  background: var(--av-paper);
+  color: var(--av-paper-ink);
+  font-size: clamp(0.6875rem, 11cqi, 0.8125rem);
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1.35;
+}
+.av-label b {
+  font-size: clamp(0.75rem, 12.5cqi, 1.0625rem); /* the longest name fits its box at 320 px */
+  letter-spacing: -0.01em;
+  font-weight: 650;
+}
+/* the finger hole one pulls the box out by; filled when its events are shown */
+.av-hole {
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-top: 0.5rem;
+  border-radius: 50%;
+  background: var(--av-hole);
+}
+.av-box:hover {
+  transform: translateY(-2px);
+}
+.av-box:has(:checked) {
+  transform: translateY(-5px);
+}
+.av-box:has(:checked) .av-hole {
+  background: radial-gradient(circle, var(--av-paper) 0 0.2rem, transparent 0.23rem), var(--box);
+  outline: 2px solid var(--av-paper);
+}
+.av-box input:focus-visible {
+  outline: 3px solid var(--poc-focus);
+  outline-offset: 2px;
+}
+.av-gap a {
+  display: block;
+  width: 100%;
+  padding: 1rem 0.5rem;
+  color: var(--poc-accent);
+  font-size: 0.875rem;
+  text-align: center;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+[data-box="google"] { --box: #e53935; }
+[data-box="instagram"] { --box: #e1306c; }
+[data-box="whatsapp"] { --box: #16a394; }
+[data-box="reddit"] { --box: #ff4500; }
+[data-box="spotify"] { --box: #1aa64b; }
+[data-box="chatgpt"] { --box: #7b61c9; }
+[data-box="telegram"] { --box: #1f98d6; }
+
+/* the filter: one ticked box hides every entry, then each ticked box shows its own again */
+.av-day:has(input:checked) li[data-events] { display: none; }
+.av-day:has([value="google"]:checked) li[data-events][data-box="google"],
+.av-day:has([value="instagram"]:checked) li[data-events][data-box="instagram"],
+.av-day:has([value="whatsapp"]:checked) li[data-events][data-box="whatsapp"],
+.av-day:has([value="reddit"]:checked) li[data-events][data-box="reddit"],
+.av-day:has([value="spotify"]:checked) li[data-events][data-box="spotify"],
+.av-day:has([value="chatgpt"]:checked) li[data-events][data-box="chatgpt"],
+.av-day:has([value="telegram"]:checked) li[data-events][data-box="telegram"] { display: grid; }
+
+.av-register {
+  min-width: 0;
+}
+.av-register-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 2px solid var(--poc-ink);
+  padding-bottom: 0.6rem;
+}
+.av-register-head h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+.av-register-head p {
+  display: flex;
+  gap: 0.9rem;
+  margin: 0;
+  color: var(--poc-muted);
+  font-variant-numeric: tabular-nums;
+}
+.av-reset {
+  display: none;
+  color: var(--poc-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+/* it stays until the focus has left it: pressing it would otherwise drop the focus to the top of the page */
+.av-day:has(input:checked) .av-reset,
+.av-reset:focus {
+  display: inline;
+}
+/* with the register below the shelves: what a ticked box found, at the lower edge of the screen */
+.av-found {
+  display: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0;
+  border-bottom: 1px solid var(--poc-line);
+  padding: 0.7rem 0;
+  background: var(--poc-page);
+}
+.av-found a {
+  color: var(--poc-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.av-day:has(input:checked) .av-found {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  justify-content: space-between;
+}
+#register {
+  scroll-margin-top: 5rem;
+}
+/* without JavaScript nobody updates the number, so a filter hides it */
+.av-day:has(input:checked) [data-count]:not([data-live]) {
+  display: none;
+}
+.av-register ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.av-register li {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  gap: 0 0.75rem;
+  border-bottom: 1px solid var(--poc-line);
+  padding: 0.7rem 0;
+}
+.av-register time {
+  color: var(--poc-muted);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.5;
+}
+.av-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 1rem;
+}
+.av-entry > * {
+  grid-column: 1;
+}
+.av-entry > img {
+  grid-area: 1 / 2 / span 3;
+  width: 8.5rem;
+  height: auto;
+  border-radius: 2px;
+}
+.av-entry p {
+  margin: 0;
+  line-height: 1.5;
+}
+.av-entry .av-title {
+  font-weight: 600;
+}
+.av-entry details {
+  grid-column: 1 / -1;
+  margin-top: 0.2rem;
+}
+.av-entry:has(> img) {
+  grid-template-rows: auto auto 1fr;
+}
+.av-entry > img + details:not([open]) {
+  grid-column: 1;
+}
+.av-entry summary {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  width: fit-content;
+  color: var(--poc-muted);
+  font-family: var(--hx-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+.av-entry summary::-webkit-details-marker {
+  display: none;
+}
+.av-mark {
+  flex: none;
+  min-width: 1.35rem;
+  border-left: 5px solid var(--box);
+  padding: 0 0.35rem;
+  background: var(--poc-inset);
+  color: var(--poc-ink);
+  font-weight: 600;
+  text-align: center;
+}
+.av-file {
+  min-width: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--poc-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  overflow-wrap: anywhere;
+}
+.av-entry summary:hover .av-file,
+.av-entry [open] .av-file {
+  color: var(--poc-ink);
+  text-decoration-color: currentColor;
+}
+.av-entry pre {
+  overflow: auto;
+  max-height: 22rem;
+  margin: 0.6rem 0;
+  border-left: 5px solid var(--box);
+  padding: 0.8rem 1rem;
+  background: var(--poc-inset);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+.av-entry .av-kept {
+  color: var(--poc-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.av-kept code {
+  font-size: 0.8125rem;
+}
+.av-note {
+  margin: 0.75rem 0 0;
+  color: var(--poc-muted);
+  font-size: 0.875rem;
+}
+
+.av-notes {
+  display: grid;
+  gap: 3.5rem;
+  margin-top: 4.5rem;
+}
+.av-notes section {
+  min-width: 0;
+}
+.av-notes section > :not(h2) {
+  margin-top: 0.9rem;
+}
+.av-notes .hextra-code-block pre {
+  font-size: 0.8125rem;
+}
+
+@media (min-width: 64rem) {
+  .av-day {
+    grid-template-columns: var(--av-left) minmax(0, 1fr);
+  }
+  .av-finder {
+    position: sticky;
+    top: 5rem;
+    align-self: start;
+  }
+  .av-day:has(input:checked) .av-found {
+    display: none;
+  }
+  .av-notes {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 4.5rem var(--av-gap);
+  }
+  /* the app: its picture, and the text beside it */
+  .av-notes section:first-child {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: auto auto 1fr;
+  }
+  .av-notes section:first-child > h2 {
+    grid-column: 1 / -1;
+  }
+  .av-notes section:first-child > p:has(img) {
+    grid-row: 2 / span 2;
+  }
+  .av-notes section:first-child > p:not(:has(img)) {
+    grid-column: 2;
+  }
+  /* the last one is long: two columns of text */
+  .av-notes section:last-child {
+    grid-column: 1 / -1;
+    columns: 2;
+    column-gap: var(--av-gap);
+  }
+  .av-notes section:last-child > h2 {
+    column-span: all;
+  }
+  .av-notes section:last-child > p {
+    margin: 0;
+    padding-top: 0.9rem; /* a margin would be lost at the top of the second column */
+    break-inside: avoid;
+  }
+}
+@media (min-width: 40rem) and (max-width: 63.99rem) {
+  .av-shelves {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .av-shelves li:nth-child(4n + 2),
+  .av-shelves li:nth-child(4n + 3) {
+    padding-inline: 0.35rem;
+  }
+}
+@media (max-width: 30rem) {
+  .av-home {
+    padding-inline: 1rem;
+  }
+  .av-entry > img {
+    grid-area: auto / 1 / auto / -1;
+    width: 100%;
+    max-width: 16rem;
+    margin: 0.4rem 0;
+  }
+  .av-entry:has(> img) {
+    grid-template-rows: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .av-box {
+    transition: none;
+  }
+}
+/* 320 px. The name and the version picker share one line. */
+@media (max-width: 21.5rem) {
+  .docs-version summary {
+    padding-inline: 0.3rem;
+    font-size: 0.75rem;
+  }
+  /* the links to the page before and after: "Troubleshooting" is wider than the half the theme gives it */
+  main .hx\:border-t > a[title] {
+    max-width: none;
+    font-size: 0.875rem;
+  }
+}
