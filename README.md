@@ -26,7 +26,7 @@ With Docker (or podman) and the published image — `linux/amd64` and
 `linux/arm64`. Docker Compose has to be 2.24 or newer:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/johnnycube/archivist && cd archivist
+git clone --branch v0.1.1 https://github.com/johnnycube/archivist && cd archivist
 cp .env.example .env
 docker compose -f docker-compose.yml -f deploy/compose.registry.yml up -d
 docker compose exec app /app/archivist admin create-user -email you@example.com   # prints a password
@@ -97,7 +97,7 @@ linux/arm64) at **`ghcr.io/johnnycube/archivist`**, with an SBOM and build
 provenance attached, signed keyless with cosign. Verify one before running it:
 
 ```bash
-cosign verify ghcr.io/johnnycube/archivist:0.1.0 \
+cosign verify ghcr.io/johnnycube/archivist:0.1.1 \
   --certificate-identity-regexp '^https://github.com/johnnycube/archivist/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

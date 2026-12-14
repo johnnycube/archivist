@@ -15,8 +15,9 @@ the machine and its backups decide how private the archive is.
   application and tested there, not by PostgreSQL itself (there is no row-level security).
 - The operator of the server. Events are readable in the database, and the original ZIPs and media lie in the file
   store unencrypted. Do not import into a server whose operator you would not let read your messages.
-- Other people with a login on the same machine, if you keep `/data` in a directory of the host. Create it with
-  [`chmod 700`](/docs/storage/#use-a-directory-instead-of-the-volume), so that only the server and root can open it.
+- Whoever is root on the machine or may use Docker there. Other people with a login on it cannot open the files: the
+  server closes the stored files and arriving uploads to them, also if you keep `/data` in a
+  [directory of the host](/docs/storage/#use-a-directory-instead-of-the-volume).
 - Whoever gets a disk or a [backup](/docs/backup/). Use an encrypted disk, and encrypt backups.
 
 An archive contains other people too: the messages your friends sent you, their names and photos. Think about that before

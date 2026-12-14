@@ -10,32 +10,32 @@ Archivist is configured with environment variables, read once at the start. With
 
 ## Which settings reach the container
 
-The Compose file of the release passes these settings from `.env` to the server: `COOKIE_SECURE`, `TRUSTED_PROXIES`,
-`PUBLIC_URL`, `ALLOW_SIGNUP` and `METRICS_TOKEN`. **Any other setting in `.env` has no effect** until you pass it
-yourself. To pass them all, create `compose.local.yml`:
+The Compose file passes all of `.env` to the server. It sets `DATABASE_URL`, `MIGRATE`, `ADDR`, `DATA_DIR` and
+`GOMEMLIMIT` itself, and these win over `.env`. With `deploy/compose.s3.yml` the same holds for the endpoint, the bucket
+and the credentials of the object store.
 
-```yaml
-services:
-  app:
-    env_file: .env
-```
-
-and name it in `.env`:
-
-```ini
-COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
-```
-
-`DATABASE_URL`, `MIGRATE`, `ADDR`, `DATA_DIR` and `GOMEMLIMIT` are written in `docker-compose.yml` and win over `.env`.
-After a change run `docker compose up -d`. This shows what arrived:
+After a change run `docker compose up -d`; a `restart` keeps the old values. This shows what arrived:
 
 ```console
 $ docker compose exec app env | grep MAX_UPLOAD
 MAX_UPLOAD_MB=20000
 ```
 
+Put values with a space, `$`, `#` or `"` in single quotes, values with a `'` in double quotes, and comments on a line of
+their own. Compose replaces `$name` in a value without single quotes, which silently changes a password, and
+`deploy/deploy.sh` runs `.env` as a shell script, which fails at a value with spaces.
+
 Switches take `1` or `true` and `0` or `false`. Durations are written like `90m`, `12h` or `720h`; there is no unit for
 days.
+
+## A Compose file of your own
+
+Changes to the containers themselves, such as another port or a directory for the files, go into `compose.local.yml`
+next to `docker-compose.yml`, so that the files of the release stay as they are. Name it in `.env`:
+
+```ini
+COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
+```
 
 ## Server
 

@@ -47,6 +47,6 @@ The JSON lists memories as download links that expire. Archivist records the tim
 download the picture. Fetch them from Snapchat soon after the export. For that, switch on **Export your Memories** when
 you request your data; as Snapchat describes it, you then download them from the page `index.html` in the ZIP.
 
-If the ZIP itself has pictures and videos, in the folders `memories/` and `chat_media/`, they are stored with the import. Archivist 0.1.0
+If the ZIP itself has pictures and videos, in the folders `memories/` and `chat_media/`, they are stored with the import. Archivist
 does not connect them to the memory or the message they belong to, so the timeline does not show them. Keep your own copy
 of the ZIP if you want to look at them.

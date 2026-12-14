@@ -8,6 +8,8 @@ weight: 10
 To run Archivist you need Docker with the Compose plugin, git, and one data export in a ZIP file. The steps below start
 the published image and PostgreSQL on your own machine, reachable only from there, and take a few minutes.
 
+The Compose plugin has to be version 2.24 or newer; `docker compose version` prints yours.
+
 ## Start the containers
 
 ```sh

@@ -5,6 +5,8 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
 ### Fixed
 - `docker-compose.yml` starts again: PostgreSQL is back on 16, as in v0.1.0. Version 19 was only on `main`, refused the volume of an existing installation and ended on a new one as well. If you changed the volume path to run 18 or 19, dump the database with that version first and restore it into 16
 - Every setting of `.env.example` works with `docker compose`. OIDC, session, import and quota settings were ignored there. Look through an existing `.env` before you upgrade: lines without effect so far now count. Needs Docker Compose 2.24 or newer

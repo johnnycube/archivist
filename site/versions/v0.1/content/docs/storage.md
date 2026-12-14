@@ -28,7 +28,7 @@ sudo chmod 700 /srv/archivist
 ```
 
 Then mount it in `compose.local.yml` and name that file in
-[`COMPOSE_FILE`](/docs/configuration/#which-settings-reach-the-container):
+[`COMPOSE_FILE`](/docs/configuration/#a-compose-file-of-your-own):
 
 ```yaml
 services:
@@ -39,6 +39,10 @@ services:
 
 Do this before the first import. Files that are in the volume already do not move by themselves.
 
+The server closes `blobs/` to everybody but itself at every start, so a backup job or another program on the host can
+read the files only as root or as user 10001. If the server may not change the mode, because `blobs/` belongs to somebody
+else, it starts with a [warning in the log](/docs/troubleshooting/#blob-store-cannot-restrict-the-directory-to-this-user).
+
 ## Disk or object store
 
 The disk is the simpler choice, and the one to back up with fewer steps. An object store makes sense if you have one
@@ -46,15 +50,15 @@ anyway, or if the files do not fit on the machine.
 
 ## Use your own S3 store
 
-Set the endpoint and credentials in `.env`, and pass them to the container with `compose.local.yml` as described under
-[Configuration](/docs/configuration/#which-settings-reach-the-container):
+Set the endpoint and credentials in `.env` and run `docker compose up -d`. If the server has stored files on the disk
+already, [move them](#move-existing-files-to-s3) first, because it reads only the store that is configured.
 
 ```ini
 BLOB_S3_ENDPOINT=https://s3.example.org
 BLOB_S3_BUCKET=archivist
 BLOB_S3_REGION=eu-central-1
-BLOB_S3_ACCESS_KEY=<access key>
-BLOB_S3_SECRET_KEY=<secret key>
+BLOB_S3_ACCESS_KEY=…
+BLOB_S3_SECRET_KEY='…'
 ```
 
 The server tries the credentials at the start and creates the bucket if it is missing.

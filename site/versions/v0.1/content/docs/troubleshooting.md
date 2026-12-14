@@ -32,7 +32,23 @@ the server runs without the provider.
 ### Error: in 18+, these Docker images are configured to store database data in a format which is compatible with "pg_ctlcluster"
 
 The database container runs PostgreSQL 18 or newer, but the Compose file and the volume are made for PostgreSQL 16. Check
-out the tag of the release, not `main`, and leave the `postgres` image as it is there. Your volume is unchanged.
+out the tag of the release and leave the `postgres` image as it is there. Your volume is unchanged.
+
+### initdb: error: directory "/var/lib/postgresql/data" exists but is not empty
+
+The volume was written by PostgreSQL 18 or 19 with another mount path, and PostgreSQL 16 finds no database of its own in
+it. Go back to the Compose file you used before and move the database with a dump, as described under
+[Upgrade](/docs/upgrade/#from-010).
+
+### blob store: cannot restrict the directory to this user
+
+A warning, the server runs. `/data/blobs` belongs to another user, so the server cannot close it, and others on the host
+may be able to read the exports. Give the directory you mounted to the server: `sudo chown -R 10001:10001 /srv/archivist`,
+then `docker compose restart app`.
+
+### docker compose rejects docker-compose.yml
+
+The file needs Docker Compose 2.24 or newer for its `env_file` entry. `docker compose version` prints yours.
 
 ### address already in use
 
@@ -48,8 +64,9 @@ services:
 
 ## A setting in .env has no effect
 
-Only five settings pass from `.env` into the container. Add the `env_file` line from
-[Configuration](/docs/configuration/#which-settings-reach-the-container).
+Run `docker compose up -d` after a change; `docker compose restart` keeps the old values. A few settings are fixed in the
+Compose file, and a value with `$` needs single quotes. Both are under
+[Configuration](/docs/configuration/#which-settings-reach-the-container), with the command that shows what arrived.
 
 ## Login
 
@@ -90,8 +107,7 @@ If the page is from nginx, raise `client_max_body_size`. If the message is from 
 
 ### upload exceeds the … MB limit
 
-Raise `MAX_UPLOAD_MB`. It has to [reach the container](/docs/configuration/#which-settings-reach-the-container), and the
-proxy needs the same limit.
+Raise `MAX_UPLOAD_MB` in `.env` and run `docker compose up -d`. The proxy needs the same limit.
 
 ### archive storage limit reached; delete an import to free space
 
