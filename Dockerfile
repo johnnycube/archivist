@@ -41,7 +41,7 @@ RUN mkdir -p /out/data
 #    No tzdata package is needed: the server imports time/tzdata, so the IANA
 #    zone database (~410 KiB) is embedded in the binary and ?tz=Europe/Berlin
 #    resolves here exactly as it does on a developer's machine.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 COPY --from=build --chown=10001:10001 /out/data /data
 WORKDIR /app
 COPY --from=build /out/archivist /out/archivist-blobs /app/
