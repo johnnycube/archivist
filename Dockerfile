@@ -9,7 +9,7 @@
 #    Static files: the same for every target platform.
 #    Same Node major as mise.toml (what CI builds and tests the UI with);
 #    scripts/check-toolchain.sh, run by `make lint`, fails when they drift.
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN cd frontend && npm ci
