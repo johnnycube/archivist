@@ -6,8 +6,8 @@ weight: 55
 ---
 
 Archivist can offer logins through any number of OpenID Connect providers, such as Keycloak, Authentik, Gitea or Google,
-beside its own passwords. You register Archivist at the provider, put the client id and secret into `.env`, and make sure
-Compose hands these settings to the container.
+beside its own passwords. You register Archivist at the provider, put the client id and secret into `.env`, and start the
+server again.
 
 ## Register the client
 
@@ -30,24 +30,12 @@ PUBLIC_URL=https://archive.example.org
 ARCHIVIST_OIDC_PROVIDERS=keycloak
 ARCHIVIST_OIDC_KEYCLOAK_ISSUER=https://id.example.org/realms/home
 ARCHIVIST_OIDC_KEYCLOAK_CLIENT_ID=archivist
-ARCHIVIST_OIDC_KEYCLOAK_CLIENT_SECRET=<the client's secret>
-ARCHIVIST_OIDC_KEYCLOAK_NAME="Home login"
+ARCHIVIST_OIDC_KEYCLOAK_CLIENT_SECRET='<client secret>'
+ARCHIVIST_OIDC_KEYCLOAK_NAME='Home login'
 ```
 
-The Compose file of the release passes only a few named settings to the container, and these are not among them. Create
-`compose.local.yml` next to `docker-compose.yml`, which passes all of `.env`:
-
-```yaml
-services:
-  app:
-    env_file: .env
-```
-
-Name it in `COMPOSE_FILE` in `.env` and restart:
-
-```ini
-COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
-```
+The single quotes keep a `$` or `#` in the secret as it is. Start the server with the new settings and look for the
+provider in the log:
 
 ```console
 $ docker compose up -d

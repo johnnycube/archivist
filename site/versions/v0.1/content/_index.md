@@ -227,8 +227,8 @@ entry of its own.
 
 ## Run it
 
-You need Docker with the Compose plugin. The stack is two containers, the app and PostgreSQL, and listens on
-`127.0.0.1:8080`.
+You need Docker with the Compose plugin, version 2.24 or newer. The stack is two containers, the app and PostgreSQL, and
+listens on `127.0.0.1:8080`.
 
 ```sh
 git clone --branch v{{< version >}} https://github.com/johnnycube/archivist

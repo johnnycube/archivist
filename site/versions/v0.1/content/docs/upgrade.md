@@ -10,15 +10,15 @@ database schema when it starts, and there is no way to undo that, so the [backup
 
 Archivist {{< version >}} is the newest release these pages know, and 0.1.0 was the first one. The list of changes of each
 release is on [GitHub](https://github.com/johnnycube/archivist/releases). What you have to do for a release beyond the
-steps below is on this page; so far there is nothing.
+steps below is on this page, at present for the way [from 0.1.0](#from-010).
 
 ## Steps
 
 1. Read the list of changes, and the notes for the new release on this page.
 2. [Back up](/docs/backup/) the database and the files.
-3. Get the Compose files of the release, here with 0.2.0 as an example: `git fetch --tags && git checkout v0.2.0`. Git
-   refuses if you changed one of its files. Put changes into `compose.local.yml` instead.
-4. Set the image in `.env`: `ARCHIVIST_IMAGE=ghcr.io/johnnycube/archivist:0.2.0`.
+3. Get the Compose files of the release: `git fetch --tags && git checkout v{{< version >}}`. Git refuses if you changed
+   one of its files. Put changes into [`compose.local.yml`](/docs/configuration/#a-compose-file-of-your-own) instead.
+4. Set the image in `.env`: `ARCHIVIST_IMAGE=ghcr.io/johnnycube/archivist:{{< version >}}`.
 5. Run `docker compose up -d` and check `curl http://localhost:8080/readyz`.
 
 `docker compose exec app /app/archivist -version` prints the version that runs.
@@ -32,12 +32,57 @@ second for a timeline index and 1.5 seconds for the search index; long texts tak
 PostgreSQL has its own versions. This release uses PostgreSQL 16, and a database of one major version cannot be opened
 by the next one: if a release changes it, dump the database before and restore it after, as for a backup.
 
+## From 0.1.0
+
+Go through these points before you start with the steps.
+
+**Read your `.env`.** The Compose file of 0.1.0 passed five settings to the server and ignored the rest. Now every line
+counts, also one you tried out and forgot. Remove what you do not want. Look for these:
+
+- `SEED_DEMO=force` creates the account `demo` with the password `demo` in your database.
+- `BLOB_S3_ENDPOINT` switches to the object store. Files on the disk are missing on the timeline until you
+  [move them](/docs/storage/#move-existing-files-to-s3).
+- `ARCHIVIST_OIDC_PROVIDERS` switches on logins through a provider, which may also create accounts, see
+  [Who gets which account](/docs/oidc/#who-gets-which-account).
+- A value the server cannot use now stops it, with the message
+  [invalid configuration](/docs/troubleshooting/#invalid-configuration).
+
+If you passed all of `.env` with `env_file` in `compose.local.yml`, nothing changes for you. You can remove that line.
+
+**Check Docker Compose.** It has to be 2.24 or newer, see `docker compose version`.
+
+**Check who reads the stored files.** If `/data` is a directory of the host, the server closes `blobs/` in it to other
+users when it starts. A backup job has to run as root or as user 10001 from then on. Copies made earlier keep their
+mode, so look at who can read those.
+
+**If you ran the Compose file of `main`** with PostgreSQL 18 or 19 and a changed volume path, dump the database before
+you get the new files. PostgreSQL 16 cannot read the compressed format of newer versions, so write plain SQL:
+
+```sh
+umask 077
+mkdir -p ~/archivist-backup
+docker compose stop app
+docker compose exec -T db pg_dump -U archivist archivist > ~/archivist-backup/db.sql
+```
+
+After steps 3 and 4, remove the containers with `docker compose down` and the volume of the database with
+`docker volume rm`; `docker volume ls` shows it with a name that ends in `_pgdata`. Then load the dump into the new, empty
+database and go on with step 5:
+
+```sh
+docker compose up -d --wait db
+docker compose exec -T db psql -U archivist -d archivist < ~/archivist-backup/db.sql
+```
+
+`unrecognized configuration parameter "transaction_timeout"` is the only error you should see. It names a setting that
+16 does not have, and does no harm.
+
 ## With the deploy script
 
 `deploy/deploy.sh` does steps 4 and 5 and waits until the server is ready:
 
 ```console
-$ deploy/deploy.sh 0.1.0
+$ deploy/deploy.sh {{< version >}}
 …
 00:41:13 waiting up to 120s for http://127.0.0.1:8080/readyz
 00:41:15 ready: ok

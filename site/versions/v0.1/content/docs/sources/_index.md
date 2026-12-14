@@ -44,4 +44,4 @@ that nobody read. The original ZIP stays on the server, so an importer that impr
 
 A service that is not in the table cannot be imported, and there is no generic importer for CSV or JSON files. Among
 the services without an importer are Signal, WeChat, Pinterest, Mastodon and Bluesky. Signal can now export the
-chat history from its settings, but Archivist 0.1.0 does not read that file.
+chat history from its settings, but Archivist does not read that file.
