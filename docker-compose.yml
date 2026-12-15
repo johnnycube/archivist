@@ -12,7 +12,7 @@ services:
     # image wants another mount path: it needs a dump, a restore and upgrade notes
     # (renovate.json leaves major versions out for that reason).
     # Keep in step with PG_IMAGE in the Makefile.
-    image: postgres:16.15-alpine
+    image: postgres:16.16-alpine
     # Deliberately no `ports:` — the database is reachable only from the
     # compose network. For a local psql use `docker compose exec db psql -U archivist`.
     environment:
