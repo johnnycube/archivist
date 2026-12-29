@@ -2,12 +2,13 @@ package app
 
 import (
 	"context"
+	"time"
 )
 
 // What the audit log records (AuditEntry.Action). The values are stored and
 // go over the wire: never rename one, add new ones.
 const (
-	AuditSignedUp             = "signed_up"
+	AuditSignedUp             = "signed_up"              // detail: provider id, when a provider login created it
 	AuditLoggedIn             = "logged_in"              // with the password
 	AuditLoggedInProvider     = "logged_in_provider"     // detail: provider id
 	AuditPasswordChanged      = "password_changed"       // by the owner
@@ -18,6 +19,9 @@ const (
 	AuditSessionRevoked       = "session_revoked"        // one, by the owner
 	AuditOtherSessionsRevoked = "other_sessions_revoked" // all others, by the owner
 )
+
+// auditTimeout bounds writing one audit entry.
+const auditTimeout = 5 * time.Second
 
 // Client is where a request came from, as the HTTP edge saw it. It travels in
 // the context because it is about the request, not about any one use case.
@@ -51,8 +55,11 @@ func (a AuthService) audit(ctx context.Context, userID, action, detail string) {
 		IP: cleanClientLabel(c.IP), Client: cleanClientLabel(c.Agent),
 	}
 	// The request may be over (a redirect already sent) while this still
-	// belongs to what it did.
-	if err := a.Audit.Record(context.WithoutCancel(ctx), e); err != nil {
+	// belongs to what it did — but a store that does not answer must not
+	// hold the response for longer than auditTimeout.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	if err := a.Audit.Record(rctx, e); err != nil {
 		a.log().Warn("audit entry not recorded", "action", action, "user", userID, "err", err)
 	}
 }

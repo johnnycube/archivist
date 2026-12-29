@@ -356,8 +356,10 @@ const SessionClientMax = 256
 // happened to an account (ADR 0020): its owner reads it to notice access that
 // was not theirs.
 //
-// Record appends an entry for e.UserID and keeps the store bounded: per user
-// only the AuditKeep newest entries survive (by At, then by insertion). An
+// Record appends an entry for e.UserID and keeps the store bounded: the
+// entry just recorded stays, and of the user's others the newest (by At, then
+// by insertion) until there are AuditKeep in all. Concurrent Records for one
+// user may leave an entry more for the moment; the next Record removes it. An
 // entry for a user that does not exist is dropped without an error — the
 // account may have been deleted meanwhile. List returns userID's entries,
 // newest first, at most limit of them (limit <= 0 or > AuditListMax means

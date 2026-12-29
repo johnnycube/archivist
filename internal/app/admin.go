@@ -44,7 +44,11 @@ func (s AdminService) CreateUser(ctx context.Context, email, password string) (d
 	if err != nil {
 		return domain.User{}, err
 	}
-	return s.Auth.Users.Create(ctx, email, hash)
+	u, err := s.Auth.Users.Create(ctx, email, hash)
+	if err == nil {
+		s.Auth.audit(ctx, u.ID, AuditSignedUp, "")
+	}
+	return u, err
 }
 
 // ResetPassword sets the account's password and ends all its sessions.
@@ -60,11 +64,7 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	if err != nil {
 		return err
 	}
-	if err := s.Auth.replacePassword(ctx, u.ID, hash); err != nil {
-		return err
-	}
-	s.Auth.audit(ctx, u.ID, AuditPasswordReset, "")
-	return nil
+	return s.Auth.replacePassword(ctx, u.ID, hash, AuditPasswordReset)
 }
 
 // UnlinkLogins removes every external login of the account and ends all its

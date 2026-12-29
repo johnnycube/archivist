@@ -22,13 +22,14 @@ func NewAudit() *Audit { return &Audit{entries: map[string][]app.AuditEntry{}} }
 
 var _ app.AuditLog = (*Audit)(nil)
 
-// Record appends the entry in At order and keeps the newest app.AuditKeep.
+// Record inserts the entry in At order and removes the oldest others beyond
+// app.AuditKeep.
 func (a *Audit) Record(_ context.Context, e app.AuditEntry) error {
-	if a.exists != nil && !a.exists(e.UserID) {
-		return nil
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.exists != nil && !a.exists(e.UserID) { // under the lock: deleteUser takes it too
+		return nil
+	}
 	list := a.entries[e.UserID]
 	// After every entry that is not newer: equal instants keep insertion order.
 	i := len(list)
@@ -36,8 +37,13 @@ func (a *Audit) Record(_ context.Context, e app.AuditEntry) error {
 		i--
 	}
 	list = slices.Insert(list, i, e)
-	if len(list) > app.AuditKeep {
-		list = slices.Clone(list[len(list)-app.AuditKeep:])
+	for len(list) > app.AuditKeep {
+		oldest := 0
+		if i == 0 { // the entry just recorded stays (see app.AuditLog)
+			oldest = 1
+		}
+		list = slices.Delete(list, oldest, oldest+1)
+		i--
 	}
 	a.entries[e.UserID] = list
 	return nil

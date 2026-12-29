@@ -305,10 +305,11 @@ func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, pass
 // end them only there. When that second step fails, the caller gets an error
 // although the password IS changed and the sessions the store knew are gone —
 // the owner logs in with the new password.
-func (a AuthService) replacePassword(ctx context.Context, userID, hash string) error {
+func (a AuthService) replacePassword(ctx context.Context, userID, hash, action string) error {
 	if err := a.Users.ReplacePassword(ctx, userID, hash); err != nil {
 		return err
 	}
+	a.audit(ctx, userID, action, "") // it is replaced, whatever follows
 	return a.Sessions.RevokeUser(ctx, userID)
 }
 

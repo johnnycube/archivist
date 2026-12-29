@@ -580,5 +580,9 @@ func (a AuthService) oidcSignup(ctx context.Context, p OIDCProviderConfig, c OID
 		return domain.User{}, err
 	}
 	u.EmailVerified = true
-	return u, a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email)
+	if err := a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email); err != nil {
+		return u, err
+	}
+	a.audit(ctx, u.ID, AuditSignedUp, p.ID)
+	return u, nil
 }

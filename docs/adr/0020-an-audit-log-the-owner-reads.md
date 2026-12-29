@@ -18,7 +18,8 @@ container does.
   (migration 0028) and an in-memory twin. An entry is: user, time, action,
   detail, IP address, client.
 - Recorded are things that **happened** to an account and that its owner
-  would want to know about: account created, login (password or provider),
+  would want to know about: account created (by signup, by a provider
+  login or by the operator), login (password or provider),
   password changed (by the owner) or reset (by the operator), a login linked
   or removed (by the owner or the operator), one session or all others ended.
   The action names (`app.Audit*`) are stored and go over the wire; they are
@@ -44,7 +45,10 @@ container does.
   data, visible to the account's owner and to whoever reads the database.
   There is no setting to turn that off yet.
 - 500 entries are years for most accounts and days for a script that logs
-  in every minute. There is no age limit.
+  in every minute. There is no age limit. Whoever HAS the password can log
+  in 500 times and so push an earlier entry (a login they linked) out of the
+  log; what remains is the flood itself. The log shows that something
+  happened, it does not preserve evidence against someone inside the account.
 - The log is not tamper-evident and not an operator's audit trail: whoever
   can write the database can rewrite it, and it does not record what the
   operator reads.

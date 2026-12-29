@@ -90,8 +90,8 @@ func auditIsBounded(t *testing.T, newStore AuditStore) {
 	if len(got) != app.AuditListMax || got[0].Detail != fmt.Sprint(app.AuditKeep+extra-1) {
 		t.Fatalf("List = %d entries, newest %q; want %d and the last one recorded", len(got), got[0].Detail, app.AuditListMax)
 	}
-	// ...and an entry older than everything kept does not push a kept one out:
-	// it is itself beyond the bound.
+	// ...and the entry just recorded stays even when it is older than all
+	// the others (a clock that stepped back): the oldest of the others goes.
 	record(t, log, app.AuditEntry{UserID: alice, At: t0.Add(-time.Hour), Action: app.AuditSignedUp})
 	record(t, log, app.AuditEntry{UserID: alice, At: t0.Add(24 * time.Hour), Action: app.AuditPasswordChanged})
 	got = listAudit(t, log, alice, 3)
