@@ -61,7 +61,8 @@ The first matching rule applies:
 
 An account made with a password has no verified address. So a provider's login is not attached to it by itself, even if
 the address is the same. Otherwise somebody could register your address first and receive your login later. To connect the
-two, log in with the password, open **Account** and press **Link**.
+two, log in with the password, open **Account**, enter the password under **Linked logins** and press **Link**. The
+same section lists the logins that are linked and removes them.
 
 ![The account page with the section Linked logins and the button Link beside Example login](../images/account-linked-logins.webp)
 
@@ -71,13 +72,32 @@ For Google that is everyone with a Google account, so set `ARCHIVIST_OIDC_GOOGLE
 An account that came from a provider has no password until its owner sets one on the account page. Passwords stay
 possible for the others; there is no setting that removes the password form.
 
+## Confirming changes without a password
+
+An account without a password confirms a first password, a new or removed login and the deletion of the archive by a
+recent authentication at the provider. Archivist reads the time from the provider (`auth_time` in the ID token) and
+accepts 10 minutes. For the confirmation it sends the browser to the provider with `max_age=0`, which tells the provider
+to ask for the credentials again.
+
+- A provider that reports `auth_time` and asks again for `max_age=0`, as Keycloak does: a browser you left open cannot
+  confirm anything, because the provider asks for your credentials.
+- A provider that reports an old `auth_time` although it was asked to authenticate again: nothing is confirmed.
+- A provider that reports no `auth_time`: nothing is confirmed either, because Archivist cannot tell whether the provider
+  asked.
+
+In the last two cases, give the account a password with `admin reset-password`; it then confirms with that. For a
+provider that never reports `auth_time` you can instead set `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=1`. A new
+login then counts as the confirmation. That is weaker: if the browser is still logged in at the provider, the new login
+needs no credentials, so whoever sits at it can confirm. A stolen session of Archivist alone still confirms nothing,
+once it is older than 10 minutes.
+
 ## What the provider does not control
 
 The provider decides who can log in through it. Everything after that is up to Archivist:
 
 - A password that exists keeps working. Someone you block at the provider can still log in with it.
 - A session that exists goes on, up to 30 days. Blocking at the provider does not end it.
-- A link cannot be undone, neither by the user nor with a command.
+- A link stays until someone removes it: the user on the account page, or you with `admin unlink-logins`.
 - A deleted person who is still admitted by the provider gets a new, empty account at the next login, unless
   `…_AUTO_SIGNUP=0`.
 

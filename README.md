@@ -213,9 +213,20 @@ POST   /api/auth/logout                        revoke the session
 GET    /api/auth/me                            current user
 POST   /api/auth/password   {current,new}      change password, revoke other sessions (auth)
 POST   /api/auth/delete     {password}         delete the account and all its data   (auth)
+GET    /api/auth/logins                        the account's linked logins           (auth)
+POST   /api/auth/logins/unlink {provider,subject,password}
+                                               remove one, revoke other sessions     (auth)
 GET    /api/auth/oidc                          configured identity providers
-GET    /api/auth/oidc/{id}/start               log in through a provider (browser navigation)
-POST   /api/auth/oidc/{id}/link                link a provider to this account → {url}  (auth)
+GET    /api/auth/oidc/{id}/start[?fresh=1]     log in through a provider (browser navigation;
+                                               fresh=1 asks it to authenticate anew)
+POST   /api/auth/oidc/{id}/link {password}     link a provider to this account → {url}  (auth)
+
+The password confirms a new password, the deletion, and linking or removing a
+login. An account without a password (made through a provider) confirms by
+having authenticated at the provider within the last 10 minutes instead (the
+ID token's auth_time; log in again through start?fresh=1); otherwise the
+answer is 403 with "code": "reauth_required"
+([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)).
 
 GET    /api/sources                            sources + their event types
 POST   /api/import?source=<id>&account=<label> multipart; one 'archive' file field
@@ -325,6 +336,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `ARCHIVIST_OIDC_<ID>_REDIRECT_URL` | from `PUBLIC_URL` | The callback URL registered with the provider: `https://<host>/api/auth/oidc/<id>/callback` |
 | `ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP` | `1` | `0`: only existing (linked or email-matched) accounts may log in |
 | `ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL` | `1` | `0`: never attach a first login to an existing account by email (it happens only when the provider and the account both verified the address) |
+| `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME` | `0` | `1`: for a provider that never reports `auth_time`, a new login confirms sensitive changes of an account without a password. Weaker: a browser logged in at the provider is enough ([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)) |
 | `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL` |
 | `STAGING_MAX_AGE` | `24h` | Age at which the janitor removes uploads that never became an import (at least `1h`) |
 | `SESSION_TTL` | `720h` | Login lifetime (Go duration, at least `1m`) |
@@ -357,6 +369,7 @@ on its database, so in Docker run them inside the app container:
 docker compose exec app /app/archivist admin create-user -email you@example.com
 docker compose exec app /app/archivist admin list-users
 docker compose exec app /app/archivist admin reset-password -email you@example.com
+docker compose exec app /app/archivist admin unlink-logins -email you@example.com
 docker compose exec app /app/archivist admin list-imports -email you@example.com
 docker compose exec app /app/archivist admin cancel-import -email you@example.com -id <job id>
 docker compose exec app /app/archivist admin delete-user -email you@example.com -yes
@@ -366,6 +379,8 @@ docker compose exec app /app/archivist admin delete-user -email you@example.com 
 one from standard input with `-password-stdin`; the password policy applies.
 `create-user` works while signup is closed — it is how the first account of a
 new instance is made. A password reset ends the account's sessions.
+`unlink-logins` removes every linked provider login of an account that has a
+password and ends its sessions — a password reset alone leaves the links.
 `delete-user` removes the account and all its data, as the account page does;
 it refuses while one of its imports is queued or running.
 

@@ -22,8 +22,12 @@ type Sessions struct {
 
 type session struct {
 	userID   string
+	authAt   time.Time
 	expires  time.Time
 	lastSeen time.Time
+	// The pending link (see app.Sessions); linkState "" = none.
+	linkState   string
+	linkExpires time.Time
 }
 
 // NewSessions returns an in-memory session store with the given TTL.
@@ -45,10 +49,12 @@ func (s *Sessions) live(sess session, now time.Time) bool {
 }
 
 func (s *Sessions) Create(ctx context.Context, tokenHash, userID string, now time.Time) error {
-	return s.CreateReplacing(ctx, tokenHash, userID, "", now)
+	return s.CreateReplacing(ctx, tokenHash, userID, "", now, now)
 }
 
-func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previousHash string, now time.Time) error {
+// CreateReplacing creates the session and revokes previousHash if it is the
+// same user's, in one step (see app.Sessions).
+func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for h, sess := range s.m { // opportunistic expiry sweep
@@ -59,7 +65,7 @@ func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previou
 	if prev, ok := s.m[previousHash]; ok && prev.userID == userID {
 		delete(s.m, previousHash)
 	}
-	s.m[tokenHash] = session{userID: userID, expires: now.Add(s.ttl), lastSeen: now}
+	s.m[tokenHash] = session{userID: userID, authAt: authAt, expires: now.Add(s.ttl), lastSeen: now}
 	return nil
 }
 
@@ -75,6 +81,46 @@ func (s *Sessions) Lookup(_ context.Context, tokenHash string, now time.Time) (s
 		s.m[tokenHash] = sess
 	}
 	return sess.userID, true, nil
+}
+
+// AuthenticatedAt reports a live session's owner and when its holder proved
+// who they are (see app.Sessions).
+func (s *Sessions) AuthenticatedAt(_ context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || !s.live(sess, now) {
+		return "", time.Time{}, false, nil
+	}
+	return sess.userID, sess.authAt, true, nil
+}
+
+// SetPendingLink stores the session's pending link (see app.Sessions).
+func (s *Sessions) SetPendingLink(_ context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || sess.userID != userID || !s.live(sess, now) {
+		return false, nil
+	}
+	sess.linkState, sess.linkExpires = stateHash, expires
+	s.m[tokenHash] = sess
+	return true, nil
+}
+
+// TakePendingLink consumes the session's pending link if it is stateHash
+// (see app.Sessions).
+func (s *Sessions) TakePendingLink(_ context.Context, tokenHash, userID, stateHash string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || sess.userID != userID || !s.live(sess, now) ||
+		stateHash == "" || sess.linkState != stateHash || !now.Before(sess.linkExpires) {
+		return false, nil
+	}
+	sess.linkState, sess.linkExpires = "", time.Time{}
+	s.m[tokenHash] = sess
+	return true, nil
 }
 
 func (s *Sessions) Revoke(_ context.Context, tokenHash string) error {

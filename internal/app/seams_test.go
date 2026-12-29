@@ -132,15 +132,15 @@ type recordingSessions struct {
 }
 
 func (r *recordingSessions) Create(ctx context.Context, tokenHash, userID string, now time.Time) error {
-	return r.CreateReplacing(ctx, tokenHash, userID, "", now)
+	return r.CreateReplacing(ctx, tokenHash, userID, "", now, now)
 }
 
-func (r *recordingSessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error {
+func (r *recordingSessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error {
 	r.mu.Lock()
 	r.hashes = append(r.hashes, tokenHash)
 	r.previous = append(r.previous, previousHash)
 	r.mu.Unlock()
-	return r.Sessions.CreateReplacing(ctx, tokenHash, userID, previousHash, now)
+	return r.Sessions.CreateReplacing(ctx, tokenHash, userID, previousHash, now, authAt)
 }
 
 // The session store only ever sees SHA-256(token): a leaked store (or backup)

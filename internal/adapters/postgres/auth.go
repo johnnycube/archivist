@@ -123,6 +123,78 @@ func (p Users) LinkedProviders(ctx context.Context, userID string) ([]string, er
 	return out, rows.Err()
 }
 
+// Identities lists the user's external identities.
+func (p Users) Identities(ctx context.Context, userID string) ([]domain.Identity, error) {
+	out := []domain.Identity{}
+	if !isUUID(userID) {
+		return out, nil
+	}
+	rows, err := p.db.QueryContext(ctx, `
+SELECT provider, subject, COALESCE(email, ''), created_at FROM user_identities
+WHERE user_id = $1 ORDER BY provider, created_at, subject`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var i domain.Identity
+		if err := rows.Scan(&i.Provider, &i.Subject, &i.Email, &i.LinkedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
+// UnlinkIdentity locks the user's row for the transaction, so the "another
+// login remains" check and the removal cannot interleave with a concurrent
+// removal for the same user.
+func (p Users) UnlinkIdentity(ctx context.Context, userID, provider, subject string, usable []string) (bool, error) {
+	if !isUUID(userID) {
+		return false, nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	var hash string
+	err = tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var own bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND provider = $2 AND subject = $3)`,
+		userID, provider, subject).Scan(&own); err != nil {
+		return false, err
+	}
+	if !own {
+		return false, nil
+	}
+	if hash == "" {
+		var others int
+		if err := tx.QueryRowContext(ctx, `
+SELECT count(*) FROM user_identities
+WHERE user_id = $1 AND provider = ANY($4) AND NOT (provider = $2 AND subject = $3)`,
+			userID, provider, subject, pq.Array(usable)).Scan(&others); err != nil {
+			return false, err
+		}
+		if others == 0 {
+			return false, app.ErrLastLogin
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM user_identities WHERE user_id = $1 AND provider = $2 AND subject = $3`,
+		userID, provider, subject); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // List returns every user, ordered by email.
 func (p Users) List(ctx context.Context) ([]domain.User, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT id, email, password_hash, email_verified FROM users ORDER BY email`)

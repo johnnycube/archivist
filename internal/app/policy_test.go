@@ -83,7 +83,7 @@ func TestPasswordPolicyIsEnforcedAtSignupAndPasswordChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"short", "ME@x.com", "zzzzzzzzzz", strings.Repeat("x1", 600)} {
-		_, err := a.Auth.ChangePassword(ctx, u.ID, "password123", bad)
+		_, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, bad)
 		if !errors.Is(err, app.ErrWeakPassword) {
 			t.Errorf("ChangePassword(%.12q…) err = %v, want ErrWeakPassword", bad, err)
 		}
@@ -91,7 +91,7 @@ func TestPasswordPolicyIsEnforcedAtSignupAndPasswordChange(t *testing.T) {
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", ""); err != nil {
 		t.Errorf("the old password stopped working after refused changes: %v", err)
 	}
-	if _, err := a.Auth.ChangePassword(ctx, u.ID, "password123", "password456"); err != nil {
+	if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, "password456"); err != nil {
 		t.Errorf("a good new password: %v", err)
 	}
 }

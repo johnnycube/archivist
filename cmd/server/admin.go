@@ -25,6 +25,7 @@ docker compose exec app /app/archivist admin ...).
 
   create-user    -email E [-password-stdin]   create an account (also while signup is closed)
   reset-password -email E [-password-stdin]   set a new password, end the account's sessions
+  unlink-logins  -email E                     remove every linked login (OIDC), end the account's sessions
   list-users                                  every account, what it stores, its imports in progress
   delete-user    -email E -yes                delete an account and all its data
   list-imports   -email E [-n 20]             an account's recent imports
@@ -69,6 +70,7 @@ var errUsage = errors.New("usage")
 var adminCommands = map[string]func(context.Context, app.AdminService, adminOpts) error{
 	"create-user":    setPassword,
 	"reset-password": setPassword,
+	"unlink-logins":  unlinkLogins,
 	"list-users":     func(ctx context.Context, a app.AdminService, o adminOpts) error { return listUsers(ctx, a, o.stdout) },
 	"delete-user":    deleteUser,
 	"list-imports":   listImportsCmd,
@@ -143,6 +145,18 @@ func setPassword(ctx context.Context, admin app.AdminService, o adminOpts) error
 	return nil
 }
 
+func unlinkLogins(ctx context.Context, admin app.AdminService, o adminOpts) error {
+	if err := o.requireEmail(); err != nil {
+		return err
+	}
+	n, err := admin.UnlinkLogins(ctx, o.email)
+	if err != nil {
+		return err
+	}
+	say(o.stdout, "unlink-logins: removed %d linked login(s) of %s and ended its sessions\n", n, o.email)
+	return nil
+}
+
 func deleteUser(ctx context.Context, admin app.AdminService, o adminOpts) error {
 	if err := o.requireEmail(); err != nil {
 		return err
@@ -202,6 +216,8 @@ func adminError(err error) string {
 		return "no account with that email"
 	case errors.Is(err, app.ErrEmailTaken):
 		return "an account with that email exists already"
+	case errors.Is(err, app.ErrLastLogin):
+		return "the account has no password, so its linked logins are its only way in; run reset-password first"
 	case errors.Is(err, app.ErrJobBusy):
 		return "the account has an import queued or running; cancel it first (list-imports, cancel-import)"
 	case errors.Is(err, app.ErrNotFound):

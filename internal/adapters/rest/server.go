@@ -118,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/oidc/{id}/start", s.rateLimit("auth", 10, time.Minute, s.handleOIDCStart))
 	mux.HandleFunc("GET /api/auth/oidc/{id}/callback", s.rateLimit("auth", 10, time.Minute, s.handleOIDCCallback))
 	mux.Handle("POST /api/auth/oidc/{id}/link", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleOIDCLinkStart)))
+	mux.Handle("GET /api/auth/logins", s.requireUser(s.handleLogins))
+	mux.Handle("POST /api/auth/logins/unlink", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleLoginUnlink)))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 
@@ -242,12 +244,9 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	token, err := s.App.Auth.ChangePassword(r.Context(), uid, req.Current, req.New)
+	token, err := s.App.Auth.ChangePassword(r.Context(), uid, s.confirmation(r, req.Current), req.New)
 	switch {
-	case s.throttled(w, err):
-		return
-	case errors.Is(err, app.ErrInvalidCredentials):
-		httpError(w, http.StatusForbidden, "current password is wrong")
+	case s.unconfirmed(w, err, "current password is wrong"):
 		return
 	case errors.Is(err, app.ErrWeakPassword):
 		httpError(w, http.StatusBadRequest, weakPasswordReason(err))
@@ -261,15 +260,35 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// throttled answers a TooManyAttemptsError (429 with Retry-After) and reports
-// whether it did.
-func (s *Server) throttled(w http.ResponseWriter, err error) bool {
+// confirmation is what the request offers to confirm a sensitive change: the
+// password from its body and the session it came with (app.Confirmation).
+func (s *Server) confirmation(r *http.Request, password string) app.Confirmation {
+	return app.Confirmation{Password: password, SessionToken: s.sessionToken(r)}
+}
+
+// reauthRequiredCode is the "code" of the 403 that asks an account without a
+// password to log in again before a sensitive change (app.ErrReauthRequired).
+const reauthRequiredCode = "reauth_required"
+
+// unconfirmed answers a refused app.Confirmation and reports whether it did:
+// a throttled password check (429 with Retry-After), a wrong password (403
+// with wrongPassword) or a login that is too old (403, reauthRequiredCode).
+func (s *Server) unconfirmed(w http.ResponseWriter, err error, wrongPassword string) bool {
 	var t *app.TooManyAttemptsError
-	if !errors.As(err, &t) {
+	switch {
+	case errors.As(err, &t):
+		w.Header().Set("Retry-After", retryAfterSeconds(t.RetryAfter))
+		httpError(w, http.StatusTooManyRequests, "too many wrong passwords; try again later")
+	case errors.Is(err, app.ErrInvalidCredentials):
+		httpError(w, http.StatusForbidden, wrongPassword)
+	case errors.Is(err, app.ErrReauthRequired):
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "log in again to confirm this, then repeat it within 10 minutes",
+			"code":  reauthRequiredCode,
+		})
+	default:
 		return false
 	}
-	w.Header().Set("Retry-After", retryAfterSeconds(t.RetryAfter))
-	httpError(w, http.StatusTooManyRequests, "too many wrong passwords; try again later")
 	return true
 }
 
@@ -281,12 +300,8 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	err := s.App.Auth.DeleteAccount(r.Context(), uid, req.Password)
-	if s.throttled(w, err) {
-		return
-	}
-	if errors.Is(err, app.ErrInvalidCredentials) {
-		httpError(w, http.StatusForbidden, "password is wrong")
+	err := s.App.Auth.DeleteAccount(r.Context(), uid, s.confirmation(r, req.Password))
+	if s.unconfirmed(w, err, "password is wrong") {
 		return
 	}
 	if errors.Is(err, app.ErrJobBusy) {

@@ -18,6 +18,17 @@ type User struct {
 	EmailVerified bool
 }
 
+// Identity is an external login linked to a user: an identity provider's
+// configured id and the subject it asserts for the person.
+type Identity struct {
+	Provider string
+	Subject  string
+	// Email is the address the provider reported when the link was made
+	// ("" = none). It is a record, not the account's address.
+	Email    string
+	LinkedAt time.Time
+}
+
 // NormalizeEmail is THE identity rule for emails: surrounding whitespace is
 // ignored and case does not matter, so "Me@Example.com " and "me@example.com"
 // are the same user. Stores persist and look up the normalized form.

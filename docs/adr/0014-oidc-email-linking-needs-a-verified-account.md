@@ -1,6 +1,6 @@
 # Linking a provider login by email needs a verified account email
 
-- Status: accepted; amends [0013](0013-oidc-login-behind-a-provider-port.md)
+- Status: accepted; amends [0013](0013-oidc-login-behind-a-provider-port.md); amended by [0019](0019-sensitive-account-changes-are-confirmed.md) (linking is confirmed, logins can be removed)
 - Date: 2026-11-07
 
 ## Context

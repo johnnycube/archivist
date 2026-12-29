@@ -20,7 +20,8 @@ internal/app/         APPLICATION LAYER
   ports.go              driven ports: EventRepository, Users, Accounts, Jobs,
                           PasswordHasher, Sessions, AttemptLimiter, Blobs, Staging,
                           ProviderCatalog, ArchiveEngine, ImportObserver; ErrNotFound
-  auth.go oidc.go       AuthService (passwords, sessions, throttles, OIDC login/linking)
+  auth.go oidc.go       AuthService (passwords, sessions, throttles, OIDC login/linking;
+                          sensitive changes take an app.Confirmation, ADR 0019)
   import.go uploads.go  ImportService (admission, upload gate, quotas, reprocess,
                           delete, cancel) and the Worker (budget, ledger, sweep)
   timeline.go query.go  TimelineService, page size, keyset cursors

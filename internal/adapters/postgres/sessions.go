@@ -42,12 +42,12 @@ func (s *Sessions) idleCutoff(now time.Time) time.Time {
 }
 
 func (s *Sessions) Create(ctx context.Context, tokenHash, userID string, now time.Time) error {
-	return s.CreateReplacing(ctx, tokenHash, userID, "", now)
+	return s.CreateReplacing(ctx, tokenHash, userID, "", now, now)
 }
 
 // CreateReplacing inserts the session and revokes the previous one — if it is
 // the same user's — in a single statement, hence atomically.
-func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error {
+func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error {
 	// Opportunistic sweep keeps the table from accumulating dead rows.
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= $1 OR last_seen_at <= $2`,
 		now.UTC(), s.idleCutoff(now))
@@ -55,8 +55,9 @@ func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previ
 WITH revoked AS (
   DELETE FROM sessions WHERE token_hash = $5 AND user_id = $2 AND token_hash <> $1
 )
-INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES ($1, $2, $3, $4, $3)`,
-		tokenHash, userID, now.UTC(), now.Add(s.ttl).UTC(), previousHash)
+INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, authenticated_at) VALUES ($1, $2, $3, $4, $3, $6)`,
+		tokenHash, userID, now.UTC(), now.Add(s.ttl).UTC(), previousHash,
+		sql.NullTime{Time: authAt.UTC(), Valid: !authAt.IsZero()})
 	return err
 }
 
@@ -86,6 +87,59 @@ func (s *Sessions) Lookup(ctx context.Context, tokenHash string, now time.Time) 
 		}
 	}
 	return userID, true, nil
+}
+
+// AuthenticatedAt reads authenticated_at (NULL = unknown = the zero time)
+// under Lookup's liveness rule.
+func (s *Sessions) AuthenticatedAt(ctx context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+	var (
+		userID string
+		authAt sql.NullTime
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT user_id, authenticated_at FROM sessions WHERE token_hash=$1 AND expires_at > $2 AND last_seen_at > $3`,
+		tokenHash, now.UTC(), s.idleCutoff(now)).Scan(&userID, &authAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return "", time.Time{}, false, err
+	}
+	return userID, authAt.Time, true, nil // the zero time when NULL
+}
+
+// SetPendingLink stores the pending link on the user's live session.
+func (s *Sessions) SetPendingLink(ctx context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (bool, error) {
+	if !isUUID(userID) {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE sessions SET link_state_hash = $3, link_expires_at = $4
+WHERE token_hash = $1 AND user_id = $2 AND expires_at > $5 AND last_seen_at > $6`,
+		tokenHash, userID, stateHash, expires.UTC(), now.UTC(), s.idleCutoff(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// TakePendingLink matches and clears the pending link in one statement, so
+// of two concurrent callbacks with the same state one finds it gone.
+func (s *Sessions) TakePendingLink(ctx context.Context, tokenHash, userID, stateHash string, now time.Time) (bool, error) {
+	if !isUUID(userID) || stateHash == "" {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE sessions SET link_state_hash = NULL, link_expires_at = NULL
+WHERE token_hash = $1 AND user_id = $2 AND link_state_hash = $3 AND link_expires_at > $4
+  AND expires_at > $4 AND last_seen_at > $5`,
+		tokenHash, userID, stateHash, now.UTC(), s.idleCutoff(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (s *Sessions) Revoke(ctx context.Context, tokenHash string) error {

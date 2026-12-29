@@ -1,11 +1,13 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -21,7 +23,7 @@ type Users struct {
 	mu         sync.RWMutex
 	byEmail    map[string]domain.User
 	byID       map[string]domain.User
-	identities map[identityKey]string // external identity → user id
+	identities map[identityKey]identity
 	// onDelete is what a user's deletion cascades to (set by NewStore; a
 	// stand-alone Users has nothing to cascade to).
 	onDelete []func(userID string)
@@ -29,8 +31,14 @@ type Users struct {
 
 type identityKey struct{ provider, subject string }
 
+// identity is what an external identity is linked to, and since when.
+type identity struct {
+	userID, email string
+	linkedAt      time.Time
+}
+
 func NewUsers() *Users {
-	return &Users{byEmail: map[string]domain.User{}, byID: map[string]domain.User{}, identities: map[identityKey]string{}}
+	return &Users{byEmail: map[string]domain.User{}, byID: map[string]domain.User{}, identities: map[identityKey]identity{}}
 }
 
 var _ app.Users = (*Users)(nil)
@@ -83,8 +91,8 @@ func (m *Users) Delete(_ context.Context, id string) error {
 	if ok {
 		delete(m.byEmail, u.Email)
 		delete(m.byID, id)
-		for k, owner := range m.identities {
-			if owner == id {
+		for k, i := range m.identities {
+			if i.userID == id {
 				delete(m.identities, k)
 			}
 		}
@@ -103,27 +111,72 @@ func (m *Users) Delete(_ context.Context, id string) error {
 func (m *Users) ByIdentity(_ context.Context, provider, subject string) (domain.User, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	id, ok := m.identities[identityKey{provider, subject}]
+	i, ok := m.identities[identityKey{provider, subject}]
 	if !ok {
 		return domain.User{}, false, nil
 	}
-	u, ok := m.byID[id]
+	u, ok := m.byID[i.userID]
 	return u, ok, nil
 }
 
 // LinkIdentity attaches an external identity to a user (see app.Users).
-func (m *Users) LinkIdentity(_ context.Context, userID, provider, subject, _ string) error {
+func (m *Users) LinkIdentity(_ context.Context, userID, provider, subject, email string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.byID[userID]; !ok {
 		return fmt.Errorf("link identity to user %q: %w", userID, app.ErrNotFound)
 	}
 	key := identityKey{provider, subject}
-	if owner, ok := m.identities[key]; ok && owner != userID {
+	i, ok := m.identities[key]
+	if ok && i.userID != userID {
 		return app.ErrIdentityTaken
 	}
-	m.identities[key] = userID
+	if !ok {
+		i = identity{userID: userID, linkedAt: time.Now()}
+	}
+	i.email = email
+	m.identities[key] = i
 	return nil
+}
+
+// Identities lists the user's external identities.
+func (m *Users) Identities(_ context.Context, userID string) ([]domain.Identity, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.Identity{}
+	for k, i := range m.identities {
+		if i.userID == userID {
+			out = append(out, domain.Identity{Provider: k.provider, Subject: k.subject, Email: i.email, LinkedAt: i.linkedAt})
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Identity) int {
+		return cmp.Or(strings.Compare(a.Provider, b.Provider), a.LinkedAt.Compare(b.LinkedAt), strings.Compare(a.Subject, b.Subject))
+	})
+	return out, nil
+}
+
+// UnlinkIdentity removes an identity of the user's (see app.Users).
+func (m *Users) UnlinkIdentity(_ context.Context, userID, provider, subject string, usable []string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[userID]
+	key := identityKey{provider, subject}
+	if i, linked := m.identities[key]; !ok || !linked || i.userID != userID {
+		return false, nil
+	}
+	if u.PasswordHash == "" {
+		others := 0
+		for k, i := range m.identities {
+			if i.userID == userID && k != key && slices.Contains(usable, k.provider) {
+				others++
+			}
+		}
+		if others == 0 {
+			return false, app.ErrLastLogin
+		}
+	}
+	delete(m.identities, key)
+	return true, nil
 }
 
 // LinkedProviders lists the providers the user has an identity at.
@@ -132,8 +185,8 @@ func (m *Users) LinkedProviders(_ context.Context, userID string) ([]string, err
 	defer m.mu.RUnlock()
 	seen := map[string]bool{}
 	out := []string{}
-	for k, owner := range m.identities {
-		if owner == userID && !seen[k.provider] {
+	for k, i := range m.identities {
+		if i.userID == userID && !seen[k.provider] {
 			seen[k.provider] = true
 			out = append(out, k.provider)
 		}

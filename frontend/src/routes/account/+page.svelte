@@ -15,9 +15,16 @@
   let pwBusy = false;
 
   let providers = [];
+  let logins = [];
+  let linkPw = '';
   let linkMsg = '';
   let linkErr = '';
   let linkBusy = '';
+
+  // Set when the server wants a fresh login before a sensitive change: an
+  // account without a password confirms by logging in through its provider
+  // again (the server's 403 with code "reauth_required").
+  let reauth = false;
 
   // Why linking a provider came back here (/account?link_error=<code>).
   const LINK_ERRORS = {
@@ -51,6 +58,7 @@
     } catch {
       providers = [];
     }
+    if (user) await loadLogins();
     if (linked) {
       const p = providers.find((x) => x.id === linked);
       linkMsg = 'Linked ' + (p ? p.name : linked) + '. You can now log in through it.';
@@ -59,23 +67,68 @@
     }
   });
 
+  async function loadLogins() {
+    try {
+      logins = (await api.logins()).logins || [];
+    } catch {
+      logins = [];
+    }
+  }
+
   async function authed() {
     try {
       user = await api.me();
     } catch {
       user = null;
     }
+    if (user) await loadLogins();
   }
+
+  // The message for a failed sensitive change; it also raises the "log in
+  // again" notice when that is what the server asked for.
+  function refusal(e) {
+    if (e.code === 'reauth_required') {
+      reauth = true;
+      return 'Log in again to confirm this (see below), then repeat it within 10 minutes.';
+    }
+    return e.message;
+  }
+
+  // The providers this account can log in through again; all of them when
+  // the linked logins could not be read.
+  $: linkedProviders = providers.filter((p) => logins.some((l) => l.provider === p.id));
+  $: reauthProviders = linkedProviders.length ? linkedProviders : providers;
+
+  const linkedDate = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleDateString();
+  };
 
   async function link(id) {
     linkMsg = '';
     linkErr = '';
     linkBusy = id;
     try {
-      const { url } = await api.linkProvider(id);
+      const { url } = await api.linkProvider(id, linkPw);
       window.location.assign(url);
     } catch (e) {
-      linkErr = e.message;
+      linkErr = refusal(e);
+      linkBusy = '';
+    }
+  }
+
+  async function unlink(l) {
+    linkMsg = '';
+    linkErr = '';
+    linkBusy = l.provider + '/' + l.subject;
+    try {
+      await api.unlinkLogin(l.provider, l.subject, linkPw);
+      linkPw = '';
+      linkMsg = 'Removed the login. Other devices were signed out.';
+      await authed();
+    } catch (e) {
+      linkErr = refusal(e);
+    } finally {
       linkBusy = '';
     }
   }
@@ -94,7 +147,7 @@
       cur = next = next2 = '';
       user = { ...user, has_password: true };
     } catch (e) {
-      pwErr = e.message;
+      pwErr = refusal(e);
     } finally {
       pwBusy = false;
     }
@@ -111,7 +164,7 @@
       await api.deleteAccount(delPw);
       window.location.href = '/';
     } catch (e) {
-      delErr = e.message;
+      delErr = refusal(e);
       delBusy = false;
     }
   }
@@ -140,7 +193,7 @@
       <p class="muted note">
         {user.has_password
           ? 'Changing your password signs out every other session.'
-          : 'This account logs in through an identity provider. A password lets you log in without it; setting one signs out every other session.'}
+          : 'This account logs in through an identity provider. A password lets you log in without it; setting one signs out every other session. You must have logged in within the last 10 minutes.'}
       </p>
       {#if user.has_password}
         <label for="pw-cur">Current password</label>
@@ -162,25 +215,67 @@
       {#if pwErr}<div class="err">{pwErr}</div>{/if}
     </div>
 
-    {#if providers.length}
+    {#if reauth}
+      <div class="card">
+        <h3>Log in again to confirm</h3>
+        <p class="muted note">
+          This account has no password, so changes like this one are confirmed by a recent login.
+          Log in through your provider again, come back to this page and repeat the change within 10
+          minutes.
+        </p>
+        {#each reauthProviders as p (p.id)}
+          <a class="relogin" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start?fresh=1'}>
+            Continue with {p.name}
+          </a>
+        {:else}
+          <p class="muted note">Log out, log in again, and come back to this page.</p>
+        {/each}
+      </div>
+    {/if}
+
+    {#if providers.length || logins.length}
       <div class="card">
         <h3>Linked logins</h3>
         <p class="muted note">
-          Log in through an identity provider as well as with your password. Linking takes you to
-          the provider and back.
+          Each linked login can open this account, as your password does. Remove any you do not
+          recognise; removing one signs out every other session. Linking takes you to the provider
+          and back.
         </p>
-        {#each providers as p (p.id)}
+        {#each logins as l (l.provider + '/' + l.subject)}
           <div class="provider">
-            <span>{p.name}</span>
-            {#if (user.linked_providers || []).includes(p.id)}
-              <span class="muted">Linked</span>
-            {:else}
-              <button disabled={!!linkBusy} on:click={() => link(p.id)}>
-                {linkBusy === p.id ? 'Opening…' : 'Link'}
-              </button>
-            {/if}
+            <span>
+              {l.provider_name || l.provider}
+              <span class="muted detail">
+                {l.email || l.subject}{linkedDate(l.linked_at)
+                  ? ' · linked ' + linkedDate(l.linked_at)
+                  : ''}{l.provider_name ? '' : ' · provider no longer configured'}
+              </span>
+            </span>
+            <button
+              disabled={!!linkBusy || (user.has_password && !linkPw)}
+              on:click={() => unlink(l)}
+            >
+              {linkBusy === l.provider + '/' + l.subject ? 'Removing…' : 'Remove'}
+            </button>
           </div>
         {/each}
+        {#each providers as p (p.id)}
+          <div class="provider">
+            <span>
+              {logins.some((l) => l.provider === p.id) ? 'Another login at ' + p.name : p.name}
+            </span>
+            <button
+              disabled={!!linkBusy || (user.has_password && !linkPw)}
+              on:click={() => link(p.id)}
+            >
+              {linkBusy === p.id ? 'Opening…' : 'Link'}
+            </button>
+          </div>
+        {/each}
+        {#if user.has_password}
+          <label for="link-pw">Password (confirms linking or removing a login)</label>
+          <input id="link-pw" type="password" bind:value={linkPw} autocomplete="current-password" />
+        {/if}
         {#if linkMsg}<div class="ok">{linkMsg}</div>{/if}
         {#if linkErr}<div class="err">{linkErr}</div>{/if}
       </div>
@@ -242,6 +337,14 @@
     justify-content: space-between;
     align-items: center;
     padding: 6px 0;
+  }
+  .detail {
+    display: block;
+    font-size: 12px;
+  }
+  .relogin {
+    display: block;
+    margin-top: 6px;
   }
   .card.danger {
     border-color: color-mix(in srgb, var(--danger) 40%, var(--border));

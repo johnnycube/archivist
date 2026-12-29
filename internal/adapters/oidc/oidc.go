@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/app"
 
@@ -68,9 +69,15 @@ func (p *Provider) config(redirectURL string) *oauth2.Config {
 }
 
 // AuthCodeURL implements app.OIDCProvider: the authorization request carries
-// state, the nonce, and the S256 challenge of verifier.
-func (p *Provider) AuthCodeURL(state, nonce, verifier, redirectURL string) string {
-	return p.config(redirectURL).AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), gooidc.Nonce(nonce))
+// state, the nonce, and the S256 challenge of verifier. fresh adds max_age=0
+// (OpenID Connect Core 3.1.2.1): the provider must authenticate the person
+// now, and must then put auth_time into the ID token.
+func (p *Provider) AuthCodeURL(state, nonce, verifier, redirectURL string, fresh bool) string {
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), gooidc.Nonce(nonce)}
+	if fresh {
+		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	return p.config(redirectURL).AuthCodeURL(state, opts...)
 }
 
 // claims are the ID-token (or userinfo) fields the application uses.
@@ -79,6 +86,33 @@ type claims struct {
 	EmailVerified     flexBool `json:"email_verified"`
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
+	// AuthTime is auth_time: seconds since the epoch (some providers send
+	// it as a string). Read from the ID token only, never from userinfo.
+	AuthTime flexSeconds `json:"auth_time"`
+}
+
+// flexSeconds reads a JSON number of seconds, also when it is quoted or
+// written with a fraction or an exponent (rounded down); anything else, and
+// anything that is not a positive time an int64 holds, is 0.
+type flexSeconds int64
+
+func (s *flexSeconds) UnmarshalJSON(data []byte) error {
+	*s = 0
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err != nil {
+		return nil //nolint:nilerr // a malformed auth_time is an absent one, not a failed login
+	}
+	if v, err := n.Int64(); err == nil {
+		if v > 0 {
+			*s = flexSeconds(v)
+		}
+		return nil
+	}
+	// Below 2^62 the conversion is exact enough and cannot overflow.
+	if f, err := n.Float64(); err == nil && f >= 1 && f < 1<<62 {
+		*s = flexSeconds(f)
+	}
+	return nil
 }
 
 // flexBool reads a JSON boolean that some providers send as the string "true".
@@ -125,6 +159,10 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce, redirect
 	if err := idt.Claims(&c); err != nil {
 		return app.OIDCClaims{}, fmt.Errorf("oidc: read claims: %w", err)
 	}
+	var authTime time.Time
+	if c.AuthTime > 0 {
+		authTime = time.Unix(int64(c.AuthTime), 0)
+	}
 	if c.Email == "" {
 		c = p.userInfo(ctx, tok, idt.Subject, c)
 	}
@@ -132,7 +170,7 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce, redirect
 	if name == "" {
 		name = c.PreferredUsername
 	}
-	return app.OIDCClaims{Subject: idt.Subject, Email: c.Email, EmailVerified: bool(c.EmailVerified), Name: name}, nil
+	return app.OIDCClaims{Subject: idt.Subject, Email: c.Email, EmailVerified: bool(c.EmailVerified), Name: name, AuthTime: authTime}, nil
 }
 
 // userInfo fills the email (and a missing name) from the userinfo endpoint;

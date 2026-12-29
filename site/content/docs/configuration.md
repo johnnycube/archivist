@@ -97,6 +97,7 @@ the other fixed limits are under [Import an export](/docs/import/#what-an-import
 | `ARCHIVIST_OIDC_<ID>_REDIRECT_URL` | from `PUBLIC_URL` | Callback address, if it differs from `<PUBLIC_URL>/api/auth/oidc/<id>/callback`. One of the two has to be set. |
 | `ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP` | `1` | `0` admits only people who have an account already. |
 | `ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL` | `1` | `0` never links a login to an account because of its email address. |
+| `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME` | `0` | `1` lets a provider that reports no `auth_time` confirm changes by a new login, see [Confirming changes without a password](/docs/oidc/#confirming-changes-without-a-password). |
 
 ## Object store
 
