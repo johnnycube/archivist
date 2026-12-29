@@ -91,8 +91,9 @@ $ deploy/deploy.sh {{< version >}}
 
 If [cosign](https://docs.sigstore.dev/cosign/) is installed, the script verifies the image's signature first and then
 starts exactly the image that was verified, by its digest. A signature that does not verify stops it before anything
-changes. Without cosign it says that the image was not verified and goes on; `VERIFY_SIGNATURE=1` in `.env` makes that
-an error.
+changes. Without cosign, or for an image whose signer it does not know, it says that the image was not verified and
+goes on; `VERIFY_SIGNATURE=1` in `.env` makes that an error. Only the script verifies: a `docker compose up` of your own
+pulls the tag as it is.
 
 It ignores `COMPOSE_FILE`; name additional files in `ARCHIVIST_COMPOSE_OVERLAYS`, separated by spaces. It also takes
 `ARCHIVIST_IMAGE` from `.env` over the version you give it, so remove that line if you use the script.

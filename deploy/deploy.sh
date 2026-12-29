@@ -97,6 +97,10 @@ verify_signature() {
     identity="${identity:-^https://github\.com/johnnycube/archivist/\.github/workflows/release\.yml@}"
     issuer="${issuer:-https://token.actions.githubusercontent.com}"
   fi
+  if { [ -n "$identity" ] && [ -z "$issuer" ]; } || { [ -z "$identity" ] && [ -n "$issuer" ]; }; then
+    echo "deploy: set both COSIGN_IDENTITY_REGEXP and COSIGN_OIDC_ISSUER, or neither" >&2
+    exit 1
+  fi
   if [ -z "$identity" ] || [ -z "$issuer" ]; then
     [ "$mode" = 1 ] && { echo "deploy: VERIFY_SIGNATURE=1, but who signs $repo is not known: set COSIGN_IDENTITY_REGEXP and COSIGN_OIDC_ISSUER" >&2; exit 1; }
     log "signature not verified: $repo is not the published image and COSIGN_IDENTITY_REGEXP / COSIGN_OIDC_ISSUER are not set"

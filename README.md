@@ -113,7 +113,7 @@ On the host, in a checkout (or a directory holding `docker-compose.yml`,
 `deploy/` and your `.env`):
 
 ```bash
-deploy/deploy.sh                 # verify the signature (if cosign is installed), pull :latest, docker compose up -d, wait for /readyz
+deploy/deploy.sh                 # verify the signature (with cosign, if installed), pull :latest, docker compose up -d, wait for /readyz
 deploy/deploy.sh 1.2.3           # a specific version; roll back the same way
 REGISTRY=git.example.com IMAGE_NAME=me/archivist REGISTRY_USER=me REGISTRY_TOKEN=... deploy/deploy.sh   # another, private registry: logs in first
 ```
