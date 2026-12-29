@@ -29,6 +29,8 @@ describe('tagProblem', () => {
     expect(tagProblem('   ')).toMatch(/at least one/);
     expect(tagProblem('a,b')).toMatch(/comma/);
     expect(tagProblem('a\u0007b')).toMatch(/control/);
+    expect(tagProblem('a\u200bb')).toMatch(/invisible/);
+    expect(tagProblem('x\u202ey')).toMatch(/invisible/);
     expect(tagProblem('a'.repeat(MAX_TAG_BYTES + 1))).toMatch(/at most 64 bytes; this one has 65/);
     expect(tagProblem('ä'.repeat(33))).toMatch(/66/);
   });
@@ -41,16 +43,17 @@ describe('tagProblem', () => {
 });
 
 describe('withTag and withoutTag', () => {
-  it('add once, sorted, without changing the input', () => {
+  it('add once, as typed but for white space, without changing the input', () => {
     const tags = ['travel', 'books'];
-    expect(withTag(tags, ' Art ')).toEqual(['art', 'books', 'travel']);
-    expect(withTag(tags, 'BOOKS')).toEqual(['books', 'travel']);
+    expect(withTag(tags, '  Fine   Art ')).toEqual(['travel', 'books', 'Fine Art']);
+    expect(withTag(tags, 'BOOKS')).toEqual(['travel', 'books']);
     expect(withTag(undefined, 'x')).toEqual(['x']);
-    expect(withTag(tags, '  ')).toEqual(['books', 'travel']);
+    expect(withTag(tags, '  ')).toEqual(['travel', 'books']);
     expect(tags).toEqual(['travel', 'books']);
   });
-  it('remove by the normalized form', () => {
-    expect(withoutTag(['books', 'travel'], ' Books')).toEqual(['travel']);
+  it('remove a tag as it is stored', () => {
+    expect(withoutTag(['books', 'travel'], 'books')).toEqual(['travel']);
+    expect(withoutTag(['\ufeffwork', 'work'], '\ufeffwork')).toEqual(['work']);
     expect(withoutTag(['books'], 'nope')).toEqual(['books']);
     expect(withoutTag(undefined, 'x')).toEqual([]);
   });

@@ -42,15 +42,19 @@ func TestNormalizeTags(t *testing.T) {
 		t.Errorf("the most tags with repeats: %v", err)
 	}
 	for name, in := range map[string][]string{
-		"empty":              {""},
-		"only white space":   {" \t "},
-		"a comma":            {"a,b"},
-		"a NUL":              {"a\x00b"},
-		"a control char":     {"a\x1bb"},
-		"too long":           {strings.Repeat("a", app.MaxTagBytes+1)},
-		"invalid UTF-8":      {"a\xffb"},
-		"too many":           many,
-		"one bad among good": {"fine", ""},
+		"empty":                    {""},
+		"only white space":         {" \t "},
+		"a comma":                  {"a,b"},
+		"a NUL":                    {"a\x00b"},
+		"a control char":           {"a\x1bb"},
+		"too long":                 {strings.Repeat("a", app.MaxTagBytes+1)},
+		"invalid UTF-8":            {"a\xffb"},
+		"too many":                 many,
+		"a zero-width space alone": {"\u200b"},
+		"a direction override":     {"x\u202ey"},
+		"a byte order mark":        {"\ufeffwork"},
+		"a megabyte of spaces":     {strings.Repeat(" ", 1<<20) + "a"},
+		"one bad among good":       {"fine", ""},
 	} {
 		if got, err := app.NormalizeTags(in); !errors.Is(err, app.ErrBadTags) || got != nil {
 			t.Errorf("%s: %v, %v; want ErrBadTags", name, got, err)
@@ -144,5 +148,29 @@ func TestTagsOnEventsAndTheReadsThatUseThem(t *testing.T) {
 	other, _ := store.Users.Create(ctx, "other@example.com", "hash")
 	if list, err := a.Timeline.Tags(ctx, other.ID); err != nil || len(list) != 0 || list == nil {
 		t.Errorf("another user's tags = %#v, %v", list, err)
+	}
+}
+
+// A request body can hold far more tags than an event: refusing them must
+// not cost more than looking at the first few.
+func TestNormalizeTagsRefusesAHugeSetAtOnce(t *testing.T) {
+	huge := make([]string, 150_000)
+	for i := range huge {
+		huge[i] = fmt.Sprint(i)
+	}
+	start := time.Now()
+	if _, err := app.NormalizeTags(huge); !errors.Is(err, app.ErrBadTags) {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Errorf("refusing 150,000 tags took %v", d)
+	}
+	// The same tag over and over is one tag, however often.
+	same := make([]string, 150_000)
+	for i := range same {
+		same[i] = "again"
+	}
+	if got, err := app.NormalizeTags(same); err != nil || len(got) != 1 {
+		t.Errorf("one tag 150,000 times = %v, %v", got, err)
 	}
 }

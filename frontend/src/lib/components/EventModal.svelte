@@ -39,7 +39,7 @@
   // send(ev, change) saves one part and puts the server's answer — the whole
   // annotation, also what another tab changed meanwhile — on ev: the event
   // that was open when it started, whatever is open when the answer comes.
-  async function send(ev, change) {
+  async function send(ev, change, part = 'note') {
     saving = true;
     try {
       const a = await api.annotate(ev.id, change);
@@ -47,7 +47,10 @@
       dispatch('annotated', ev);
       return a;
     } catch (e) {
-      if (shown.id === ev.id) noteError = e.message;
+      // Beside the field it is about.
+      if (shown.id !== ev.id) return null;
+      if (part === 'tags') tagError = e.message;
+      else noteError = e.message;
       return null;
     } finally {
       saving = false;
@@ -68,7 +71,7 @@
   let tagError = '';
   async function setTags(ev, tags) {
     tagError = '';
-    const a = await send(ev, { tags });
+    const a = await send(ev, { tags }, 'tags');
     return !!a;
   }
   async function addTag() {

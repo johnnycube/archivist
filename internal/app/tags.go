@@ -29,13 +29,15 @@ type TagCount struct {
 // without regard to case and surrounding white space: it is trimmed and
 // lower-cased, runs of white space inside become one space. It is 1 to
 // MaxTagBytes bytes of valid UTF-8 without control characters and without a
-// comma (the separator of the tag filter). The result has no duplicates and
+// comma (the separator of the tag filter) or format characters. The result has no duplicates and
 // is sorted; more than MaxTagsPerEvent, or one bad tag, is ErrBadTags — a
 // set is refused whole, never cut.
 func NormalizeTags(tags []string) ([]string, error) {
-	out := make([]string, 0, len(tags))
+	out := make([]string, 0, min(len(tags), MaxTagsPerEvent+1))
 	for _, raw := range tags {
-		if !utf8.ValidString(raw) {
+		// Both bounds are checked before any work on the tag: a request
+		// body can carry a hundred thousand of them, or one of a megabyte.
+		if len(out) > MaxTagsPerEvent || len(raw) > maxRawTagBytes || !utf8.ValidString(raw) {
 			return nil, ErrBadTags
 		}
 		tag := strings.ToLower(strings.Join(strings.Fields(raw), " "))
@@ -53,7 +55,16 @@ func NormalizeTags(tags []string) ([]string, error) {
 	return out, nil
 }
 
-func badTagRune(r rune) bool { return r == ',' || unicode.IsControl(r) || r == utf8.RuneError }
+// maxRawTagBytes is the most a tag may measure before it is normalized:
+// room for white space around and inside it, not for a megabyte of it.
+const maxRawTagBytes = 4 * MaxTagBytes
+
+// badTagRune: the separator, control characters, and the format characters
+// (zero-width space, direction overrides, byte order mark) that would make
+// a tag invisible or two tags look the same.
+func badTagRune(r rune) bool {
+	return r == ',' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError
+}
 
 // Tags returns the user's tags with their event counts, by tag.
 func (s TimelineService) Tags(ctx context.Context, userID string) ([]TagCount, error) {

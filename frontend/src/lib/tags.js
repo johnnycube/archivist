@@ -23,7 +23,8 @@ export function tagProblem(tag, tags = []) {
   if (!t) return 'A tag needs at least one character.';
   if (t.includes(',')) return 'A tag cannot contain a comma.';
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(t)) return 'A tag cannot contain control characters.';
+  if (/[\u0000-\u001f\u007f-\u009f]|\p{Cf}/u.test(t))
+    return 'A tag cannot contain control or invisible characters.';
   const bytes = new TextEncoder().encode(t).length;
   if (bytes > MAX_TAG_BYTES)
     return `A tag is at most ${MAX_TAG_BYTES} bytes; this one has ${bytes}.`;
@@ -31,17 +32,22 @@ export function tagProblem(tag, tags = []) {
   return '';
 }
 
-// withTag(tags, tag) and withoutTag(tags, tag) are the sets after adding or
-// removing a tag: new sorted arrays, as the server answers them.
-export function withTag(tags, tag) {
-  const t = normalizeTag(tag);
+// withTag(tags, typed) is the set to send after adding what was typed. The
+// new tag goes as typed but for its white space: the server lower-cases,
+// and its rules for that are not the browser's for every letter.
+export function withTag(tags, typed) {
+  const t = String(typed ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ');
   const set = new Set(tags || []);
-  if (t) set.add(t);
-  return [...set].sort();
+  if (t && !set.has(normalizeTag(t))) set.add(t);
+  return [...set];
 }
+// withoutTag(tags, tag) is the set without one of its tags, compared as
+// stored.
 export function withoutTag(tags, tag) {
-  const t = normalizeTag(tag);
-  return (tags || []).filter((x) => x !== t);
+  return (tags || []).filter((x) => x !== tag);
 }
 
 // tagsParam(value) reads the `tag` filter of an address: the normalized

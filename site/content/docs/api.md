@@ -113,8 +113,8 @@ login answers `200` also when the login was not linked to your account.
 | `GET /api/events` | a page of events, newest first |
 | `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
 | `GET /api/events/{id}` | one event |
-| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}`, `{"tags"}` or several: changes your star, your note or your tags on an event. What you leave out stays as it is; `false`, an empty note and `[]` remove them. The note is text of at most 4096 bytes. `tags` is the whole set the event shall have: at most 20, each 1 to 64 bytes without commas, stored in lower case. Answers what the event has then: `favourite`, `note`, `tags` and `updated_at`. |
-| `GET /api/tags` | your tags with the number of events that carry each: `{"tags": [{"tag", "events"}]}`. An event then carries `favourite` and `note` wherever it is read, also in the export |
+| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}`, `{"tags"}` or several: changes your star, your note or your tags on an event. What you leave out stays as it is; `false`, an empty note and `[]` remove them. The note is text of at most 4096 bytes. `tags` is the whole set the event shall have: at most 20, each 1 to 64 bytes without commas, stored in lower case. Answers what the event has then: `favourite`, `note`, `tags` and `updated_at`. An event then carries `favourite`, `note` and `tags` wherever it is read, also in the export |
+| `GET /api/tags` | your tags with the number of events that carry each: `{"tags": [{"tag", "events"}]}`. |
 | `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
 | `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
 
