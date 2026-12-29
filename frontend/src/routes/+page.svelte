@@ -114,6 +114,7 @@
   // Makes the address bar say what the filters are, where applying it changed
   // them (see pruneConnections), without a history entry.
   function correctAddress() {
+    clearTimeout(qTimer); // a debounced write would put the old address back
     urlQS = filtersToQS();
     if (location.search.replace(/^\?/, '') !== urlQS)
       replaceState(location.pathname + (urlQS ? '?' + urlQS : ''), {});
@@ -451,6 +452,10 @@
       if (seq !== reqSeq) return; // filters changed meanwhile: this page is stale
       items = appendItems(items, d.items);
       cursor = d.next_cursor || '';
+    } catch (e) {
+      // The conversation went away while it was read: reload says so.
+      if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
+      reload();
     } finally {
       loadingMore = false;
     }
