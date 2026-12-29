@@ -552,7 +552,13 @@ func (a AuthService) oidcLinkByEmail(ctx context.Context, p OIDCProviderConfig, 
 	if !p.LinkByEmail || !u.EmailVerified {
 		return domain.User{}, ErrOIDCEmailInUse
 	}
-	return u, a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email)
+	if err := a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email); err != nil {
+		return u, err
+	}
+	// The one link nobody confirmed in a session: the owner must see it,
+	// whatever becomes of the login it happened in.
+	a.audit(ctx, u.ID, AuditLoginLinked, p.ID)
+	return u, nil
 }
 
 // oidcSignup creates an account for an identity that matches none, if the
@@ -576,13 +582,10 @@ func (a AuthService) oidcSignup(ctx context.Context, p OIDCProviderConfig, c OID
 	if err != nil {
 		return domain.User{}, err
 	}
+	a.audit(ctx, u.ID, AuditSignedUp, p.ID) // it exists, whatever follows
 	if err := a.Users.MarkEmailVerified(ctx, u.ID); err != nil {
 		return domain.User{}, err
 	}
 	u.EmailVerified = true
-	if err := a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email); err != nil {
-		return u, err
-	}
-	a.audit(ctx, u.ID, AuditSignedUp, p.ID)
-	return u, nil
+	return u, a.Users.LinkIdentity(ctx, u.ID, p.ID, c.Subject, email)
 }

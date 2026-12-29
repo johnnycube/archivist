@@ -21,7 +21,8 @@ container does.
   would want to know about: account created (by signup, by a provider
   login or by the operator), login (password or provider),
   password changed (by the owner) or reset (by the operator), a login linked
-  or removed (by the owner or the operator), one session or all others ended.
+  (by the owner, or by a provider login that matched the account's verified
+  email) or removed (by the owner or the operator), one session or all others ended.
   The action names (`app.Audit*`) are stored and go over the wire; they are
   only ever added to.
 - **Failed attempts are not recorded.** A wrong password for a known email

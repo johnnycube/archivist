@@ -120,3 +120,32 @@ func TestActivityRecordsProviderLogins(t *testing.T) {
 		}
 	}
 }
+
+// A provider login that is attached to an account by its verified email is
+// the one link nobody confirmed in a session: the owner's log shows it.
+func TestActivityRecordsALoginLinkedByEmail(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@idp.example", EmailVerified: true}}
+	h := oidcHandler(t, idp, true)
+	logIn := func() *http.Cookie {
+		t.Helper()
+		attempt, state := startLogin(t, h)
+		rec := callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode())
+		c := cookieNamed(rec, rest.CookieName)
+		if rec.Header().Get("Location") != "/" || c == nil {
+			t.Fatalf("provider login = %q", rec.Header().Get("Location"))
+		}
+		return c
+	}
+	logIn() // creates the account, its email verified by the provider
+	idp.claims.Subject = "s2"
+	session := logIn() // another identity with the same verified email
+
+	got := activity(t, h, session)
+	want := []string{"logged_in_provider", "login_linked", "logged_in_provider", "signed_up"}
+	if a := actions(got); fmt.Sprint(a) != fmt.Sprint(want) {
+		t.Fatalf("activity = %v; want %v", a, want)
+	}
+	if got.Activity[1].Detail != "idp" || got.Activity[3].Detail != "idp" {
+		t.Errorf("details = %+v", got.Activity)
+	}
+}
