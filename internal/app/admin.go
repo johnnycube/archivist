@@ -79,6 +79,12 @@ func (s AdminService) UnlinkLogins(ctx context.Context, email string) (int, erro
 	if u.PasswordHash == "" {
 		return 0, ErrLastLogin
 	}
+	// Sessions go first as well as last: a link attempt in flight re-checks
+	// its session after writing (linkAsserted), so one that writes after the
+	// listing below finds its session gone and takes its link back.
+	if err := s.Auth.Sessions.RevokeUser(ctx, u.ID); err != nil {
+		return 0, err
+	}
 	ids, err := s.Auth.Users.Identities(ctx, u.ID)
 	if err != nil {
 		return 0, err

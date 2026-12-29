@@ -337,7 +337,11 @@ func (a AuthService) OIDCAbandonLink(ctx context.Context, state, sessionToken st
 // change or reset, a removed login, the operator's unlink-logins: somebody
 // cleaning up after an intruder — the link must not survive that cleanup. It
 // is removed again (unless it was there before, keep) and the attempt
-// answers ErrOIDCState.
+// answers ErrOIDCState. Two things are accepted: the store refusing to
+// remove it as the account's last usable login (ErrLastLogin — an account
+// without a password whose other logins are all at providers no longer
+// configured; taking the link back would lock it out), and a login through
+// the new identity in the instant before the undo.
 func (a AuthService) undoLinkUnlessLive(ctx context.Context, sessionToken, userID, provider, subject string, keep bool) error {
 	_, live, err := a.Authenticate(ctx, sessionToken)
 	if err == nil && live {

@@ -408,6 +408,44 @@ func TestOIDCLinkDoesNotSurviveASessionRevokedMeanwhile(t *testing.T) {
 	}
 }
 
+// The undo takes back only what the attempt added: a login the account had
+// before stays, whatever happens to the session.
+func TestOIDCRelinkOvertakenByARevocationKeepsTheLoginThatWasThere(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	idp := &revokingIDP{fakeIDP: &fakeIDP{claims: app.OIDCClaims{Subject: "mine", Email: "me@example.com", EmailVerified: true}}, revoke: func() {}}
+	a := app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Hasher: crypto.Hasher{},
+		OIDC: []app.OIDCProviderConfig{{ID: "idp", Name: "IdP", Provider: idp}},
+	})
+	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func() error {
+		_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "password123", SessionToken: token}, "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", token)
+		return err
+	}
+	if err := link(); err != nil {
+		t.Fatal(err)
+	}
+	idp.revoke = func() {
+		if err := store.Sessions.RevokeUser(ctx, me.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := link(); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("relink overtaken by a revocation = %v; want ErrOIDCState", err)
+	}
+	if ids, _ := store.Users.Identities(ctx, me.ID); len(ids) != 1 || ids[0].Subject != "mine" {
+		t.Errorf("identities = %+v; want the login that was there before", ids)
+	}
+}
+
 func TestOIDCRefusals(t *testing.T) {
 	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@example.com", EmailVerified: true}}
 	a, _ := newOIDCApp(t, idp, app.OIDCProviderConfig{AutoSignup: false})

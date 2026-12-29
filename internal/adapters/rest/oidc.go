@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -115,7 +116,7 @@ func (s *Server) finishOIDCLink(w http.ResponseWriter, r *http.Request, st app.O
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
 		// The confirmation is used up all the same.
-		if st.State != "" && q.Get("state") == st.State {
+		if st.State != "" && subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(st.State)) == 1 {
 			if err := s.App.Auth.OIDCAbandonLink(r.Context(), st.State, s.sessionToken(r)); err != nil {
 				s.serverError(w, r, err)
 				return

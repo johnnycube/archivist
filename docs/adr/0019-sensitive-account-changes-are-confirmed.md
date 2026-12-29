@@ -50,7 +50,12 @@ password or delete the archive.
   (`sessions.link_state_hash`, `link_expires_at`, migration 0026;
   `Sessions.SetPendingLink`). The callback links only after consuming that
   record (`TakePendingLink`, one atomic step, before the code is redeemed),
-  so an attempt links at most once. The attempt cookie the browser carries
+  so an attempt links at most once. A provider error on the callback (the
+  person cancelled there) consumes the record too (`OIDCAbandonLink`). After
+  writing the link the use case checks the session once more: if it was
+  revoked during the round trip to the provider — a password reset, a
+  removed login — a link that was not there before is taken back, so it
+  does not survive the cleanup. The attempt cookie the browser carries
   is not signed and proves nothing: without the record, a holder of a
   session could write a cookie naming the session's user and link a login
   with no confirmation at all.
