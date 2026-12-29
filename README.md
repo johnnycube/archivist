@@ -190,7 +190,7 @@ before switching and the `/healthz` version after.
   crash recovery of interrupted imports, and Prometheus `/metrics` (behind
   `METRICS_TOKEN`): requests per route and status class with latency
   histograms (`archivist_http_*`), import runs per source and outcome
-  (`archivist_imports_total{outcome="done|cancelled|timeout|too_many_events|archive_error|server_fault"}`),
+  (`archivist_imports_total{outcome="done|cancelled|timeout|too_many_events|storage_quota|archive_error|server_fault"}`),
   their duration and events written, the queue (`archivist_imports_queued`,
   `archivist_imports_running`), and the Go runtime and process.
 
@@ -323,7 +323,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `DATA_DIR` | `./data` | Staged uploads (`uploads/`) and filesystem blobs (`blobs/`); must persist |
 | `MAX_UPLOAD_MB` | `8192` | Cap on one import upload, all parts together |
 | `MAX_ACTIVE_IMPORTS` | `3` | Queued, running and still-uploading imports per user |
-| `MAX_USER_ARCHIVE_GB` | `50` | Storage a user's imports may occupy (GiB): uploaded archives plus extracted media, and uploads in flight |
+| `MAX_USER_ARCHIVE_GB` | `50` | Storage a user's imports may occupy (GiB): uploaded archives plus extracted media, and uploads in flight. Checked when an upload is admitted and again while an import extracts media: an import that would go over stops |
 | `IMPORT_TIMEOUT` | `12h` | An import running longer is stopped (at least `1m`; `0` = no limit) |
 | `MAX_IMPORT_EVENTS` | `25000000` | An import whose archive yields more events is stopped there |
 | `ALLOW_SIGNUP` | `0` | `1` opens password registration to anyone who reaches the server; closed, signup answers 403 and accounts come from `archivist admin create-user` |

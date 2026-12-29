@@ -27,7 +27,7 @@ func importDir(t *testing.T, dir string) ([]domain.Event, *domain.Coverage, map[
 	}
 	im := bundle.NewImporter(New())
 	blobs := map[string]bool{}
-	im.PutBlob = func(key, _ string, r io.Reader) error {
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 		blobs[key] = true
 		_, err := io.Copy(io.Discard, r)
 		return err
@@ -303,7 +303,7 @@ func TestNonMediaAttachmentsAreStored(t *testing.T) {
 	}
 	stored := map[string]bool{}
 	im := bundle.NewImporter(New())
-	im.PutBlob = func(key, _ string, r io.Reader) error {
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 		stored[key] = true
 		_, err := io.Copy(io.Discard, r)
 		return err

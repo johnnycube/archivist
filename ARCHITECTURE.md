@@ -599,7 +599,10 @@ imports and API pulls share this one pipeline.
 >    (advisory) and free disk before the body is read; parts stream into
 >    `app.Staging`; `Enqueue` creates a queued `import_jobs` row through
 >    `Jobs.CreateWithin`, which enforces the quotas in the same atomic step
->    (PostgreSQL: under the user's row lock) → `202`.
+>    (PostgreSQL: under the user's row lock) → `202`. The worker holds the
+>    media a run extracts against the same storage limit (`mediaQuota`) and
+>    stops the import when it is reached; the filesystem blob store keeps
+>    1 GiB free.
 > 2. `app.Worker` claims the job (`FOR UPDATE SKIP LOCKED`, round-robin across
 >    users so one backlog cannot starve the rest), ensures the `accounts` row
 >    (`INSERT … ON CONFLICT`), preserves each part write-once at

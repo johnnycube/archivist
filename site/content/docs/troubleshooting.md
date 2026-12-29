@@ -113,9 +113,19 @@ Raise `MAX_UPLOAD_MB` in `.env` and run `docker compose up -d`. The proxy needs 
 
 Your stored exports and media fill the quota. Delete an import you do not need, or raise `MAX_USER_ARCHIVE_GB`.
 
+### Stopped: the files in this archive would take what you store over this server's limit
+
+The ZIP itself fitted, the pictures, audio and video in it did not. What the import saved until then is kept. Delete an
+import you do not need (or this one), or raise `MAX_USER_ARCHIVE_GB`, then use Reprocess: files that are stored already
+are not stored again. (An import made with a build from before version 0.1 stores its files once more when it is reprocessed and needs
+the room for that until the run is through.)
+
 ### the server does not have enough free disk space for this upload
 
 The disk under `/data` needs room for the upload and 1 GiB more.
+
+An import that fails with a server error although the upload went through can have the same cause: the filesystem blob
+store refuses to write when less than 1 GiB would stay free. The log names it ("not enough free disk space").
 
 ### upload could not be read (interrupted or malformed)
 

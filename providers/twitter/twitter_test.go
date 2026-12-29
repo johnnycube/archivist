@@ -21,7 +21,7 @@ func importTestdata(t *testing.T) ([]domain.Event, *domain.Coverage, map[string]
 	}
 	blobs := map[string]int64{}
 	im := bundle.NewImporter(New())
-	im.PutBlob = func(key, _ string, r io.Reader) error {
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 		n, err := io.Copy(io.Discard, r)
 		blobs[key] = n
 		return err

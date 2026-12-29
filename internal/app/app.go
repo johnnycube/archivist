@@ -89,6 +89,7 @@ func New(d Deps) *App {
 			Jobs: d.Jobs, Catalog: d.Catalog, Engine: d.Engine,
 			Events: d.Events, Accounts: d.Accounts, Blobs: d.Blobs,
 			Staging: d.Staging, Log: log, Clock: clock, Budget: d.ImportBudget, Observer: d.ImportObserver,
+			StorageLimit: d.Limits.MaxArchiveBytes,
 		},
 	}
 }
