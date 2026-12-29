@@ -19,6 +19,7 @@ func RunSecondFactors(t *testing.T, newStore SecondFactorStore) {
 	t.Run("a recovery code works once, for its user", func(t *testing.T) { factorRecoveryCodes(t, newStore) })
 	t.Run("removing takes secret and codes", func(t *testing.T) { factorRemove(t, newStore) })
 	t.Run("nothing is kept for a user that is gone", func(t *testing.T) { factorFollowsUser(t, newStore) })
+	t.Run("a secret is replaced only while it is the one named", func(t *testing.T) { factorReseal(t, newStore) })
 }
 
 func must(t *testing.T, ok bool, err error, what string) {
@@ -269,4 +270,42 @@ func factorFollowsUser(t *testing.T, newStore SecondFactorStore) {
 	if st, ok := factorState(t, f, bob); !ok || !st.Confirmed {
 		t.Errorf("bob's state after alice was deleted = %+v, %v", st, ok)
 	}
+}
+
+func factorReseal(t *testing.T, newStore SecondFactorStore) {
+	f, env, _ := newStore(t)
+	alice, bob := enrolled(t, f, env), enrolled(t, f, env)
+	pending := env.NewUser(t)
+	ok, err := f.Begin(ctx, pending, "PENDING", t0)
+	must(t, ok, err, "Begin")
+
+	ok, err = f.Reseal(ctx, alice, "NOT-IT", "OTHER")
+	mustNot(t, ok, err, "Reseal(from another secret)")
+	ok, err = f.Reseal(ctx, alice, "SECRET", "SECRET-2")
+	must(t, ok, err, "Reseal(confirmed)")
+	ok, err = f.Reseal(ctx, alice, "SECRET", "SECRET-3")
+	mustNot(t, ok, err, "Reseal(from the secret that was replaced)")
+	ok, err = f.Reseal(ctx, pending, "PENDING", "PENDING-2")
+	must(t, ok, err, "Reseal(pending)")
+	for _, id := range []string{"not-an-id", "00000000-0000-4000-8000-000000000000"} {
+		ok, err = f.Reseal(ctx, id, "SECRET", "X")
+		mustNot(t, ok, err, "Reseal(nobody)")
+	}
+
+	// Only the secret changed: alice is still confirmed, with her step and codes.
+	st, _ := factorState(t, f, alice)
+	if st.Secret != "SECRET-2" || !st.Confirmed || st.LastStep != 100 || st.RecoveryCodes != 2 {
+		t.Errorf("alice after Reseal = %+v", st)
+	}
+	if st, _ := factorState(t, f, bob); st.Secret != "SECRET" {
+		t.Errorf("bob's secret changed with alice's: %+v", st)
+	}
+	if st, _ := factorState(t, f, pending); st.Secret != "PENDING-2" || st.Confirmed {
+		t.Errorf("the pending secret after Reseal = %+v", st)
+	}
+	// The pending secret is confirmed under its new value, not the old one.
+	ok, err = f.Confirm(ctx, pending, "PENDING", 5, nil, t0)
+	mustNot(t, ok, err, "Confirm(the replaced pending secret)")
+	ok, err = f.Confirm(ctx, pending, "PENDING-2", 5, nil, t0)
+	must(t, ok, err, "Confirm(the new pending secret)")
 }

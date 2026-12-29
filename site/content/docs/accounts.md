@@ -82,8 +82,19 @@ docker compose exec app /app/archivist admin disable-2fa -email you@example.org
 
 Their password then logs in alone. The change appears in the activity list of their account.
 
-The server keeps the secret of the authenticator app in the database as it is, because it has to compute the codes
-from it. Someone who can read your database can compute them too.
+The server has to keep the secret of the authenticator app, because it computes the codes from it. Without
+[`SECRETS_KEY`](/docs/configuration/) it is in the database as it is, and someone who can read your database can compute
+the codes too. Set `SECRETS_KEY` to store it encrypted:
+
+```sh
+echo "SECRETS_KEY=$(openssl rand -base64 32)" >> .env
+docker compose up -d
+```
+
+Secrets that are already there are encrypted the next time their account logs in. Keep the key with your backups. If it
+is lost or removed, the accounts with a two-factor login cannot log in with their password; put the key back, or
+switch the second factor off for them with `disable-2fa`. To replace the key, move the old value to
+`SECRETS_KEY_PREVIOUS` and set a new `SECRETS_KEY`.
 
 ## Passkeys
 

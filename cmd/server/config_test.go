@@ -19,6 +19,7 @@ func clearEnv(t *testing.T) {
 		"BLOB_S3_ACCESS_KEY", "BLOB_S3_SECRET_KEY", "BLOB_S3_REGION", "BLOB_S3_SSE",
 		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "API_RATE_LIMIT", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
 		"IMPORT_TIMEOUT", "MAX_IMPORT_EVENTS", "PUBLIC_URL", "ARCHIVIST_OIDC_PROVIDERS",
+		"SECRETS_KEY", "SECRETS_KEY_PREVIOUS",
 	} {
 		t.Setenv(k, "")
 	}
@@ -366,6 +367,37 @@ func TestConfigAPIRateLimit(t *testing.T) {
 		t.Setenv("API_RATE_LIMIT", bad)
 		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "API_RATE_LIMIT") {
 			t.Errorf("API_RATE_LIMIT=%s: err = %v; want it refused by name", bad, err)
+		}
+	}
+}
+
+func TestConfigSecretsKey(t *testing.T) {
+	clearEnv(t)
+	c, err := loadConfig()
+	if err != nil || c.Secrets.Enabled() {
+		t.Fatalf("without a key: enabled %v, %v", c.Secrets.Enabled(), err)
+	}
+	const key, other = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=", "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="
+	t.Setenv("SECRETS_KEY", " "+key+" ")
+	t.Setenv("SECRETS_KEY_PREVIOUS", other)
+	c, err = loadConfig()
+	if err != nil || !c.Secrets.Enabled() {
+		t.Fatalf("with a key: enabled %v, %v", c.Secrets.Enabled(), err)
+	}
+	for name, env := range map[string][2]string{
+		"a short key":             {"c2hvcnQ=", ""},
+		"not base64":              {"not a key at all!", ""},
+		"a bad previous key":      {key, "c2hvcnQ="},
+		"only a previous key set": {"", key},
+	} {
+		t.Setenv("SECRETS_KEY", env[0])
+		t.Setenv("SECRETS_KEY_PREVIOUS", env[1])
+		_, err := loadConfig()
+		if err == nil || !strings.Contains(err.Error(), "SECRETS_KEY") {
+			t.Errorf("%s = %v; want it refused", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "c2hvcnQ") || strings.Contains(err.Error(), "not a key") || strings.Contains(err.Error(), key)) {
+			t.Errorf("%s: the error repeats the key: %v", name, err)
 		}
 	}
 }

@@ -35,7 +35,8 @@ internal/app/         APPLICATION LAYER
 internal/adapters/    implementations of the ports
   memory/               in-memory adapters; NewStore wires them (cascading delete)
   postgres/             PostgreSQL repositories, jobs, sessions, attempts (lib/pq) + goose
-  crypto/               Argon2id password hasher; TOTP codes (pquerna/otp)
+  crypto/               Argon2id password hasher; TOTP codes (pquerna/otp); Sealer +
+                          SealedSecondFactors (SECRETS_KEY, ADR 0023)
   webauthn/             app.PasskeyVerifier on go-webauthn; webauthntest.Device is the
                           authenticator the tests use (descope/virtualwebauthn)
   blob/                 write-once blob store: filesystem, S3 (minio-go)

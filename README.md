@@ -199,9 +199,9 @@ before switching and the `/healthz` version after.
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), password reset by email, encryption of stored
-secrets (the one there is, the secret of a two-factor login, is stored as it
-is), an external search engine. `ARCHITECTURE.md` describes
+path), password reset by email, encryption of events and media by the
+application (the secret of a two-factor login is encrypted with `SECRETS_KEY`,
+ADR 0023), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
 
 ## HTTP API
@@ -371,6 +371,8 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `API_RATE_LIMIT` | `1200` | Requests to `/api/` one client (IP; IPv6 /64) may make per minute, over all routes, after a burst of as many; `0` = no limit. Login and the other credential routes have stricter limits of their own |
 | `TRUSTED_ORIGINS` | unset | Extra origins the CSRF check accepts (comma-separated) |
 | `METRICS_TOKEN` | unset | Bearer token for `/metrics` (at least 16 chars); unset = open |
+| `SECRETS_KEY` | unset | Encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Unset = stored as they are. Existing secrets are encrypted at their account's next login. Without the key they cannot be read: those accounts' password logins fail until it is back or `admin disable-2fa` switched the second factor off |
+| `SECRETS_KEY_PREVIOUS` | unset | The key used before, while `SECRETS_KEY` is being replaced |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `SEED_DEMO` | unset | `1` seeds the demo account `demo` / `demo` (in-memory only; ignored with `DATABASE_URL`); `force` also seeds PostgreSQL |
 | `BLOB_S3_ENDPOINT` | unset | Set to store blobs in an S3-compatible object store (the shipped deployment); unset = filesystem under `DATA_DIR/blobs` |

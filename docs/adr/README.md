@@ -29,3 +29,4 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0020](0020-an-audit-log-the-owner-reads.md) | An audit log of account activity that the owner reads |
 | [0021](0021-a-second-factor-for-the-password-login.md) | A second factor (TOTP) for the password login |
 | [0022](0022-passkeys.md) | Passkeys (WebAuthn) as another way to log in |
+| [0023](0023-sealing-stored-secrets.md) | Sealing the secrets the server stores (`SECRETS_KEY`) |

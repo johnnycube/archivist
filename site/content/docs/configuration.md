@@ -59,6 +59,8 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
 | `API_RATE_LIMIT` | `1200` | Requests to the API that one client address may make per minute, after a burst of as many; `0` switches the limit off. Login, signup and upload have stricter limits of their own. |
 | `TRUSTED_ORIGINS` | empty | Other origins, separated by commas, whose pages may call the API. Needed only if a proxy changes the host name. |
 | `METRICS_TOKEN` | empty | Token for `/metrics`, at least 16 characters without spaces. Empty leaves `/metrics` open. |
+| `SECRETS_KEY` | empty | Key that encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Empty stores them as they are. See [Two-factor login](/docs/accounts/#two-factor-login). |
+| `SECRETS_KEY_PREVIOUS` | empty | The key you used before, while you replace `SECRETS_KEY`. Secrets it encrypted are still read and are encrypted with the new key at the next login of their account. |
 
 ## Logins
 

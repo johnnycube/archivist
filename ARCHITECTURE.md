@@ -777,7 +777,8 @@ ones, so it is no account-existence oracle; a success resets only the pair.
 The client IP is the Nth-from-right `X-Forwarded-For` hop
 (`TRUSTED_PROXIES=N`). Signup can be disabled. *Open:* counting and recording
 a failure are two steps, so parallel attempts can overshoot a limit by their
-number (bounded by the per-IP limit). **TOTP** guards the password login (ADR 0021): a code is accepted once
+number (bounded by the per-IP limit). The TOTP secret is sealed with `SECRETS_KEY` when one is set (AES-256-GCM, bound to the user id,
+`crypto.SealedSecondFactors`, ADR 0023). **TOTP** guards the password login (ADR 0021): a code is accepted once
 (`last_step`), wrong codes have a budget of 10 per account in 15 minutes, and
 ten one-time recovery codes stand in for a lost phone; a provider login is not
 asked for a code. **Passkeys** (WebAuthn, ADR 0022) are another way to log in: discoverable
