@@ -84,7 +84,11 @@ fi
 # signature is for, so a tag moved after the check changes nothing.
 verify_signature() {
   local mode="${VERIFY_SIGNATURE:-auto}" ref="$ARCHIVIST_IMAGE" repo identity issuer out digest
-  [ "$mode" = 0 ] && return 0
+  case "$mode" in
+    0) return 0 ;;
+    auto | 1) ;;
+    *) echo "deploy: VERIFY_SIGNATURE=$mode: want auto, 1 or 0" >&2; exit 1 ;;
+  esac
   repo="${ref%@*}"
   case "${repo##*/}" in *:*) repo="${repo%:*}" ;; esac
   identity="${COSIGN_IDENTITY_REGEXP:-}"
@@ -104,19 +108,18 @@ verify_signature() {
     return 0
   fi
   if ! out="$(cosign verify "$ref" --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$issuer" 2>&1)"; then
-    echo "deploy: the signature of $ref could not be verified; nothing was changed. cosign said:" >&2
+    echo "deploy: the signature of $ref could not be verified; nothing was deployed. cosign said:" >&2
     printf '%s\n' "$out" | tail -5 >&2
     exit 1
   fi
-  digest="$(printf '%s' "$out" | grep -o '"docker-manifest-digest":"sha256:[0-9a-f]\{64\}"' | head -1 | cut -d'"' -f4)"
-  [ -n "$digest" ] || { echo "deploy: cosign verified $ref but named no digest; nothing was changed" >&2; exit 1; }
+  digest="$(printf '%s' "$out" | grep -o '"docker-manifest-digest":"sha256:[0-9a-f]\{64\}"' | head -1 | cut -d'"' -f4 || true)"
+  [ -n "$digest" ] || { echo "deploy: cosign verified $ref but named no digest; nothing was deployed" >&2; exit 1; }
   log "signature verified: $ref is $digest"
   export ARCHIVIST_IMAGE="${repo}@${digest}"
 }
 verify_signature
 
-previous="$("${compose[@]}" images --format '{{.Repository}}:{{.Tag}}' app 2>/dev/null | head -1 || true)"
-log "deploying $ARCHIVIST_IMAGE${previous:+ (currently $previous)}"
+log "deploying $ARCHIVIST_IMAGE"
 "${compose[@]}" pull app
 "${compose[@]}" up -d --remove-orphans
 

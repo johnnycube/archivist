@@ -21,7 +21,7 @@ services:
     # host. PostgreSQL takes it when the volume is first created: for an
     # existing one change it in the database too
     # (docker compose exec db psql -U archivist -c "ALTER USER archivist PASSWORD '...'").
-    # Letters and digits only, or URL-encode it: it goes into DATABASE_URL below.
+    # Letters and digits only: it also goes into DATABASE_URL below, as it is.
     environment:
       POSTGRES_USER: archivist
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archivist}
