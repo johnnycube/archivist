@@ -157,10 +157,11 @@ func TestOIDCAutoSignupNeedsAVerifiedEmail(t *testing.T) {
 	}
 }
 
-// startLink runs OIDCStartLink for userID, whose password is "password123".
-func startLink(t *testing.T, a *app.App, userID string) app.OIDCState {
+// startLink runs OIDCStartLink for userID, whose password is "password123",
+// confirmed in the session token.
+func startLink(t *testing.T, a *app.App, userID, token string) app.OIDCState {
 	t.Helper()
-	u, st, err := a.Auth.OIDCStartLink(context.Background(), "idp", userID, app.Confirmation{Password: "password123"}, "https://app.example/cb")
+	u, st, err := a.Auth.OIDCStartLink(context.Background(), "idp", userID, app.Confirmation{Password: "password123", SessionToken: token}, "https://app.example/cb")
 	if err != nil || u == "" || st.LinkUserID != userID || st.State == "" {
 		t.Fatalf("OIDCStartLink = %q, %+v, %v", u, st, err)
 	}
@@ -171,24 +172,28 @@ func TestOIDCLinkFromSession(t *testing.T) {
 	ctx := context.Background()
 	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "ME@example.com", EmailVerified: true}}
 	a, store := newOIDCApp(t, idp, app.OIDCProviderConfig{AutoSignup: false, LinkByEmail: false})
-	me, _, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	me, myToken, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
+	other, otherToken, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
+	}
+	finish := func(st app.OIDCState, state, token string) error {
+		_, err := a.Auth.OIDCFinishLink(ctx, st, state, "c", "r", token)
+		return err
 	}
 
-	st := startLink(t, a, me.ID)
-	// The attempt is bound to the user it was started for.
-	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", other.ID); !errors.Is(err, app.ErrOIDCState) {
+	st := startLink(t, a, me.ID, myToken)
+	// The attempt is bound to the session it was confirmed in.
+	if err := finish(st, st.State, otherToken); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("finishing as another user = %v; want ErrOIDCState", err)
 	}
-	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", ""); !errors.Is(err, app.ErrOIDCState) {
+	if err := finish(st, st.State, ""); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("finishing without a session = %v; want ErrOIDCState", err)
 	}
-	if err := a.Auth.OIDCFinishLink(ctx, st, "forged", "c", "r", me.ID); !errors.Is(err, app.ErrOIDCState) {
+	if err := finish(st, "forged", myToken); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("wrong state = %v; want ErrOIDCState", err)
 	}
 	// A link attempt never logs in; a login attempt never links.
@@ -196,15 +201,20 @@ func TestOIDCLinkFromSession(t *testing.T) {
 		t.Errorf("link attempt finished as a login = %v; want ErrOIDCState", err)
 	}
 	login := start(t, a)
-	if err := a.Auth.OIDCFinishLink(ctx, login, login.State, "c", "r", me.ID); !errors.Is(err, app.ErrOIDCState) {
+	if err := finish(login, login.State, myToken); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("login attempt finished as a link = %v; want ErrOIDCState", err)
 	}
-	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", "", app.Confirmation{Password: "password123"}, "r"); !errors.Is(err, app.ErrOIDCState) {
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", "", app.Confirmation{Password: "password123", SessionToken: myToken}, "r"); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("OIDCStartLink without a user = %v; want ErrOIDCState", err)
 	}
+	if _, ok, _ := store.Users.ByIdentity(ctx, "idp", "s1"); ok {
+		t.Fatal("a refused attempt linked the identity")
+	}
 
-	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", me.ID); err != nil {
-		t.Fatal(err)
+	// None of the refusals above used the attempt up.
+	uid, err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", myToken)
+	if err != nil || uid != me.ID {
+		t.Fatalf("OIDCFinishLink = %q, %v; want me", uid, err)
 	}
 	if u, ok, _ := store.Users.ByIdentity(ctx, "idp", "s1"); !ok || u.ID != me.ID || !u.EmailVerified {
 		t.Errorf("after linking: ByIdentity = %+v, %v; want me, email verified", u, ok)
@@ -218,21 +228,119 @@ func TestOIDCLinkFromSession(t *testing.T) {
 		t.Errorf("login through the linked provider = %+v, %v", u, err)
 	}
 	// Linking the same identity again is fine; to another user it is not.
-	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", me.ID); err != nil {
+	st = startLink(t, a, me.ID, myToken)
+	if err := finish(st, st.State, myToken); err != nil {
 		t.Errorf("relinking = %v", err)
 	}
-	st2 := startLink(t, a, other.ID)
-	if err := a.Auth.OIDCFinishLink(ctx, st2, st2.State, "c", "r", other.ID); !errors.Is(err, app.ErrIdentityTaken) {
+	st2 := startLink(t, a, other.ID, otherToken)
+	if err := finish(st2, st2.State, otherToken); !errors.Is(err, app.ErrIdentityTaken) {
 		t.Errorf("linking my identity to another user = %v; want ErrIdentityTaken", err)
 	}
 	// A provider email that is not the account's does not verify the account.
 	idp.claims = app.OIDCClaims{Subject: "s2", Email: "someone-else@example.com", EmailVerified: true}
-	st2 = startLink(t, a, other.ID)
-	if err := a.Auth.OIDCFinishLink(ctx, st2, st2.State, "c", "r", other.ID); err != nil {
+	st2 = startLink(t, a, other.ID, otherToken)
+	if err := finish(st2, st2.State, otherToken); err != nil {
 		t.Fatal(err)
 	}
 	if u, _, _ := store.Users.ByID(ctx, other.ID); u.EmailVerified {
 		t.Error("a different provider email verified the account's email")
+	}
+}
+
+// What the browser carries is not proof of a confirmed attempt: only an
+// attempt OIDCStartLink recorded on the session links, and only once.
+func TestOIDCLinkNeedsTheAttemptTheServerRecorded(t *testing.T) {
+	ctx := context.Background()
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "attacker", Email: "attacker@example.com", EmailVerified: true}}
+	a, store, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{})
+	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := func(st app.OIDCState, token string) error {
+		_, err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", token)
+		return err
+	}
+	linked := func() int {
+		ids, err := store.Users.Identities(ctx, me.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+
+	// The holder of a session makes up a whole attempt, naming the session's
+	// user: no password was given, nothing was recorded, nothing is linked.
+	forged := app.OIDCState{Provider: "idp", State: "made-up-state", Nonce: "n", Verifier: "v", LinkUserID: me.ID}
+	if err := finish(forged, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("a made-up attempt = %v; want ErrOIDCState", err)
+	}
+	// A refused start records nothing either.
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "wrong-password", SessionToken: token}, "r"); !errors.Is(err, app.ErrInvalidCredentials) {
+		t.Fatalf("start with a wrong password = %v", err)
+	}
+	if err := finish(forged, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("a made-up attempt after a refused start = %v; want ErrOIDCState", err)
+	}
+	// The password alone, without the session to record the attempt on, starts none.
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "password123"}, "r"); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("start without a session = %v; want ErrOIDCState", err)
+	}
+	_, otherToken, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "password123", SessionToken: otherToken}, "r"); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("start with another account's session = %v; want ErrOIDCState", err)
+	}
+
+	// A real attempt: another state than the recorded one does not ride on it,
+	genuine := startLink(t, a, me.ID, token)
+	other := genuine
+	other.State = "another-state"
+	if err := finish(other, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("another state beside a recorded attempt = %v; want ErrOIDCState", err)
+	}
+	// a second session of the same user does not either,
+	_, second, err := a.Auth.LogInGuarded(ctx, "me@example.com", "password123", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := finish(genuine, second); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("the attempt in another session of the user = %v; want ErrOIDCState", err)
+	}
+	// and a newer attempt replaces it.
+	newer := startLink(t, a, me.ID, token)
+	if err := finish(genuine, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("a replaced attempt = %v; want ErrOIDCState", err)
+	}
+	if linked() != 0 {
+		t.Fatal("a refused attempt linked an identity")
+	}
+	// It expires,
+	clock.Advance(app.OIDCLinkAttemptTTL)
+	if err := finish(newer, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("an expired attempt = %v; want ErrOIDCState", err)
+	}
+	// and it links once: also when the provider then fails, it is used up.
+	st := startLink(t, a, me.ID, token)
+	idp.err = errors.New("provider is down")
+	if err := finish(st, token); err == nil || errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("provider failure = %v; want its error", err)
+	}
+	idp.err = nil
+	if err := finish(st, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("the attempt again after a failure = %v; want ErrOIDCState", err)
+	}
+	st = startLink(t, a, me.ID, token)
+	if err := finish(st, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := finish(st, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("the same attempt twice = %v; want ErrOIDCState", err)
+	}
+	if linked() != 1 {
+		t.Errorf("identities = %d; want the one confirmed link", linked())
 	}
 }
 
@@ -498,11 +606,8 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirm := app.Confirmation{Password: "password123"}
-	_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, confirm, "r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", me.ID); err != nil {
+	st := startLink(t, a, me.ID, token)
+	if _, err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", token); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Users.LinkIdentity(ctx, me.ID, "retired", "old", ""); err != nil {

@@ -25,6 +25,9 @@ type session struct {
 	authAt   time.Time
 	expires  time.Time
 	lastSeen time.Time
+	// The pending link (see app.Sessions); linkState "" = none.
+	linkState   string
+	linkExpires time.Time
 }
 
 // NewSessions returns an in-memory session store with the given TTL.
@@ -90,6 +93,34 @@ func (s *Sessions) AuthenticatedAt(_ context.Context, tokenHash string, now time
 		return "", time.Time{}, false, nil
 	}
 	return sess.userID, sess.authAt, true, nil
+}
+
+// SetPendingLink stores the session's pending link (see app.Sessions).
+func (s *Sessions) SetPendingLink(_ context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || sess.userID != userID || !s.live(sess, now) {
+		return false, nil
+	}
+	sess.linkState, sess.linkExpires = stateHash, expires
+	s.m[tokenHash] = sess
+	return true, nil
+}
+
+// TakePendingLink consumes the session's pending link if it is stateHash
+// (see app.Sessions).
+func (s *Sessions) TakePendingLink(_ context.Context, tokenHash, userID, stateHash string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || sess.userID != userID || !s.live(sess, now) ||
+		stateHash == "" || sess.linkState != stateHash || !now.Before(sess.linkExpires) {
+		return false, nil
+	}
+	sess.linkState, sess.linkExpires = "", time.Time{}
+	s.m[tokenHash] = sess
+	return true, nil
 }
 
 func (s *Sessions) Revoke(_ context.Context, tokenHash string) error {

@@ -25,6 +25,9 @@ import (
 // account's password, see app.Confirmation), which answers {"url": ...} for
 // the SPA to navigate to; the same callback finishes it for the session's
 // user and returns to /account?linked=<id> or /account?link_error=<code>.
+// The attempt cookie is not what makes a link attempt genuine — it is not
+// signed, and anyone can write one: the use case recorded the confirmed
+// attempt on the session and links only against that record.
 //
 // GET /api/auth/logins lists the account's linked logins, POST
 // /api/auth/logins/unlink removes one.
@@ -114,18 +117,7 @@ func (s *Server) finishOIDCLink(w http.ResponseWriter, r *http.Request, st app.O
 		s.oidcLinkFail(w, r, "denied", e+": "+q.Get("error_description"))
 		return
 	}
-	uid := ""
-	if token := s.sessionToken(r); token != "" {
-		id, ok, err := s.App.Auth.Authenticate(r.Context(), token)
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		if ok {
-			uid = id
-		}
-	}
-	err := s.App.Auth.OIDCFinishLink(r.Context(), st, q.Get("state"), q.Get("code"), s.oidcRedirectURL(r, st.Provider), uid)
+	uid, err := s.App.Auth.OIDCFinishLink(r.Context(), st, q.Get("state"), q.Get("code"), s.oidcRedirectURL(r, st.Provider), s.sessionToken(r))
 	switch {
 	case err == nil:
 		s.logger().Info("oidc identity linked", "provider", st.Provider, "user", uid)

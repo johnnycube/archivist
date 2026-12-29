@@ -1,6 +1,9 @@
 package porttest
 
 import (
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,6 +109,135 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 		}
 		if _, _, ok, _ := s.AuthenticatedAt(ctx, "hash-alice", t0.Add(22*time.Minute)); ok {
 			t.Error("AuthenticatedAt of a revoked session reported it live")
+		}
+	})
+
+	t.Run("a pending link is taken once, by its session, user and state, in time", func(t *testing.T) {
+		s, env := newStore(t, ttl, 30*time.Minute)
+		alice, bob := env.NewUser(t), env.NewUser(t)
+		for hash, user := range map[string]string{"alice-1": alice, "alice-2": alice, "bob-1": bob} {
+			if err := s.Create(ctx, hash, user, t0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set := func(hash, user, state string, now, expires time.Time) bool {
+			t.Helper()
+			ok, err := s.SetPendingLink(ctx, hash, user, state, now, expires)
+			if err != nil {
+				t.Fatalf("SetPendingLink(%q, %q): %v", hash, state, err)
+			}
+			return ok
+		}
+		take := func(hash, user, state string, now time.Time) bool {
+			t.Helper()
+			ok, err := s.TakePendingLink(ctx, hash, user, state, now)
+			if err != nil {
+				t.Fatalf("TakePendingLink(%q, %q): %v", hash, state, err)
+			}
+			return ok
+		}
+		until := t0.Add(10 * time.Minute)
+
+		// Nothing pending: nothing to take, whatever the state.
+		for _, state := range []string{"state-a", ""} {
+			if take("alice-1", alice, state, t0) {
+				t.Errorf("took %q from a session without a pending link", state)
+			}
+		}
+		// Only a live session of that user gets one.
+		if set("alice-1", bob, "state-x", t0, until) || set("nobody", alice, "state-x", t0, until) {
+			t.Error("SetPendingLink accepted a session that is not the user's")
+		}
+		for _, id := range []string{unknownID, malformedID, ""} {
+			if set("alice-1", id, "state-x", t0, until) || take("alice-1", id, "state-x", t0) {
+				t.Errorf("user %q set or took a pending link on alice's session", id)
+			}
+		}
+		if take("alice-1", alice, "state-x", t0) {
+			t.Fatal("a refused SetPendingLink left a pending link")
+		}
+
+		if !set("alice-1", alice, "state-a", t0, until) {
+			t.Fatal("SetPendingLink on the user's live session = false")
+		}
+		// Every mismatch is refused and leaves the pending link in place.
+		for name, try := range map[string]func() bool{
+			"another state":                  func() bool { return take("alice-1", alice, "state-b", t0) },
+			"the empty state":                func() bool { return take("alice-1", alice, "", t0) },
+			"another session of the user":    func() bool { return take("alice-2", alice, "state-a", t0) },
+			"another user's session":         func() bool { return take("bob-1", bob, "state-a", t0) },
+			"another user on this session":   func() bool { return take("alice-1", bob, "state-a", t0) },
+			"an unknown session":             func() bool { return take("nobody", alice, "state-a", t0) },
+			"at its expiry":                  func() bool { return take("alice-1", alice, "state-a", until) },
+			"after its expiry":               func() bool { return take("alice-1", alice, "state-a", until.Add(time.Minute)) },
+			"after the session's idle limit": func() bool { return take("alice-1", alice, "state-a", t0.Add(31*time.Minute)) },
+		} {
+			if try() {
+				t.Errorf("TakePendingLink with %s = true", name)
+			}
+		}
+		if !take("alice-1", alice, "state-a", until.Add(-time.Second)) {
+			t.Fatal("the pending link was not there after the refused attempts")
+		}
+		if take("alice-1", alice, "state-a", until.Add(-time.Second)) {
+			t.Error("a pending link was taken twice")
+		}
+		// It does not disturb the session.
+		if uid, ok := lookup(t, s, "alice-1", t0.Add(time.Minute)); !ok || uid != alice {
+			t.Error("taking the pending link ended the session")
+		}
+
+		// A newer one replaces the older.
+		if !set("alice-1", alice, "state-c", t0, until) || !set("alice-1", alice, "state-d", t0, until) {
+			t.Fatal("SetPendingLink = false")
+		}
+		if take("alice-1", alice, "state-c", t0) {
+			t.Error("a replaced pending link was taken")
+		}
+		if !take("alice-1", alice, "state-d", t0) {
+			t.Error("the newer pending link was not there")
+		}
+
+		// It goes with the session.
+		if !set("alice-2", alice, "state-e", t0, until) {
+			t.Fatal("SetPendingLink = false")
+		}
+		if err := s.Revoke(ctx, "alice-2"); err != nil {
+			t.Fatal(err)
+		}
+		if take("alice-2", alice, "state-e", t0) {
+			t.Error("a revoked session's pending link was taken")
+		}
+		// A dead session gets none.
+		if set("bob-1", bob, "state-f", t0.Add(ttl), t0.Add(2*ttl)) {
+			t.Error("SetPendingLink accepted an expired session")
+		}
+	})
+
+	t.Run("concurrent TakePendingLink: exactly one wins", func(t *testing.T) {
+		s, env := newStore(t, ttl, 0)
+		u := env.NewUser(t)
+		if err := s.Create(ctx, "h", u, t0); err != nil {
+			t.Fatal(err)
+		}
+		for round := range 10 {
+			state := fmt.Sprintf("state-%d", round)
+			if ok, err := s.SetPendingLink(ctx, "h", u, state, t0, t0.Add(time.Minute)); err != nil || !ok {
+				t.Fatalf("SetPendingLink = %v, %v", ok, err)
+			}
+			var wg sync.WaitGroup
+			var won atomic.Int32
+			for range 8 {
+				wg.Go(func() {
+					if ok, err := s.TakePendingLink(ctx, "h", u, state, t0); err == nil && ok {
+						won.Add(1)
+					}
+				})
+			}
+			wg.Wait()
+			if won.Load() != 1 {
+				t.Fatalf("round %d: %d callers took the pending link; want exactly 1", round, won.Load())
+			}
 		}
 	})
 

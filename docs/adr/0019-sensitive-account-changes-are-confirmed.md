@@ -45,6 +45,15 @@ password or delete the archive.
   provider that never reports `auth_time`, the operator can accept that
   with `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=1`: a fresh attempt's
   login then counts from the moment it was made.
+- A confirmed link attempt is recorded on the session that confirmed it:
+  the hash of the attempt's state, valid for 10 minutes
+  (`sessions.link_state_hash`, `link_expires_at`, migration 0026;
+  `Sessions.SetPendingLink`). The callback links only after consuming that
+  record (`TakePendingLink`, one atomic step, before the code is redeemed),
+  so an attempt links at most once. The attempt cookie the browser carries
+  is not signed and proves nothing: without the record, a holder of a
+  session could write a cookie naming the session's user and link a login
+  with no confirmation at all.
 - `GET /api/auth/logins` lists every identity of the account with provider,
   subject, the email the provider reported and the date, including those at
   providers that are no longer configured.
@@ -67,8 +76,11 @@ password or delete the archive.
 ## Consequences
 
 - A session alone no longer adds a login, and on an account without a
-  password it no longer sets a password or deletes the archive. This holds
-  against a stolen session cookie with every provider. Against somebody at
+  password it no longer sets a password or deletes the archive. Against a
+  stolen session cookie this holds with every provider, with one exception
+  that is in the nature of the rule: on an account without a password, a
+  cookie stolen within 10 minutes of the authentication at the provider is
+  as good as that authentication, until the window ends. Against somebody at
   an unlocked browser it holds with providers that report `auth_time` and
   authenticate again for `max_age=0`. A provider that reports none confirms
   nothing unless `REAUTH_WITHOUT_AUTH_TIME` is set for it, and then its own

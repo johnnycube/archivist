@@ -268,11 +268,23 @@ type PasswordHasher interface {
 // AuthenticatedAt returns a live session's owner and its authAt (zero when
 // unknown); ok is false exactly when Lookup's would be. It does not count as
 // use.
+//
+// A session can hold ONE pending link: the hash of the state of a "link a
+// provider login" attempt its holder confirmed, valid until expires.
+// SetPendingLink stores it (replacing an earlier one) on userID's live
+// session and reports whether there was such a session. TakePendingLink
+// reports whether userID's live session holds exactly stateHash, unexpired at
+// now, and removes it in the same atomic step — so one attempt links at most
+// once, also under concurrent callbacks. Any mismatch (another user's
+// session, another or no state, expired, a dead session) is (false, nil) and
+// leaves the pending link as it is. It goes with the session on Revoke.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
 	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error
 	Lookup(ctx context.Context, tokenHash string, now time.Time) (userID string, ok bool, err error)
 	AuthenticatedAt(ctx context.Context, tokenHash string, now time.Time) (userID string, authAt time.Time, ok bool, err error)
+	SetPendingLink(ctx context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (ok bool, err error)
+	TakePendingLink(ctx context.Context, tokenHash, userID, stateHash string, now time.Time) (ok bool, err error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeUser(ctx context.Context, userID string) error
 }

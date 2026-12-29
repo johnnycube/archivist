@@ -2,6 +2,7 @@ package rest_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -264,6 +265,78 @@ func TestOIDCLinkFromAccountPage(t *testing.T) {
 	attempt, state = startLogin(t, h)
 	if rec := callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()); rec.Header().Get("Location") != "/" {
 		t.Errorf("provider login after linking = %q; want /", rec.Header().Get("Location"))
+	}
+}
+
+// The attempt cookie is not signed: whoever holds a session can write one.
+// Without the password — without an attempt the server recorded — it links
+// nothing.
+func TestOIDCLinkWithAHandMadeAttemptCookieLinksNothing(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "attacker", Email: "attacker@x.com", EmailVerified: true}}
+	h := oidcHandler(t, idp, false)
+	session := signup(t, h) // the victim's session, stolen
+	var me struct{ ID string }
+	if rec := request(h, "GET", "/api/auth/me", "", nil, session); json.Unmarshal(rec.Body.Bytes(), &me) != nil || me.ID == "" {
+		t.Fatalf("me = %s", rec.Body.String())
+	}
+	// The attacker logs in at the provider with secrets of their own choice;
+	// the provider (the fake) accepts the code for exactly those.
+	idp.nonce, idp.verifier = "nonce-of-my-choice", "verifier-of-my-choice"
+	forge := func(link string) *http.Cookie {
+		raw, err := json.Marshal(map[string]string{"p": "idp", "s": "state-of-my-choice", "n": idp.nonce, "v": idp.verifier, "l": link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: "archivist_oidc", Value: base64.RawURLEncoding.EncodeToString(raw)}
+	}
+	finish := func(attempt *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(context.Background(), "GET", "/api/auth/oidc/idp/callback?"+url.Values{"state": {"state-of-my-choice"}, "code": {"good"}}.Encode(), nil)
+		req.AddCookie(attempt)
+		req.AddCookie(session)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := finish(forge(me.ID)); rec.Header().Get("Location") != "/account?link_error=expired" {
+		t.Errorf("hand-made link attempt = %d %q; want link_error=expired", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := logins(t, h, session); len(got.Logins) != 0 {
+		t.Fatalf("a hand-made attempt cookie linked a login: %+v", got)
+	}
+	// Nor does it ride on a real attempt the owner confirmed for another state.
+	startLink(t, h, session)
+	idp.nonce, idp.verifier = "nonce-of-my-choice", "verifier-of-my-choice"
+	if rec := finish(forge(me.ID)); rec.Header().Get("Location") != "/account?link_error=expired" {
+		t.Errorf("hand-made attempt beside a real one = %q; want link_error=expired", rec.Header().Get("Location"))
+	}
+	if got := logins(t, h, session); len(got.Logins) != 0 {
+		t.Fatalf("a hand-made attempt cookie linked a login: %+v", got)
+	}
+}
+
+// A confirmed attempt links once.
+func TestOIDCLinkAttemptIsSingleUse(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@x.com", EmailVerified: true}}
+	h := oidcHandler(t, idp, false)
+	session := signup(t, h)
+	attempt, state := startLink(t, h, session)
+	replay := func() string {
+		req := httptest.NewRequestWithContext(context.Background(), "GET", "/api/auth/oidc/idp/callback?"+url.Values{"state": {state}, "code": {"good"}}.Encode(), nil)
+		req.AddCookie(attempt)
+		req.AddCookie(session)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get("Location")
+	}
+	if loc := replay(); loc != "/account?linked=idp" {
+		t.Fatalf("link callback = %q", loc)
+	}
+	idp.claims.Subject = "s2" // what a replay would link now
+	if loc := replay(); loc != "/account?link_error=expired" {
+		t.Errorf("the same attempt again = %q; want link_error=expired", loc)
+	}
+	if got := logins(t, h, session); len(got.Logins) != 1 || got.Logins[0].Subject != "s1" {
+		t.Errorf("logins = %+v; want only s1", got)
 	}
 }
 

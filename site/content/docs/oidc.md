@@ -88,7 +88,8 @@ to ask for the credentials again.
 In the last two cases, give the account a password with `admin reset-password`; it then confirms with that. For a
 provider that never reports `auth_time` you can instead set `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=1`. A new
 login then counts as the confirmation. That is weaker: if the browser is still logged in at the provider, the new login
-needs no credentials, so whoever sits at it can confirm. A stolen session of Archivist alone still confirms nothing.
+needs no credentials, so whoever sits at it can confirm. A stolen session of Archivist alone still confirms nothing,
+once it is older than 10 minutes.
 
 ## What the provider does not control
 

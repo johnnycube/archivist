@@ -97,8 +97,10 @@ type OIDCState struct {
 	Fresh bool
 	// LinkUserID is set when the attempt attaches the provider to the
 	// signed-in user (OIDCStartLink) instead of logging in. The transport
-	// keeps it in an unsigned cookie, so it is only ever COMPARED with the
-	// session's user, never trusted on its own.
+	// keeps the whole state in an unsigned cookie, so nothing in it is
+	// proof of anything: this field is only COMPARED with the session's
+	// user, and what makes a link attempt genuine is the pending link
+	// OIDCStartLink left on the session (Sessions.TakePendingLink).
 	LinkUserID string
 }
 
@@ -199,10 +201,15 @@ func oidcAuthTime(p OIDCProviderConfig, st OIDCState, c OIDCClaims, now time.Tim
 // OIDCStartLink begins attaching provider id to the signed-in user userID;
 // it is OIDCStart with the attempt bound to that user. A linked login is a
 // second key to the account, so the user confirms it (Confirmation): a
-// stolen session alone must not be able to add one. The transport must call
-// it only from a request that proves the session and is not cross-site (a
-// POST under the CSRF check): otherwise another site could start a link in
-// the victim's browser.
+// stolen session alone must not be able to add one. The confirmed attempt
+// is recorded on the confirming session (its state's hash, for
+// OIDCLinkAttemptTTL), and OIDCFinishLink links nothing without consuming
+// that record — the secrets handed to the transport travel in the browser
+// and could be made up. confirm.SessionToken is therefore required, also
+// for an account with a password. The transport must call it only from a
+// request that proves the session and is not cross-site (a POST under the
+// CSRF check): otherwise another site could start a link in the victim's
+// browser.
 func (a AuthService) OIDCStartLink(ctx context.Context, id, userID string, confirm Confirmation, redirectURL string) (string, OIDCState, error) {
 	if userID == "" {
 		return "", OIDCState{}, ErrOIDCState
@@ -221,9 +228,28 @@ func (a AuthService) OIDCStartLink(ctx context.Context, id, userID string, confi
 		return "", OIDCState{}, err
 	}
 	authURL, st, err := a.OIDCStart(id, redirectURL, false)
+	if err != nil {
+		return "", OIDCState{}, err
+	}
+	now := clockOrNow(a.Clock)
+	if confirm.SessionToken == "" {
+		return "", OIDCState{}, ErrOIDCState
+	}
+	pending, err := a.Sessions.SetPendingLink(ctx, hashSessionToken(confirm.SessionToken), userID,
+		hashSessionToken(st.State), now, now.Add(OIDCLinkAttemptTTL))
+	if err != nil {
+		return "", OIDCState{}, err
+	}
+	if !pending { // not a live session of this user
+		return "", OIDCState{}, ErrOIDCState
+	}
 	st.LinkUserID = userID
-	return authURL, st, err
+	return authURL, st, nil
 }
+
+// OIDCLinkAttemptTTL is how long a confirmed link attempt may take at the
+// provider before its callback is refused.
+const OIDCLinkAttemptTTL = 10 * time.Minute
 
 // OIDCFinish completes a login: st are the secrets OIDCStart made; state and
 // code are what the provider sent back. The identity (provider, subject) is
@@ -263,16 +289,38 @@ func (a AuthService) OIDCFinish(ctx context.Context, st OIDCState, state, code, 
 }
 
 // OIDCFinishLink completes an attempt OIDCStartLink began: the asserted
-// identity is linked to sessionUserID, the user of the session the callback
-// arrived with, which must be the user the attempt was started for. An
-// identity linked to another user is ErrIdentityTaken; one already linked to
-// this user is fine. A verified email equal to the account's marks the
-// account's email verified. The session is left as it is.
-func (a AuthService) OIDCFinishLink(ctx context.Context, st OIDCState, state, code, redirectURL, sessionUserID string) error {
-	if st.LinkUserID == "" || sessionUserID == "" ||
-		subtle.ConstantTimeCompare([]byte(st.LinkUserID), []byte(sessionUserID)) != 1 {
-		return ErrOIDCState
+// identity is linked to the user of sessionToken, the session the callback
+// arrived with. That session must be the one the attempt was confirmed in
+// and still hold its pending link for this state — which is consumed here,
+// before the code is redeemed, so an attempt links at most once and a
+// made-up attempt (ErrOIDCState) never does. An identity linked to another
+// user is ErrIdentityTaken; one already linked to this user is fine. A
+// verified email equal to the account's marks the account's email verified.
+// The session is left as it is. It returns the user linked to.
+func (a AuthService) OIDCFinishLink(ctx context.Context, st OIDCState, state, code, redirectURL, sessionToken string) (string, error) {
+	sessionUserID, ok, err := a.Authenticate(ctx, sessionToken)
+	if err != nil {
+		return "", err
 	}
+	if !ok || st.LinkUserID == "" ||
+		subtle.ConstantTimeCompare([]byte(st.LinkUserID), []byte(sessionUserID)) != 1 ||
+		st.State == "" || subtle.ConstantTimeCompare([]byte(state), []byte(st.State)) != 1 {
+		return "", ErrOIDCState
+	}
+	confirmed, err := a.Sessions.TakePendingLink(ctx, hashSessionToken(sessionToken), sessionUserID,
+		hashSessionToken(state), clockOrNow(a.Clock))
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		return "", ErrOIDCState
+	}
+	return sessionUserID, a.linkAsserted(ctx, st, state, code, redirectURL, sessionUserID)
+}
+
+// linkAsserted redeems the code of a confirmed link attempt and links the
+// identity it asserts to sessionUserID.
+func (a AuthService) linkAsserted(ctx context.Context, st OIDCState, state, code, redirectURL, sessionUserID string) error {
 	p, claims, err := a.oidcExchange(ctx, st, state, code, redirectURL)
 	if err != nil {
 		return err

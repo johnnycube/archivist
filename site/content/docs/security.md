@@ -48,8 +48,8 @@ it. Blocking somebody there is not enough to lock them out here, see
 
 Changing the password, deleting the account, and linking or removing a login of an identity provider ask for the
 password. An account that has none, because it was made through a provider, must have authenticated at the provider
-during the last 10 minutes instead, so a stolen session alone does none of these
-([what that depends on](/docs/oidc/#confirming-changes-without-a-password)).
+during the last 10 minutes instead. A stolen session alone then does none of these, unless it is stolen within those 10
+minutes ([what else that depends on](/docs/oidc/#confirming-changes-without-a-password)).
 
 ## Uploaded exports
 

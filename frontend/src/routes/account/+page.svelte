@@ -259,9 +259,11 @@
             </button>
           </div>
         {/each}
-        {#each providers.filter((p) => !logins.some((l) => l.provider === p.id)) as p (p.id)}
+        {#each providers as p (p.id)}
           <div class="provider">
-            <span>{p.name}</span>
+            <span>
+              {logins.some((l) => l.provider === p.id) ? 'Another login at ' + p.name : p.name}
+            </span>
             <button
               disabled={!!linkBusy || (user.has_password && !linkPw)}
               on:click={() => link(p.id)}

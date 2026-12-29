@@ -108,6 +108,40 @@ func (s *Sessions) AuthenticatedAt(ctx context.Context, tokenHash string, now ti
 	return userID, authAt.Time, true, nil // the zero time when NULL
 }
 
+// SetPendingLink stores the pending link on the user's live session.
+func (s *Sessions) SetPendingLink(ctx context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (bool, error) {
+	if !isUUID(userID) {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE sessions SET link_state_hash = $3, link_expires_at = $4
+WHERE token_hash = $1 AND user_id = $2 AND expires_at > $5 AND last_seen_at > $6`,
+		tokenHash, userID, stateHash, expires.UTC(), now.UTC(), s.idleCutoff(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// TakePendingLink matches and clears the pending link in one statement, so
+// of two concurrent callbacks with the same state one finds it gone.
+func (s *Sessions) TakePendingLink(ctx context.Context, tokenHash, userID, stateHash string, now time.Time) (bool, error) {
+	if !isUUID(userID) || stateHash == "" {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE sessions SET link_state_hash = NULL, link_expires_at = NULL
+WHERE token_hash = $1 AND user_id = $2 AND link_state_hash = $3 AND link_expires_at > $4
+  AND expires_at > $4 AND last_seen_at > $5`,
+		tokenHash, userID, stateHash, now.UTC(), s.idleCutoff(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Sessions) Revoke(ctx context.Context, tokenHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=$1`, tokenHash)
 	return err
