@@ -80,6 +80,11 @@ password or delete the archive.
 
 ## Consequences
 
+- A confirmed link attempt that is neither finished nor cancelled stays
+  redeemable for its 10 minutes: whoever is at that browser in that time
+  (the provider's page left open, the URL in the history) can finish it
+  with a provider account of their own. Accepted; the window is the price
+  of a round trip to the provider.
 - A session alone no longer adds a login, and on an account without a
   password it no longer sets a password or deletes the archive. Against a
   stolen session cookie this holds with every provider, with one exception
