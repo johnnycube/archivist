@@ -59,10 +59,10 @@ func TestAUserSeesAndEndsOnlyTheirOwnSessions(t *testing.T) {
 	}
 
 	// Another user's session id is not found, and nothing happens to it.
-	if err := a.Auth.RevokeSession(ctx, me.ID, theirSessions[0].ID); !errors.Is(err, app.ErrNotFound) {
+	if _, err := a.Auth.RevokeSession(ctx, me.ID, theirSessions[0].ID, laptop); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("revoking another user's session = %v; want ErrNotFound", err)
 	}
-	if err := a.Auth.RevokeSession(ctx, other.ID, phoneID); !errors.Is(err, app.ErrNotFound) {
+	if _, err := a.Auth.RevokeSession(ctx, other.ID, phoneID, theirs); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("the other user revoking mine = %v; want ErrNotFound", err)
 	}
 	for name, token := range map[string]string{"theirs": theirs, "phone": phone, "laptop": laptop} {
@@ -71,14 +71,25 @@ func TestAUserSeesAndEndsOnlyTheirOwnSessions(t *testing.T) {
 		}
 	}
 
-	if err := a.Auth.RevokeSession(ctx, me.ID, phoneID); err != nil {
-		t.Fatal(err)
+	if current, err := a.Auth.RevokeSession(ctx, me.ID, phoneID, laptop); err != nil || current {
+		t.Fatalf("revoking the phone from the laptop = current %v, %v", current, err)
 	}
 	if _, ok, _ := a.Auth.Authenticate(ctx, phone); ok {
 		t.Error("the revoked session still authenticates")
 	}
-	if err := a.Auth.RevokeSession(ctx, me.ID, phoneID); !errors.Is(err, app.ErrNotFound) {
+	if _, err := a.Auth.RevokeSession(ctx, me.ID, phoneID, laptop); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("revoking it again = %v; want ErrNotFound", err)
+	}
+	// Ending the session that asks is a logout, and says so.
+	laptopID := mine[0].ID
+	if !mine[0].Current {
+		laptopID = mine[1].ID
+	}
+	if current, err := a.Auth.RevokeSession(ctx, me.ID, laptopID, laptop); err != nil || !current {
+		t.Errorf("revoking the asking session = current %v, %v; want true", current, err)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, laptop); ok {
+		t.Error("the asking session survived its own revocation")
 	}
 }
 

@@ -128,8 +128,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/auth/logins", s.requireUser(s.handleLogins))
 	mux.Handle("POST /api/auth/logins/unlink", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleLoginUnlink)))
 	mux.Handle("GET /api/auth/sessions", s.requireUser(s.handleSessions))
-	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleSessionRevoke)))
-	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleSessionRevokeOthers)))
+	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevoke)))
+	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevokeOthers)))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 

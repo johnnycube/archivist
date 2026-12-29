@@ -52,25 +52,30 @@ func (a AuthService) ListSessions(ctx context.Context, userID, currentToken stri
 
 // RevokeSession ends the session of userID that id names: ErrNotFound when
 // there is none (never somebody else's — the id is looked up among the user's
-// own sessions only). Ending the session that asks is a logout.
-func (a AuthService) RevokeSession(ctx context.Context, userID, id string) error {
+// own sessions only, the SessionListMax most recently used). Ending the
+// session that asks (currentToken) is a logout, reported as current.
+func (a AuthService) RevokeSession(ctx context.Context, userID, id, currentToken string) (current bool, err error) {
 	infos, err := a.Sessions.List(ctx, userID, clockOrNow(a.Clock))
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, i := range infos {
 		if sessionID(i.TokenHash) != id {
 			continue
 		}
 		// Gone in the meantime (expired, revoked elsewhere) is what was asked for.
-		_, err := a.Sessions.RevokeOwned(ctx, userID, i.TokenHash)
-		return err
+		if _, err := a.Sessions.RevokeOwned(ctx, userID, i.TokenHash); err != nil {
+			return false, err
+		}
+		return currentToken != "" && i.TokenHash == hashSessionToken(currentToken), nil
 	}
-	return ErrNotFound
+	return false, ErrNotFound
 }
 
 // RevokeOtherSessions ends every session of userID except the one that asks
-// and reports how many.
+// and reports how many. If the asking session is no longer the user's (ended
+// by a concurrent request), nothing is revoked: two sessions asking at once
+// cannot end each other.
 func (a AuthService) RevokeOtherSessions(ctx context.Context, userID, currentToken string) (int, error) {
 	if currentToken == "" {
 		return 0, ErrInvalidCredentials

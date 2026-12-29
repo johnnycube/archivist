@@ -160,8 +160,8 @@ func (s *Sessions) List(ctx context.Context, userID string, now time.Time) ([]ap
 	rows, err := s.db.QueryContext(ctx, `
 SELECT token_hash, client, created_at, last_seen_at FROM sessions
 WHERE user_id = $1 AND expires_at > $2 AND last_seen_at > $3
-ORDER BY last_seen_at DESC, created_at DESC, token_hash`,
-		userID, now.UTC(), s.idleCutoff(now))
+ORDER BY last_seen_at DESC, created_at DESC, token_hash LIMIT $4`,
+		userID, now.UTC(), s.idleCutoff(now), app.SessionListMax)
 	if err != nil {
 		return nil, err
 	}
@@ -197,12 +197,15 @@ func (s *Sessions) RevokeOwned(ctx context.Context, userID, tokenHash string) (b
 	return n == 1, err
 }
 
-// RevokeOthers deletes the user's sessions except keepHash.
+// RevokeOthers deletes the user's sessions except keepHash — in one
+// statement, and only while keepHash is a session of that user.
 func (s *Sessions) RevokeOthers(ctx context.Context, userID, keepHash string) (int, error) {
 	if !isUUID(userID) {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, keepHash)
+	res, err := s.db.ExecContext(ctx, `
+DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2
+  AND EXISTS (SELECT 1 FROM sessions k WHERE k.token_hash = $2 AND k.user_id = $1)`, userID, keepHash)
 	if err != nil {
 		return 0, err
 	}

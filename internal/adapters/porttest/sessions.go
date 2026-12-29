@@ -547,10 +547,14 @@ func otherSessionsAreRevoked(t *testing.T, newStore sessionStore) {
 		createSession(t, s, h, alice, t0)
 	}
 	createSession(t, s, "b-1", bob, t0)
-	// Keeping somebody else's hash protects nothing of theirs and nothing of ours.
-	if n, err := s.RevokeOthers(ctx, bob, "a-1"); err != nil || n != 1 {
-		t.Errorf("RevokeOthers(bob, keep alice's) = %d, %v; want 1", n, err)
+	// A kept hash that is not a session of the user revokes nothing: not
+	// somebody else's, not one that is gone.
+	for _, keep := range []string{"a-1", "no-such", ""} {
+		if n, err := s.RevokeOthers(ctx, bob, keep); err != nil || n != 0 {
+			t.Errorf("RevokeOthers(bob, keep %q) = %d, %v; want 0", keep, n, err)
+		}
 	}
+	wantHashes(t, "bob's sessions", listHashes(t, s, bob, t0), "b-1")
 	wantHashes(t, "alice's sessions", listHashes(t, s, alice, t0), "a-1", "a-2", "a-3")
 	if n, err := s.RevokeOthers(ctx, alice, "a-2"); err != nil || n != 2 {
 		t.Errorf("RevokeOthers = %d, %v; want 2", n, err)

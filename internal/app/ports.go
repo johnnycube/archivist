@@ -312,14 +312,17 @@ type PasswordHasher interface {
 //
 // A user can see and end their own sessions. List returns userID's sessions
 // that are live at now (Lookup's rule), most recently used first (then newest
-// first, then by token hash, so the order is total); it does not count as use.
+// first, then by token hash, so the order is total), at most SessionListMax of
+// them; it does not count as use.
 // The token hashes it returns stay inside the application layer. SetClient
 // labels a session with what its client called itself (at most
 // SessionClientMax bytes of printable text, the caller's duty); an unknown
 // hash is a no-op. RevokeOwned revokes tokenHash only if it is userID's and
 // reports whether it removed a session; RevokeOthers revokes every session of
-// userID except keepHash and reports how many — neither touches another
-// user's sessions, whatever hash is passed.
+// userID except keepHash and reports how many, but only if keepHash IS a
+// session of userID (else it revokes nothing: the caller's own session was
+// ended meanwhile) — neither touches another user's sessions, whatever hash
+// is passed.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
 	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error
@@ -342,6 +345,9 @@ type SessionInfo struct {
 	CreatedAt  time.Time
 	LastSeenAt time.Time // may lag by SessionTouchInterval
 }
+
+// SessionListMax bounds Sessions.List.
+const SessionListMax = 200
 
 // SessionClientMax bounds a session's client label, in bytes.
 const SessionClientMax = 256

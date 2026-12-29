@@ -100,8 +100,14 @@ func TestSessionsAreListedAndRevoked(t *testing.T) {
 	if signedIn(h, laptop) || !signedIn(h, phone) {
 		t.Fatal("revoke-others ended the asking session or kept another")
 	}
-	if got := sessions(t, h, phone); len(got.Sessions) != 1 || !got.Sessions[0].Current {
-		t.Errorf("sessions afterwards = %+v", got)
+	last := sessions(t, h, phone)
+	if len(last.Sessions) != 1 || !last.Sessions[0].Current {
+		t.Fatalf("sessions afterwards = %+v", last)
+	}
+	// Ending the session that asks is a logout: the cookie goes too.
+	rec = request(h, "POST", "/api/auth/sessions/revoke", `{"id":"`+last.Sessions[0].ID+`"}`, nil, phone)
+	if c := cookieNamed(rec, rest.CookieName); rec.Code != http.StatusOK || c == nil || c.MaxAge >= 0 || signedIn(h, phone) {
+		t.Errorf("revoking the asking session = %d, cookie %+v; want 200 and the cookie cleared", rec.Code, c)
 	}
 }
 

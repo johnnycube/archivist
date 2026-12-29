@@ -163,6 +163,9 @@ func (s *Sessions) List(_ context.Context, userID string, now time.Time) ([]app.
 	slices.SortFunc(out, func(a, b app.SessionInfo) int {
 		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.TokenHash, b.TokenHash))
 	})
+	if len(out) > app.SessionListMax {
+		out = out[:app.SessionListMax]
+	}
 	return out, nil
 }
 
@@ -193,6 +196,9 @@ func (s *Sessions) RevokeOwned(_ context.Context, userID, tokenHash string) (boo
 func (s *Sessions) RevokeOthers(_ context.Context, userID, keepHash string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if kept, ok := s.m[keepHash]; !ok || kept.userID != userID {
+		return 0, nil
+	}
 	n := 0
 	for h, sess := range s.m {
 		if sess.userID == userID && h != keepHash {

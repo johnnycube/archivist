@@ -3,9 +3,20 @@ package rest
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/app"
 )
+
+// sessionDTO is one of the user's own live sessions. id names it for
+// POST /api/auth/sessions/revoke; it is not the token and not its hash.
+type sessionDTO struct {
+	ID         string    `json:"id"`
+	Client     string    `json:"client"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	Current    bool      `json:"current"`
+}
 
 // handleSessions lists the caller's own live sessions.
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +46,7 @@ func (s *Server) handleSessionRevoke(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	err := s.App.Auth.RevokeSession(r.Context(), uid, req.ID)
+	current, err := s.App.Auth.RevokeSession(r.Context(), uid, req.ID, s.sessionToken(r))
 	switch {
 	case errors.Is(err, app.ErrNotFound):
 		httpError(w, http.StatusNotFound, "no such session")
@@ -43,6 +54,9 @@ func (s *Server) handleSessionRevoke(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.serverError(w, r, err)
 		return
+	}
+	if current { // that was a logout
+		s.clearSession(w)
 	}
 	s.logger().Info("session revoked by its owner", "user", uid)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

@@ -183,16 +183,6 @@ func (s *Server) handleOIDCLinkStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": authURL})
 }
 
-// sessionDTO is one of the user's own live sessions. id names it for
-// POST /api/auth/sessions/revoke; it is not the token and not its hash.
-type sessionDTO struct {
-	ID         string    `json:"id"`
-	Client     string    `json:"client"`
-	CreatedAt  time.Time `json:"created_at"`
-	LastSeenAt time.Time `json:"last_seen_at"`
-	Current    bool      `json:"current"`
-}
-
 // linkedLoginDTO is one external login of the account. subject is the
 // provider's id for the person; with provider it names the login to
 // POST /api/auth/logins/unlink.
