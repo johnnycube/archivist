@@ -36,7 +36,7 @@ source is implemented as its own isolated **provider package**.
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
 | Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
-| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; the image carries an SBOM and provenance and is signed keyless with cosign, `deploy/deploy.sh` verifies that signature and deploys the verified digest; non-root container with a read-only root filesystem and no capabilities in `docker-compose.yml` | Audit log |
+| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; the image carries an SBOM and provenance and is signed keyless with cosign, `deploy/deploy.sh` verifies that signature when cosign is installed and then deploys the verified digest (`VERIFY_SIGNATURE=1` refuses what it cannot verify); non-root container, the app service of `docker-compose.yml` with a read-only root filesystem and no capabilities | Audit log |
 
 ---
 
@@ -465,7 +465,7 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > timeline page and the collapse window were a seq scan + sort without it ·
 > 0013 `user_identities` (OIDC logins linked to a user) · 0014
 > `users.email_verified` (ADR 0014) · 0015 `import_jobs.cancel_requested` ·
-> 0016 indexes on `media.event_id` and the accounts' foreign key · 0017
+> 0016 indexes on `media.event_id` and `events.account_id` · 0017
 > `import_job_blobs` (the per-import media ledger) · 0018 events unique per
 > `(user_id, account_id, source_id, external_id)` (ADR 0015) · 0019
 > `events.import_run` (a completed run sweeps what it did not write) · 0020
@@ -473,7 +473,7 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > media and targets · 0022 timeline-ordered indexes per filter dimension ·
 > 0023 media under content keys (ADR 0017) · 0024 per-user search index
 > (optional `btree_gin`, ADR 0018) · 0025 `import_jobs.media_by_path` (jobs
-> from before 0023 release their path-keyed copies) · 0026
+> that existed before 0025 release their path-keyed copies) · 0026
 > `sessions.authenticated_at` and the pending link attempt (ADR 0019).
 
 ```mermaid
@@ -826,9 +826,10 @@ allows `'unsafe-inline'` (Svelte sets style attributes).
 `make audit` (govulncheck, `npm audit`, license allowlists, gitleaks, knip) runs in CI on every push and weekly;
 Renovate keeps actions, base images and dependencies current; the released
 image carries an SBOM and build provenance and is signed keyless with cosign
-(`deploy/deploy.sh` verifies the signature and deploys the verified digest);
-non-root container, in `docker-compose.yml` with a read-only root filesystem
-and no capabilities. *Not implemented:* an audit log.
+(`deploy/deploy.sh` verifies the signature when cosign is installed and then
+deploys the verified digest; `VERIFY_SIGNATURE=1` refuses what it cannot
+verify); non-root container, the app service of `docker-compose.yml` with a
+read-only root filesystem and no capabilities. *Not implemented:* an audit log.
 
 ---
 
