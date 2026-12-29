@@ -11,6 +11,7 @@ ignore ./frontend/node_modules
 //   - pressly/goose     schema migrations (migrations/*.sql)
 //   - minio/minio-go    S3-compatible blob store, internal/adapters/blob
 //   - x/crypto/argon2   password hashing, internal/adapters/crypto
+//   - pquerna/otp       one-time codes (RFC 4226/6238) of the two-factor login, internal/adapters/crypto
 //   - x/time/rate       request rate limiting
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
@@ -27,6 +28,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/lib/pq v1.12.3
 	github.com/minio/minio-go/v7 v7.4.1
+	github.com/pquerna/otp v1.5.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
 	golang.org/x/crypto v0.62.0
@@ -37,6 +39,7 @@ require (
 
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
+	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect

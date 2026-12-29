@@ -147,6 +147,19 @@ func TestSessionsContract(t *testing.T) {
 	})
 }
 
+func TestSecondFactorsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunSecondFactors(t, func(t *testing.T) (app.SecondFactors, porttest.Env, func(*testing.T, string)) {
+		db := emptyDB(t)
+		return postgres.NewSecondFactors(db), envOf(db), func(t *testing.T, id string) {
+			t.Helper()
+			if err := postgres.NewUsers(db).Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunAuditLog(t, func(t *testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {

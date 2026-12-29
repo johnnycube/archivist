@@ -11,7 +11,12 @@ const ACTIONS = {
   login_unlinked: (p) => 'Removed a login at ' + p,
   logins_unlinked: () => 'Linked logins removed by the operator',
   session_revoked: () => 'Signed out a session',
-  other_sessions_revoked: () => 'Signed out all other sessions'
+  other_sessions_revoked: () => 'Signed out all other sessions',
+  two_factor_enabled: () => 'Two-factor login switched on',
+  two_factor_disabled: () => 'Two-factor login switched off',
+  two_factor_reset: () => 'Two-factor login switched off by the operator',
+  recovery_code_used: () => 'A recovery code was used to log in',
+  recovery_codes_replaced: () => 'New recovery codes created'
 };
 
 // describeActivity(entry, providers): providers is [{id, name}] as the server

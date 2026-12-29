@@ -132,6 +132,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/auth/sessions", s.requireUser(s.handleSessions))
 	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevoke)))
 	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevokeOthers)))
+	mux.Handle("GET /api/auth/two-factor", s.requireUser(s.handleTwoFactor))
+	mux.Handle("POST /api/auth/two-factor/setup", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorSetup)))
+	mux.Handle("POST /api/auth/two-factor/enable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorEnable)))
+	mux.Handle("POST /api/auth/two-factor/cancel", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorCancel)))
+	mux.Handle("POST /api/auth/two-factor/disable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorDisable)))
+	mux.Handle("POST /api/auth/two-factor/recovery-codes", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorRecoveryCodes)))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 
@@ -205,7 +211,12 @@ func weakPasswordReason(err error) string {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req credsReq
+	var req struct {
+		credsReq
+		// Code is the second factor of an account that has one: what the
+		// authenticator app shows, or a recovery code.
+		Code string `json:"code"`
+	}
 	if !decode(w, r, &req) {
 		return
 	}
@@ -214,8 +225,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// the per-IP limiter uses. It also replaces the session the browser already
 	// holds, atomically with creating the new one.
 	previous := s.sessionToken(r)
-	u, token, err := s.App.Auth.LogInGuarded(r.Context(), req.Email, req.Password, previous, ipRateKey(s.clientIP(r)))
+	u, token, err := s.App.Auth.LogInWithCode(r.Context(), req.Email, req.Password, req.Code, previous, ipRateKey(s.clientIP(r)))
 	switch {
+	case errors.Is(err, app.ErrSecondFactorRequired):
+		// The password was right. That is what any second step tells; the
+		// client now asks for the code and sends all three.
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "enter the code from your authenticator app",
+			"code":  secondFactorRequiredCode,
+		})
+		return
+	case errors.Is(err, app.ErrInvalidSecondFactor):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "that code is not right, or was used already",
+			"code":  secondFactorInvalidCode,
+		})
+		return
 	case errors.Is(err, app.ErrTooManyAttempts):
 		// Same answer whether or not the account exists (the use case counts
 		// unknown emails the same way): status, body and Retry-After.

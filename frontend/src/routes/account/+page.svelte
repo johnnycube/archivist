@@ -5,6 +5,7 @@
   import { describeActivity } from '#lib/activity.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
+  import TwoFactor from '#lib/components/TwoFactor.svelte';
 
   let user = null;
   let ready = false;
@@ -279,6 +280,8 @@
       {#if pwMsg}<div class="ok">{pwMsg}</div>{/if}
       {#if pwErr}<div class="err">{pwErr}</div>{/if}
     </div>
+
+    <TwoFactor {user} on:changed={loadActivity} />
 
     {#if reauth}
       <div class="card">

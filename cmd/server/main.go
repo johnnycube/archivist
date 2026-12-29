@@ -196,6 +196,7 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 	cat := catalog.New()
 	deps = app.Deps{
 		Hasher:         crypto.Hasher{},
+		Codes:          crypto.TOTP{},
 		Catalog:        cat,
 		Engine:         engine.NewWith(cat.Bundler),
 		Staging:        stage,
@@ -244,6 +245,7 @@ func postgresStores(cfg config, deps *app.Deps) func(ctx context.Context) error 
 	deps.Sessions = sessions
 	deps.Attempts = postgres.NewAttempts(db)
 	deps.Audit = postgres.NewAudit(db)
+	deps.SecondFactors = postgres.NewSecondFactors(db)
 	slog.Info("store: postgres")
 	return db.PingContext
 }
@@ -259,6 +261,7 @@ func memoryStores(cfg config, deps *app.Deps) {
 	deps.Sessions = store.Sessions
 	deps.Attempts = store.Attempts
 	deps.Audit = store.Audit
+	deps.SecondFactors = store.SecondFactors
 	slog.Info("store: in-memory (set DATABASE_URL for postgres)")
 }
 

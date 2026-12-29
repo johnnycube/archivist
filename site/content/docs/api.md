@@ -54,14 +54,20 @@ not send the cookie over HTTP.
 
 | Request | Purpose |
 |---|---|
-| `POST /api/auth/login` | `{"email", "password"}`, sets the cookie |
+| `POST /api/auth/login` | `{"email", "password"}`, sets the cookie. An account with two-factor login answers `401` with `code: second_factor_required`; send the same request again with `"code"` (from the authenticator app, or a recovery code). A wrong code is `401` with `code: second_factor_invalid`, too many of them `429` with `Retry-After`. |
 | `POST /api/auth/logout` | ends the login |
 | `POST /api/auth/signup` | `{"email", "password"}`, creates an account; `403` unless `ALLOW_SIGNUP=1` |
 | `GET /api/auth/me` | who is logged in |
 | `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
 | `GET /api/export/events` | every event of your archive as NDJSON (`application/x-ndjson`), newest first, one event per line in the shape of `GET /api/events`; takes its filters (`source`, `category`, `type`, `q`, `from`, `to`, `tz`). The last line is `{"export": {"complete": true, "events": n}}`; a download without it was cut off. It is not a snapshot: an import or reprocess that runs at the same time can change what the file holds. One export per account at a time (429 otherwise) |
-| `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`), `detail` (a provider's id), `ip`, `client` |
+| `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`, `two_factor_enabled`, `two_factor_disabled`, `two_factor_reset`, `recovery_code_used`, `recovery_codes_replaced`), `detail` (a provider's id), `ip`, `client` |
+| `GET /api/auth/two-factor` | the two-factor login of your account: `available`, `enabled`, `enabled_at`, `recovery_codes` (how many are unused) |
+| `POST /api/auth/two-factor/setup` | `{"password"}`, starts the setup and answers `secret` and `uri` (`otpauth://`) for the authenticator app, once; `409` if it is already on |
+| `POST /api/auth/two-factor/enable` | `{"code"}`, switches it on with a first code of the app and answers `recovery_codes`, once; `403` with `code: second_factor_invalid` for a wrong code, `409` without a setup or after its 15 minutes, `429` with `Retry-After` after too many wrong codes |
+| `POST /api/auth/two-factor/cancel` | drops a setup that was started and not completed (it also ends by itself after 15 minutes) |
+| `POST /api/auth/two-factor/disable` | `{"password"}`, switches it off |
+| `POST /api/auth/two-factor/recovery-codes` | `{"password"}`, answers new `recovery_codes`; the old ones stop working |
 | `GET /api/auth/sessions` | where your account is signed in: `id`, `client` (the browser's User-Agent at login), `created_at`, `last_seen_at`, `current` |
 | `POST /api/auth/sessions/revoke` | `{"id"}`, ends one of these sessions; 404 if it is already gone |
 | `POST /api/auth/sessions/revoke-others` | ends all of them except the one that asks; answers `{"revoked": n}` |

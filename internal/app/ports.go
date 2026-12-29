@@ -352,6 +352,69 @@ const SessionListMax = 200
 // SessionClientMax bounds a session's client label, in bytes.
 const SessionClientMax = 256
 
+// SecondFactors is the port to each user's second factor for the password
+// login (ADR 0021): one TOTP secret and the recovery codes that stand in for
+// it. Every method is scoped by userID; a user that does not exist has
+// nothing and gets nothing. All of it goes with the user.
+//
+// A secret is pending from Begin until Confirm, and only a confirmed one
+// counts (TOTPState.Confirmed). Begin stores secret as the pending one,
+// replacing an earlier pending one; it changes nothing and reports false when
+// the user has a confirmed secret, or does not exist. Confirm turns the
+// pending secret into the confirmed one, with step as the last step used and
+// recoveryHashes as its recovery codes, in one atomic step — only while the
+// pending secret IS secret (false otherwise: replaced meanwhile, confirmed
+// already, or none).
+//
+// UseStep records that a code of step was accepted, and reports whether it
+// may be: only for a confirmed secret, and only when step is newer than every
+// step used before — of two concurrent calls with one step, one gets true.
+// UseRecoveryCode consumes the unused recovery code with that hash; a code
+// works once, of two concurrent calls one gets true. ReplaceRecoveryCodes
+// puts hashes in the place of all codes of a confirmed secret (false: there
+// is none). Remove deletes secret and codes, pending or confirmed, and
+// reports whether a confirmed secret was removed. Abandon deletes a pending
+// secret only; a confirmed one, or none, is left as it is.
+//
+// Get returns the user's state; ok is false when there is neither a pending
+// nor a confirmed secret.
+type SecondFactors interface {
+	Begin(ctx context.Context, userID, secret string, now time.Time) (ok bool, err error)
+	Confirm(ctx context.Context, userID, secret string, step int64, recoveryHashes []string, now time.Time) (ok bool, err error)
+	Get(ctx context.Context, userID string) (state TOTPState, ok bool, err error)
+	UseStep(ctx context.Context, userID string, step int64) (ok bool, err error)
+	UseRecoveryCode(ctx context.Context, userID, codeHash string, now time.Time) (ok bool, err error)
+	ReplaceRecoveryCodes(ctx context.Context, userID string, hashes []string) (ok bool, err error)
+	Remove(ctx context.Context, userID string) (wasConfirmed bool, err error)
+	Abandon(ctx context.Context, userID string) error
+}
+
+// TOTPState is what SecondFactors knows about one user.
+type TOTPState struct {
+	// Secret is the shared secret, as the OneTimeCodes port made it.
+	Secret string
+	// Since is when Begin stored it.
+	Since time.Time
+	// Confirmed reports that the login asks for a code; ConfirmedAt is since when.
+	Confirmed   bool
+	ConfirmedAt time.Time
+	// LastStep is the newest step a code was accepted for (0 = none).
+	LastStep int64
+	// RecoveryCodes is how many recovery codes are still unused.
+	RecoveryCodes int
+}
+
+// OneTimeCodes is the port to the TOTP arithmetic (RFC 6238: HMAC-SHA-1, six
+// digits; the step length is the use case's, TOTPStep). NewSecret returns a
+// fresh random secret in the form authenticator apps take (base32, no
+// padding). Code returns the code of secret for the given step — the same
+// input always gives the same code; an error means the secret is not one of
+// NewSecret's.
+type OneTimeCodes interface {
+	NewSecret() (string, error)
+	Code(secret string, step int64) (string, error)
+}
+
 // AuditLog is the port to the record of security-relevant things that
 // happened to an account (ADR 0020): its owner reads it to notice access that
 // was not theirs.

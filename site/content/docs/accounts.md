@@ -24,6 +24,7 @@ docker compose exec app /app/archivist admin list-users
 | `create-user` | `-email`, `-password-stdin` | Creates an account and prints a password once. |
 | `reset-password` | `-email`, `-password-stdin` | Sets a new password and ends the account's sessions. |
 | `unlink-logins` | `-email` | Removes every linked login of an identity provider and ends the account's sessions. Refused for an account without a password. |
+| `disable-2fa` | `-email` | Switches off the two-factor login of an account. For a person who lost the authenticator app and the recovery codes. |
 | `list-users` | | Lists the accounts with their logins, waiting imports and the space they use. |
 | `list-imports` | `-email`, `-n` (20) | Lists the newest imports of an account with their ids. |
 | `cancel-import` | `-email`, `-id` | Cancels a waiting or running import. |
@@ -48,13 +49,40 @@ return 0 on success, 1 on an error and 2 for a wrong call.
 ## Passwords
 
 A password has 8 to 1,024 bytes, is not the email address and does not consist of one repeated character. Archivist does
-not compare it with lists of leaked passwords and does not know a second factor. If you need one, use
-[OpenID Connect](/docs/oidc/) with a provider that has it.
+not compare it with lists of leaked passwords.
 
 There is no "forgot password" mail, because the server sends no mail at all. The operator resets passwords.
 
 Blocking a person at your identity provider leaves their password and their open sessions in Archivist as they are. What
 to do then is under [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).
+
+## Two-factor login
+
+Every person can switch on a second factor for their own account, on the **Account** page under **Two-factor login**:
+they enter their password, scan the QR code with an authenticator app (any app for TOTP codes works) and type the
+six-digit code it shows. From then on, logging in with the password also asks for a code.
+
+The page then shows ten recovery codes, once. Each of them logs in one time in place of a code from the app. The person
+can make new ones on the same page, which ends the old ones, and can switch the second factor off again. Both ask for
+the password.
+
+- A code works once, and for about a minute.
+- After ten wrong codes for an account, the server refuses further codes for that account for up to 15 minutes.
+- A login through an identity provider is not asked for the code. The provider is then responsible for a second factor.
+  A person who wants no way around the code removes their linked logins.
+- An account without a password has no two-factor login, because it has no password login.
+- You cannot require it for everybody.
+
+If a person has lost both the app and the recovery codes, switch it off for them:
+
+```sh
+docker compose exec app /app/archivist admin disable-2fa -email you@example.org
+```
+
+Their password then logs in alone. The change appears in the activity list of their account.
+
+The server keeps the secret of the authenticator app in the database as it is, because it has to compute the codes
+from it. Someone who can read your database can compute them too.
 
 ## What users do themselves
 

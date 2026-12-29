@@ -199,8 +199,9 @@ before switching and the `/healthz` version after.
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), MFA, password reset by email, encryption of stored secrets (there are
-none), an external search engine, an audit log. `ARCHITECTURE.md` describes
+path), passkeys (WebAuthn), password reset by email, encryption of stored
+secrets (the one there is, the secret of a two-factor login, is stored as it
+is), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
 
 ## HTTP API
@@ -212,7 +213,8 @@ structs; internal ids (`user_id`, `account_id`) are not on the wire.
 
 ```
 POST   /api/auth/signup     {email,password}   create account, set session cookie
-POST   /api/auth/login      {email,password}   set session cookie
+POST   /api/auth/login      {email,password[,code]} set session cookie; with two-factor login on,
+                                               401 code second_factor_required until code is sent
 POST   /api/auth/logout                        revoke the session
 GET    /api/auth/me                            current user
 POST   /api/auth/password   {current,new}      change password, revoke other sessions (auth)
@@ -222,6 +224,13 @@ POST   /api/auth/logins/unlink {provider,subject,password}
                                                remove one, revoke other sessions     (auth)
 GET    /api/export/events                      every event as NDJSON, timeline filters (auth)
 GET    /api/auth/activity                      recent logins and account changes     (auth)
+GET    /api/auth/two-factor                    is two-factor login on, recovery codes left (auth)
+POST   /api/auth/two-factor/setup {password}   start: the secret for the authenticator app (auth)
+POST   /api/auth/two-factor/enable {code}      switch it on; answers the recovery codes (auth)
+POST   /api/auth/two-factor/cancel             drop a setup that was not completed   (auth)
+POST   /api/auth/two-factor/disable {password} switch it off                         (auth)
+POST   /api/auth/two-factor/recovery-codes {password}
+                                               new recovery codes, the old ones end  (auth)
 GET    /api/auth/sessions                      where the account is signed in        (auth)
 POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
 POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)
@@ -380,6 +389,7 @@ docker compose exec app /app/archivist admin create-user -email you@example.com
 docker compose exec app /app/archivist admin list-users
 docker compose exec app /app/archivist admin reset-password -email you@example.com
 docker compose exec app /app/archivist admin unlink-logins -email you@example.com
+docker compose exec app /app/archivist admin disable-2fa -email you@example.com
 docker compose exec app /app/archivist admin list-imports -email you@example.com
 docker compose exec app /app/archivist admin cancel-import -email you@example.com -id <job id>
 docker compose exec app /app/archivist admin delete-user -email you@example.com -yes
@@ -391,6 +401,8 @@ one from standard input with `-password-stdin`; the password policy applies.
 new instance is made. A password reset ends the account's sessions.
 `unlink-logins` removes every linked provider login of an account that has a
 password and ends its sessions — a password reset alone leaves the links.
+`disable-2fa` switches off the two-factor login of an account whose owner lost
+the authenticator and the recovery codes; the password then logs in alone.
 `delete-user` removes the account and all its data, as the account page does;
 it refuses while one of its imports is queued or running.
 

@@ -19,30 +19,33 @@ type Options struct {
 // with it. The adapters' own constructors still work; stores built from them
 // are independent of each other and cascade nothing.
 type Store struct {
-	Users    *Users
-	Accounts *Accounts
-	Events   *Events
-	Jobs     *Jobs
-	Sessions *Sessions
-	Attempts *Attempts
-	Audit    *Audit
+	Users         *Users
+	Accounts      *Accounts
+	Events        *Events
+	Jobs          *Jobs
+	Sessions      *Sessions
+	Attempts      *Attempts
+	Audit         *Audit
+	SecondFactors *SecondFactors
 }
 
 // NewStore returns an empty store.
 func NewStore(o Options) *Store {
 	s := &Store{
-		Users:    NewUsers(),
-		Accounts: NewAccounts(),
-		Events:   NewEvents(),
-		Jobs:     NewJobs(),
-		Sessions: NewSessions(o.SessionTTL),
-		Attempts: NewAttempts(),
-		Audit:    NewAudit(),
+		Users:         NewUsers(),
+		Accounts:      NewAccounts(),
+		Events:        NewEvents(),
+		Jobs:          NewJobs(),
+		Sessions:      NewSessions(o.SessionTTL),
+		Attempts:      NewAttempts(),
+		Audit:         NewAudit(),
+		SecondFactors: NewSecondFactors(),
 	}
-	s.Audit.exists = func(id string) bool {
+	exists := func(id string) bool {
 		_, ok, _ := s.Users.ByID(context.Background(), id)
 		return ok
 	}
+	s.Audit.exists, s.SecondFactors.exists = exists, exists
 	s.Sessions.IdleTTL = o.SessionIdleTTL
 	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
 	s.Users.onDelete = []func(string){
@@ -51,6 +54,7 @@ func NewStore(o Options) *Store {
 		s.Jobs.deleteUser,
 		s.Accounts.deleteUser,
 		s.Audit.deleteUser,
+		s.SecondFactors.deleteUser,
 	}
 	return s
 }

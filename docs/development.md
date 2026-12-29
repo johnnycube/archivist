@@ -18,10 +18,13 @@ internal/provider/    provider SPI (imports domain only): Provider, BundleProvid
                         Extractor, RawRecord, optional AttachmentMatcher, Lookup
 internal/app/         APPLICATION LAYER
   ports.go              driven ports: EventRepository, Users, Accounts, Jobs,
-                          PasswordHasher, Sessions, AttemptLimiter, AuditLog, Blobs, Staging,
+                          PasswordHasher, Sessions, AttemptLimiter, AuditLog, SecondFactors,
+                          OneTimeCodes, Blobs, Staging,
                           ProviderCatalog, ArchiveEngine, ImportObserver; ErrNotFound
   auth.go oidc.go       AuthService (passwords, sessions, throttles, OIDC login/linking;
                           sensitive changes take an app.Confirmation, ADR 0019)
+  totp.go               the second factor of the password login (TOTP + recovery
+                          codes, ADR 0021): LogInWithCode, TwoFactor*
   import.go uploads.go  ImportService (admission, upload gate, quotas, reprocess,
                           delete, cancel) and the Worker (budget, ledger, sweep)
   timeline.go query.go  TimelineService, page size, keyset cursors
@@ -29,7 +32,7 @@ internal/app/         APPLICATION LAYER
 internal/adapters/    implementations of the ports
   memory/               in-memory adapters; NewStore wires them (cascading delete)
   postgres/             PostgreSQL repositories, jobs, sessions, attempts (lib/pq) + goose
-  crypto/               Argon2id password hasher
+  crypto/               Argon2id password hasher; TOTP codes (pquerna/otp)
   blob/                 write-once blob store: filesystem, S3 (minio-go)
   oidc/                 app.OIDCProvider on go-oidc + x/oauth2
   staging/              uploaded archive parts on disk (os.Root), free-disk check

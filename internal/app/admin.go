@@ -67,6 +67,27 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	return s.Auth.replacePassword(ctx, u.ID, hash, AuditPasswordReset)
 }
 
+// DisableTwoFactor switches the account's second factor off, for the owner
+// who lost the authenticator and the recovery codes. It reports whether one
+// was on. The password and the sessions stay as they are.
+func (s AdminService) DisableTwoFactor(ctx context.Context, email string) (bool, error) {
+	if !s.Auth.secondFactorsOn() {
+		return false, ErrSecondFactorUnavailable
+	}
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return false, err
+	}
+	was, err := s.Auth.SecondFactors.Remove(ctx, u.ID)
+	if err != nil {
+		return false, err
+	}
+	if was {
+		s.Auth.audit(ctx, u.ID, AuditTwoFactorReset, "")
+	}
+	return was, nil
+}
+
 // UnlinkLogins removes every external login of the account and ends all its
 // sessions: what the operator does when somebody else may have linked one.
 // It returns how many were removed. An account without a password would be
