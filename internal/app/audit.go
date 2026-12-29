@@ -8,16 +8,21 @@ import (
 // What the audit log records (AuditEntry.Action). The values are stored and
 // go over the wire: never rename one, add new ones.
 const (
-	AuditSignedUp             = "signed_up"              // detail: provider id, when a provider login created it
-	AuditLoggedIn             = "logged_in"              // with the password
-	AuditLoggedInProvider     = "logged_in_provider"     // detail: provider id
-	AuditPasswordChanged      = "password_changed"       // by the owner
-	AuditPasswordReset        = "password_reset"         // by the operator
-	AuditLoginLinked          = "login_linked"           // detail: provider id
-	AuditLoginUnlinked        = "login_unlinked"         // detail: provider id
-	AuditLoginsUnlinkedByAdm  = "logins_unlinked"        // by the operator
-	AuditSessionRevoked       = "session_revoked"        // one, by the owner
-	AuditOtherSessionsRevoked = "other_sessions_revoked" // all others, by the owner
+	AuditSignedUp              = "signed_up"               // detail: provider id, when a provider login created it
+	AuditLoggedIn              = "logged_in"               // with the password
+	AuditLoggedInProvider      = "logged_in_provider"      // detail: provider id
+	AuditPasswordChanged       = "password_changed"        // by the owner
+	AuditPasswordReset         = "password_reset"          // by the operator
+	AuditLoginLinked           = "login_linked"            // detail: provider id
+	AuditLoginUnlinked         = "login_unlinked"          // detail: provider id
+	AuditLoginsUnlinkedByAdm   = "logins_unlinked"         // by the operator
+	AuditSessionRevoked        = "session_revoked"         // one, by the owner
+	AuditOtherSessionsRevoked  = "other_sessions_revoked"  // all others, by the owner
+	AuditTwoFactorEnabled      = "two_factor_enabled"      // by the owner
+	AuditTwoFactorDisabled     = "two_factor_disabled"     // by the owner
+	AuditTwoFactorReset        = "two_factor_reset"        // switched off by the operator
+	AuditRecoveryCodeUsed      = "recovery_code_used"      // a login with a recovery code
+	AuditRecoveryCodesReplaced = "recovery_codes_replaced" // by the owner
 )
 
 // auditTimeout bounds writing one audit entry.

@@ -164,6 +164,10 @@ type AuthService struct {
 	Attempts AttemptLimiter
 	// Audit records what happened to an account (optional; see audit.go).
 	Audit AuditLog
+	// SecondFactors and Codes are the second factor of the password login
+	// (optional, both or neither; see totp.go).
+	SecondFactors SecondFactors
+	Codes         OneTimeCodes
 	// Jobs, Blobs and Staging (each optional) are what account deletion has to
 	// clean up besides the user row.
 	Jobs    Jobs
@@ -191,6 +195,7 @@ type AuthService struct {
 func newAuthService(d Deps) AuthService {
 	a := AuthService{
 		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts, Audit: d.Audit,
+		SecondFactors: d.SecondFactors, Codes: d.Codes,
 		Jobs: d.Jobs, Blobs: d.Blobs, Staging: d.Staging,
 		SignupDisabled: d.SignupDisabled, OIDC: d.OIDC, Clock: d.Clock, Log: d.Log,
 	}
@@ -249,7 +254,7 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // session behind. It is revoked only if it belongs to the user logging in; an
 // empty, unknown or foreign token is left alone — a login must not be a way to
 // end somebody else's session. A login whose password does not verify revokes nothing.
-func (a AuthService) logIn(ctx context.Context, email, password, previousToken string) (domain.User, string, error) {
+func (a AuthService) logIn(ctx context.Context, email, password, code, previousToken string) (domain.User, string, error) {
 	u, ok, err := a.Users.ByEmail(ctx, domain.NormalizeEmail(email))
 	if err != nil {
 		return domain.User{}, "", err
@@ -260,6 +265,11 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 	}
 	if valid := a.Hasher.Verify(hash, password); !ok || !valid {
 		return domain.User{}, "", ErrInvalidCredentials
+	}
+	// The password is right; an account with a second factor now wants its
+	// code (totp.go). Nothing else happens before that is settled.
+	if err := a.secondFactor(ctx, u, code); err != nil {
+		return domain.User{}, "", err
 	}
 	if a.Hasher.NeedsRehash(u.PasswordHash) {
 		u.PasswordHash = a.upgradeHash(ctx, u, password)
@@ -337,8 +347,21 @@ func (a AuthService) replacePassword(ctx context.Context, userID, hash, action s
 // later record are separate steps, so parallel attempts can overshoot a limit
 // by their number; the transport's per-IP rate limit bounds that.
 func (a AuthService) LogInGuarded(ctx context.Context, email, password, previousToken, clientKey string) (domain.User, string, error) {
+	return a.LogInWithCode(ctx, email, password, "", previousToken, clientKey)
+}
+
+// LogInWithCode is LogInGuarded for an account with a second factor (ADR
+// 0021, totp.go): code is what the authenticator app shows, or a recovery
+// code. With a correct password and no code such an account answers
+// ErrSecondFactorRequired — the client asks for the code and repeats the
+// login with all three; that answer counts neither as a failure nor as a
+// success. A wrong code is ErrInvalidSecondFactor and counts as a failed
+// login, besides the account's much smaller budget of wrong codes
+// (MaxSecondFactorFailures, a *TooManyAttemptsError once spent). An account
+// without a second factor ignores code.
+func (a AuthService) LogInWithCode(ctx context.Context, email, password, code, previousToken, clientKey string) (domain.User, string, error) {
 	if a.Attempts == nil {
-		return a.logIn(ctx, email, password, previousToken)
+		return a.logIn(ctx, email, password, code, previousToken)
 	}
 	normalized := domain.NormalizeEmail(email)
 	account := attemptKey("login-account", normalized)
@@ -356,9 +379,9 @@ func (a AuthService) LogInGuarded(ctx context.Context, email, password, previous
 			return domain.User{}, "", &TooManyAttemptsError{RetryAfter: max(oldest.Add(LoginAttemptWindow).Sub(now), time.Second)}
 		}
 	}
-	u, token, err := a.logIn(ctx, email, password, previousToken)
+	u, token, err := a.logIn(ctx, email, password, code, previousToken)
 	switch {
-	case errors.Is(err, ErrInvalidCredentials):
+	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInvalidSecondFactor):
 		for _, key := range []string{pair, account} {
 			if rerr := a.Attempts.RecordFailure(ctx, key, now); rerr != nil {
 				return domain.User{}, "", rerr

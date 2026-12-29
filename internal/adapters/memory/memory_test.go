@@ -66,6 +66,18 @@ func TestPasswordReplacementContract(t *testing.T) {
 	})
 }
 
+func TestSecondFactorsContract(t *testing.T) {
+	porttest.RunSecondFactors(t, func(*testing.T) (app.SecondFactors, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.SecondFactors, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	porttest.RunAuditLog(t, func(*testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
 		s := memory.NewStore(memory.Options{})

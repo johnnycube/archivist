@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +147,48 @@ func TestAdminUnlinkLogins(t *testing.T) {
 	}
 	if code, out, _ := run(t, a.Admin, "", "unlink-logins", "-email", "owner@example.com"); code != 0 || !strings.Contains(out, "removed 0 ") {
 		t.Errorf("unlink-logins with nothing linked = %d %q", code, out)
+	}
+}
+
+func TestAdminDisableTwoFactor(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	a := app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Hasher: crypto.Hasher{},
+		SecondFactors: store.SecondFactors, Codes: crypto.TOTP{},
+	})
+	u, _, err := a.Auth.SignUp(ctx, "owner@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := a.Auth.TwoFactorSetup(ctx, u.ID, app.Confirmation{Password: "password123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := crypto.TOTP{}.Code(e.Secret, time.Now().Unix()/30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Auth.TwoFactorEnable(ctx, u.ID, code); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Auth.LogInGuarded(ctx, "owner@example.com", "password123", "", ""); !errors.Is(err, app.ErrSecondFactorRequired) {
+		t.Fatalf("login before the reset = %v; want ErrSecondFactorRequired", err)
+	}
+
+	if code, _, errOut := run(t, a.Admin, "", "disable-2fa"); code != 2 || !strings.Contains(errOut, "-email") {
+		t.Errorf("disable-2fa without -email = %d %q", code, errOut)
+	}
+	if code, _, errOut := run(t, a.Admin, "", "disable-2fa", "-email", "nobody@example.com"); code != 1 || !strings.Contains(errOut, "no account") {
+		t.Errorf("disable-2fa for an unknown account = %d %q", code, errOut)
+	}
+	if code, out, errOut := run(t, a.Admin, "", "disable-2fa", "-email", "owner@example.com"); code != 0 || !strings.Contains(out, "is off") {
+		t.Fatalf("disable-2fa = %d %q %q", code, out, errOut)
+	}
+	if _, _, err := a.Auth.LogInGuarded(ctx, "owner@example.com", "password123", "", ""); err != nil {
+		t.Errorf("login after the reset = %v", err)
+	}
+	if code, out, _ := run(t, a.Admin, "", "disable-2fa", "-email", "owner@example.com"); code != 0 || !strings.Contains(out, "nothing changed") {
+		t.Errorf("a second disable-2fa = %d %q", code, out)
 	}
 }

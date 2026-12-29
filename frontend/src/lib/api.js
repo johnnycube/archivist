@@ -60,7 +60,22 @@ export const api = {
   // Ends every session of the account but this one: {revoked: n}.
   revokeOtherSessions: () => jsonPost('/api/auth/sessions/revoke-others', {}),
   signup: (email, password) => jsonPost('/api/auth/signup', { email, password }),
-  login: (email, password) => jsonPost('/api/auth/login', { email, password }),
+  // code is the second factor of an account that has one: without it such
+  // an account answers 401 with err.code "second_factor_required", and
+  // "second_factor_invalid" for a wrong one.
+  login: (email, password, code) =>
+    jsonPost('/api/auth/login', code ? { email, password, code } : { email, password }),
+  // Two-factor login of the account: {available, enabled, enabled_at,
+  // recovery_codes} (recovery_codes = how many are unused).
+  twoFactor: () => req('/api/auth/two-factor'),
+  // Starts the setup: {secret, uri} for the authenticator app, shown once.
+  twoFactorSetup: (password) => jsonPost('/api/auth/two-factor/setup', { password }),
+  // Completes it with a first code: {recovery_codes: [...]}, shown once.
+  twoFactorEnable: (code) => jsonPost('/api/auth/two-factor/enable', { code }),
+  twoFactorDisable: (password) => jsonPost('/api/auth/two-factor/disable', { password }),
+  // Replaces the recovery codes: {recovery_codes: [...]}.
+  twoFactorRecoveryCodes: (password) =>
+    jsonPost('/api/auth/two-factor/recovery-codes', { password }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   changePassword: (current, newPassword) =>
     jsonPost('/api/auth/password', { current, new: newPassword }),

@@ -46,6 +46,7 @@ func newDepsIn(t *testing.T, uploadDir string) app.Deps {
 		Hasher: crypto.Hasher{}, Sessions: memory.NewSessions(time.Hour),
 		Catalog: cat, Engine: engine.NewWith(cat.Bundler), Jobs: memory.NewJobs(),
 		Staging: st, Attempts: memory.NewAttempts(), Audit: memory.NewAudit(),
+		SecondFactors: memory.NewSecondFactors(), Codes: crypto.TOTP{},
 	}
 }
 

@@ -30,8 +30,8 @@ source is implemented as its own isolated **provider package**.
 | Data model | `users`, `accounts` (unique per user/source/label), `events`, `event_targets`, `media`, `import_jobs`, `sessions`, `auth_failures`; threading via `thread_external_id` / `parent_external_id` | `raw_records`, `import_bundles`, `sync_runs`, `threads`, `tags`, `event_tags`, `encryption_keys`, `secrets`: created by migration 0001, never used, dropped again by 0006 (wherever they were empty); `EVENT_PARTICIPANT` never existed |
 | Reprocessing | Re-run providers over the write-once original ZIP | Re-normalizing from stored raw records |
 | Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, per-day histogram, PostgreSQL full-text search (`simple` config), media streaming, export of all (or the filtered) events as NDJSON | Meilisearch/Typesense, facets on connection/participants/tags/targets, thread and cross-source "activity" views |
-| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0028, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
-| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, a user's own sessions listed and ended one by one or all others at once (`/api/auth/sessions`), a per-account activity log its owner reads (logins, password and login changes, ended sessions; `/api/auth/activity`, ADR 0020), login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)) | MFA/TOTP, WebAuthn, password reset by email, breached-password check |
+| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0029, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
+| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, a user's own sessions listed and ended one by one or all others at once (`/api/auth/sessions`), a per-account activity log its owner reads (logins, password and login changes, ended sessions; `/api/auth/activity`, ADR 0020), a second factor for the password login (TOTP from an authenticator app, one-time recovery codes, its own budget of wrong codes; `/api/auth/two-factor`, ADR 0021), login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)) | WebAuthn, password reset by email, breached-password check |
 | Secrets | Nothing to protect yet: no API keys or OAuth tokens are stored | Envelope encryption (§9) |
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
@@ -476,7 +476,9 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > that existed before 0025 release their path-keyed copies) · 0026
 > `sessions.authenticated_at` and the pending link attempt (ADR 0019) · 0027
 > `sessions.client` (the browser's name for the session list) · 0028
-> `audit_events` (account activity its owner reads, ADR 0020).
+> `audit_events` (account activity its owner reads, ADR 0020) · 0029
+> `user_totp`, `user_recovery_codes` (second factor of the password login,
+> ADR 0021).
 
 ```mermaid
 erDiagram
@@ -774,7 +776,10 @@ ones, so it is no account-existence oracle; a success resets only the pair.
 The client IP is the Nth-from-right `X-Forwarded-For` hop
 (`TRUSTED_PROXIES=N`). Signup can be disabled. *Open:* counting and recording
 a failure are two steps, so parallel attempts can overshoot a limit by their
-number (bounded by the per-IP limit). *Not implemented:* **TOTP MFA**,
+number (bounded by the per-IP limit). **TOTP** guards the password login (ADR 0021): a code is accepted once
+(`last_step`), wrong codes have a budget of 10 per account in 15 minutes, and
+ten one-time recovery codes stand in for a lost phone; a provider login is not
+asked for a code. *Not implemented:*
 **WebAuthn/passkeys**, email-based password reset (OIDC login exists, see the status table), a
 breached-password check (the server must work offline).
 
@@ -879,7 +884,7 @@ archivist/
                        #   src/lib/exportGuides.js drives /help/exports, the
                        #   footer, the import-form hints and docs/exports.md
                        #   (scripts/gen-export-docs.mjs, `make export-docs`)
-  migrations/          # goose SQL, 0001–0028 (§6)
+  migrations/          # goose SQL, 0001–0029 (§6)
   docs/                # platforms.md, exports.md (generated), reddit.md
   Dockerfile  docker-compose.yml  Makefile
 ```
@@ -888,7 +893,8 @@ The v2 plan foresaw `cmd/worker`, `internal/{provider,ingest,event,timeline,
 search,secrets,auth,store,httpapi}`, `web/` and `deploy/`. Of these only
 `internal/provider` exists (as the SPI alone, not a registry): the worker runs
 inside the server process, and the other responsibilities landed in the
-packages above (`search`, `secrets` and MFA have no counterpart at all).
+packages above (`search` and `secrets` have no counterpart at all; the second factor lives
+in `internal/app/totp.go`).
 
 ---
 
@@ -897,7 +903,7 @@ packages above (`search`, `secrets` and MFA have no counterpart at all).
 Status markers: **[done]**, **[partly]**, **[open]**.
 
 **Phase 1 — Core + chats + first bundles.** Data model (Event + targets)
-**[done]**, auth **[done]** (passwords, OIDC login) + MFA **[open]**, secrets service **[open]**,
+**[done]**, auth **[done]** (passwords, OIDC login, TOTP second factor), secrets service **[open]**,
 provider registry **[done]**, the **bundle importer** (unpacker + router +
 CSV/JSON/JS-JSON adapters + coverage report) **[done]**, pipeline **[done]**,
 timeline + filters + search **[done]** (Postgres FTS). `chatgpt` + `claude`

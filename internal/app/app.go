@@ -36,10 +36,15 @@ type Deps struct {
 	Attempts AttemptLimiter
 	// Audit records security-relevant account activity (optional; nil =
 	// nothing is recorded and the activity list is empty).
-	Audit   AuditLog
-	Catalog ProviderCatalog
-	Engine  ArchiveEngine
-	Jobs    Jobs
+	Audit AuditLog
+	// SecondFactors and Codes are the second factor of the password login
+	// (optional, both or neither; nil = the login never asks for a code and
+	// none can be set up).
+	SecondFactors SecondFactors
+	Codes         OneTimeCodes
+	Catalog       ProviderCatalog
+	Engine        ArchiveEngine
+	Jobs          Jobs
 	// Staging holds uploaded archive parts until the worker has imported them.
 	// Required for imports.
 	Staging Staging

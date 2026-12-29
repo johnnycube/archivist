@@ -20,6 +20,7 @@ export default mergeConfig(
           'src/lib/media.js',
           'src/lib/client.js',
           'src/lib/activity.js',
+          'src/lib/twofactor.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

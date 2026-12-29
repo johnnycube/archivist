@@ -1,11 +1,16 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '#lib/api.js';
+  import { cleanCode } from '#lib/twofactor.js';
 
   const dispatch = createEventDispatcher();
   let mode = 'login';
   let email = '';
   let password = '';
+  // Set once the server asked for the second factor: the password was right,
+  // and the same login is sent again with the code.
+  let needCode = false;
+  let code = '';
   let error = '';
   let busy = false;
   let providers = [];
@@ -40,15 +45,31 @@
     }
   });
 
+  function startOver() {
+    needCode = false;
+    code = '';
+  }
+
+  // Svelte action: put the cursor into the code field when it appears.
+  const focus = (node) => node.focus();
+
   async function submit() {
     error = '';
     busy = true;
     try {
       const user =
-        mode === 'login' ? await api.login(email, password) : await api.signup(email, password);
+        mode === 'login'
+          ? await api.login(email, password, needCode ? cleanCode(code) : '')
+          : await api.signup(email, password);
       dispatch('authed', user);
     } catch (e) {
-      error = e.message;
+      if (e.code === 'second_factor_required') {
+        needCode = true; // not an error: the next step
+      } else {
+        error = e.message;
+        // Anything but a wrong code starts over at the password.
+        if (e.code !== 'second_factor_invalid') startOver();
+      }
     } finally {
       busy = false;
     }
@@ -66,40 +87,75 @@
         <button class:sel={mode === 'signup'} on:click={() => (mode = 'signup')}>Sign up</button>
       </div>
     {/if}
-    <label for="auth-email">Email</label>
-    <input
-      id="auth-email"
-      type="email"
-      autocomplete="username"
-      bind:value={email}
-      placeholder="you@example.com"
-      on:keydown={(e) => e.key === 'Enter' && submit()}
-    />
-    <label for="auth-password">
-      Password {#if mode === 'signup'}<span class="muted">(min 8 chars)</span>{/if}
-    </label>
-    <input
-      id="auth-password"
-      type="password"
-      autocomplete={mode === 'signup' ? 'new-password' : 'current-password'}
-      bind:value={password}
-      placeholder="••••••••"
-      on:keydown={(e) => e.key === 'Enter' && submit()}
-    />
-    <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={submit}>
-      {mode === 'login' ? 'Log in' : 'Create account'}
-    </button>
-    {#if error}<div class="err">{error}</div>{/if}
-    {#if !signup}
-      <p class="muted hint">New accounts are created by the operator of this server.</p>
-    {/if}
-    {#if providers.length}
-      <div class="or"><span>or</span></div>
-      {#each providers as p (p.id)}
-        <a class="btn provider" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start'}>
-          Continue with {p.name}
-        </a>
-      {/each}
+    {#if needCode}
+      <p class="muted step">
+        Enter the six-digit code from your authenticator app for {email}, or one of your recovery
+        codes.
+      </p>
+      <label for="auth-code">Code</label>
+      <input
+        id="auth-code"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="24"
+        bind:value={code}
+        use:focus
+        on:keydown={(e) => e.key === 'Enter' && code && submit()}
+      />
+      <button
+        class="primary"
+        style="width:100%;margin-top:10px"
+        disabled={busy || !code}
+        on:click={submit}
+      >
+        Log in
+      </button>
+      <button
+        style="width:100%;margin-top:8px"
+        on:click={() => {
+          startOver();
+          error = '';
+        }}
+      >
+        Back
+      </button>
+      {#if error}<div class="err">{error}</div>{/if}
+    {:else}
+      <label for="auth-email">Email</label>
+      <input
+        id="auth-email"
+        type="email"
+        autocomplete="username"
+        bind:value={email}
+        placeholder="you@example.com"
+        on:keydown={(e) => e.key === 'Enter' && submit()}
+      />
+      <label for="auth-password">
+        Password {#if mode === 'signup'}<span class="muted">(min 8 chars)</span>{/if}
+      </label>
+      <input
+        id="auth-password"
+        type="password"
+        autocomplete={mode === 'signup' ? 'new-password' : 'current-password'}
+        bind:value={password}
+        placeholder="••••••••"
+        on:keydown={(e) => e.key === 'Enter' && submit()}
+      />
+      <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={submit}>
+        {mode === 'login' ? 'Log in' : 'Create account'}
+      </button>
+      {#if error}<div class="err">{error}</div>{/if}
+      {#if !signup}
+        <p class="muted hint">New accounts are created by the operator of this server.</p>
+      {/if}
+      {#if providers.length}
+        <div class="or"><span>or</span></div>
+        {#each providers as p (p.id)}
+          <a class="btn provider" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start'}>
+            Continue with {p.name}
+          </a>
+        {/each}
+      {/if}
     {/if}
   </div>
 </div>
@@ -139,6 +195,10 @@
     font-size: 12px;
     color: var(--muted);
     margin: 8px 0 4px;
+  }
+  .step {
+    font-size: 13px;
+    margin: 0 0 4px;
   }
   .hint {
     font-size: 12px;
