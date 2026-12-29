@@ -162,6 +162,8 @@ type AuthService struct {
 	// Attempts is the shared state of the login throttle (optional; nil makes
 	// LogInGuarded unthrottled).
 	Attempts AttemptLimiter
+	// Audit records what happened to an account (optional; see audit.go).
+	Audit AuditLog
 	// Jobs, Blobs and Staging (each optional) are what account deletion has to
 	// clean up besides the user row.
 	Jobs    Jobs
@@ -188,7 +190,7 @@ type AuthService struct {
 // newAuthService derives the dummy hash from the hasher once, at construction.
 func newAuthService(d Deps) AuthService {
 	a := AuthService{
-		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts,
+		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts, Audit: d.Audit,
 		Jobs: d.Jobs, Blobs: d.Blobs, Staging: d.Staging,
 		SignupDisabled: d.SignupDisabled, OIDC: d.OIDC, Clock: d.Clock, Log: d.Log,
 	}
@@ -221,6 +223,9 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 		return domain.User{}, "", err
 	}
 	token, err := a.startSession(ctx, u.ID, "", clockOrNow(a.Clock))
+	if err == nil {
+		a.audit(ctx, u.ID, AuditSignedUp, "")
+	}
 	return u, token, err
 }
 
@@ -271,6 +276,7 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 	if err := a.passwordStillValid(ctx, u, password); err != nil {
 		return domain.User{}, "", errors.Join(err, a.Sessions.Revoke(ctx, hashSessionToken(token)))
 	}
+	a.audit(ctx, u.ID, AuditLoggedIn, "")
 	return u, token, nil
 }
 
@@ -497,6 +503,7 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if !replaced {
 		return "", ErrInvalidCredentials
 	}
+	a.audit(ctx, userID, AuditPasswordChanged, "")             // it is changed, whatever follows
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil { // see replacePassword
 		return "", err
 	}

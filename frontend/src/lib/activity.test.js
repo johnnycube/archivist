@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { describeActivity } from './activity.js';
+
+const providers = [{ id: 'idp', name: 'Example IdP' }];
+
+describe('describeActivity', () => {
+  it('puts every action the server records in words', () => {
+    const cases = {
+      signed_up: 'Account created',
+      logged_in: 'Logged in with the password',
+      password_changed: 'Password changed',
+      password_reset: 'Password reset by the operator',
+      logins_unlinked: 'Linked logins removed by the operator',
+      session_revoked: 'Signed out a session',
+      other_sessions_revoked: 'Signed out all other sessions'
+    };
+    for (const [action, want] of Object.entries(cases)) {
+      expect(describeActivity({ action, detail: '' }, providers)).toBe(want);
+    }
+  });
+
+  it('names the provider, by its id when it is no longer configured', () => {
+    expect(describeActivity({ action: 'logged_in_provider', detail: 'idp' }, providers)).toBe(
+      'Logged in through Example IdP'
+    );
+    expect(describeActivity({ action: 'login_linked', detail: 'gone' }, providers)).toBe(
+      'Linked a login at gone'
+    );
+    expect(describeActivity({ action: 'login_unlinked', detail: '' })).toBe(
+      'Removed a login at an identity provider'
+    );
+  });
+
+  it('shows an action it does not know as it is', () => {
+    expect(describeActivity({ action: 'something_new', detail: 'x' }, providers)).toBe(
+      'something_new'
+    );
+    expect(describeActivity({}, providers)).toBe('Unknown activity');
+    expect(describeActivity(null)).toBe('Unknown activity');
+    expect(describeActivity({ action: 'constructor' })).toBe('constructor');
+  });
+});

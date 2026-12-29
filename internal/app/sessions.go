@@ -64,8 +64,12 @@ func (a AuthService) RevokeSession(ctx context.Context, userID, id, currentToken
 			continue
 		}
 		// Gone in the meantime (expired, revoked elsewhere) is what was asked for.
-		if _, err := a.Sessions.RevokeOwned(ctx, userID, i.TokenHash); err != nil {
+		revoked, err := a.Sessions.RevokeOwned(ctx, userID, i.TokenHash)
+		if err != nil {
 			return false, err
+		}
+		if revoked {
+			a.audit(ctx, userID, AuditSessionRevoked, "")
 		}
 		return currentToken != "" && i.TokenHash == hashSessionToken(currentToken), nil
 	}
@@ -81,7 +85,11 @@ func (a AuthService) RevokeOtherSessions(ctx context.Context, userID, currentTok
 	if currentToken == "" {
 		return 0, ErrInvalidCredentials
 	}
-	return a.Sessions.RevokeOthers(ctx, userID, hashSessionToken(currentToken))
+	n, err := a.Sessions.RevokeOthers(ctx, userID, hashSessionToken(currentToken))
+	if err == nil && n > 0 {
+		a.audit(ctx, userID, AuditOtherSessionsRevoked, "")
+	}
+	return n, err
 }
 
 // LabelSession records what the client of the session just issued calls

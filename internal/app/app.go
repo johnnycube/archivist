@@ -34,9 +34,12 @@ type Deps struct {
 	// Attempts backs the login throttle (optional; nil = LogInGuarded does not
 	// throttle).
 	Attempts AttemptLimiter
-	Catalog  ProviderCatalog
-	Engine   ArchiveEngine
-	Jobs     Jobs
+	// Audit records security-relevant account activity (optional; nil =
+	// nothing is recorded and the activity list is empty).
+	Audit   AuditLog
+	Catalog ProviderCatalog
+	Engine  ArchiveEngine
+	Jobs    Jobs
 	// Staging holds uploaded archive parts until the worker has imported them.
 	// Required for imports.
 	Staging Staging

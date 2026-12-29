@@ -352,6 +352,41 @@ const SessionListMax = 200
 // SessionClientMax bounds a session's client label, in bytes.
 const SessionClientMax = 256
 
+// AuditLog is the port to the record of security-relevant things that
+// happened to an account (ADR 0020): its owner reads it to notice access that
+// was not theirs.
+//
+// Record appends an entry for e.UserID and keeps the store bounded: per user
+// only the AuditKeep newest entries survive (by At, then by insertion). An
+// entry for a user that does not exist is dropped without an error — the
+// account may have been deleted meanwhile. List returns userID's entries,
+// newest first, at most limit of them (limit <= 0 or > AuditListMax means
+// AuditListMax); never another user's. The entries go with the user.
+type AuditLog interface {
+	Record(ctx context.Context, e AuditEntry) error
+	List(ctx context.Context, userID string, limit int) ([]AuditEntry, error)
+}
+
+// AuditEntry is one recorded event. Action is one of the Audit* constants;
+// Detail says which thing it concerned where that is not obvious (a
+// provider's id); IP and Client are where the request came from, as the HTTP
+// edge saw it ("" when there was no request, e.g. the operator's CLI).
+type AuditEntry struct {
+	UserID string
+	At     time.Time
+	Action string
+	Detail string
+	IP     string
+	Client string
+}
+
+// AuditKeep is how many entries per user an AuditLog retains; AuditListMax is
+// the most List returns.
+const (
+	AuditKeep    = 500
+	AuditListMax = 100
+)
+
 // SessionTouchInterval is the least time between two "last seen" writes of one
 // session (see Sessions).
 const SessionTouchInterval = 5 * time.Minute

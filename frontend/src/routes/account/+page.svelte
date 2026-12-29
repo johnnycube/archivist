@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { describeClient } from '#lib/client.js';
+  import { describeActivity } from '#lib/activity.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
 
@@ -22,6 +23,7 @@
   let linkErr = '';
   let linkBusy = '';
 
+  let activity = [];
   let sessions = [];
   let sessFailed = false;
   let sessMsg = '';
@@ -65,7 +67,7 @@
     } catch {
       providers = [];
     }
-    if (user) await Promise.all([loadLogins(), loadSessions()]);
+    if (user) await Promise.all([loadLogins(), loadSessions(), loadActivity()]);
     if (linked) {
       const p = providers.find((x) => x.id === linked);
       linkMsg = 'Linked ' + (p ? p.name : linked) + '. You can now log in through it.';
@@ -79,6 +81,14 @@
       logins = (await api.logins()).logins || [];
     } catch {
       logins = [];
+    }
+  }
+
+  async function loadActivity() {
+    try {
+      activity = (await api.activity()).activity || [];
+    } catch {
+      activity = [];
     }
   }
 
@@ -98,7 +108,7 @@
     } catch {
       user = null;
     }
-    if (user) await Promise.all([loadLogins(), loadSessions()]);
+    if (user) await Promise.all([loadLogins(), loadSessions(), loadActivity()]);
   }
 
   const when = (iso) => {
@@ -118,7 +128,7 @@
       if (!/no such session/.test(e.message)) sessErr = e.message;
     } finally {
       sessBusy = '';
-      await loadSessions();
+      await Promise.all([loadSessions(), loadActivity()]);
     }
   }
 
@@ -134,7 +144,7 @@
       sessErr = e.message;
     } finally {
       sessBusy = '';
-      await loadSessions();
+      await Promise.all([loadSessions(), loadActivity()]);
     }
   }
 
@@ -198,7 +208,7 @@
     try {
       await api.changePassword(cur, next);
       pwMsg = 'Password changed. Other devices were signed out.';
-      await loadSessions();
+      await Promise.all([loadSessions(), loadActivity()]);
       cur = next = next2 = '';
       user = { ...user, has_password: true };
     } catch (e) {
@@ -368,6 +378,28 @@
       {#if sessMsg}<div class="ok">{sessMsg}</div>{/if}
       {#if sessErr}<div class="err">{sessErr}</div>{/if}
     </div>
+
+    {#if activity.length}
+      <div class="card">
+        <h3>Recent activity</h3>
+        <p class="muted note">
+          Logins and changes to this account, newest first. If something here was not you, change
+          your password and sign out the other sessions.
+        </p>
+        {#each activity.slice(0, 20) as a, i (i)}
+          <div class="provider">
+            <span>
+              {describeActivity(a, providers)}
+              <span class="muted detail">
+                {when(a.at)}{a.client ? ' · ' + describeClient(a.client) : ''}{a.ip
+                  ? ' · ' + a.ip
+                  : ''}
+              </span>
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     <div class="card">
       <h3>Export</h3>

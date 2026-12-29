@@ -217,6 +217,7 @@ GET    /api/auth/logins                        the account's linked logins      
 POST   /api/auth/logins/unlink {provider,subject,password}
                                                remove one, revoke other sessions     (auth)
 GET    /api/export/events                      every event as NDJSON, timeline filters (auth)
+GET    /api/auth/activity                      recent logins and account changes     (auth)
 GET    /api/auth/sessions                      where the account is signed in        (auth)
 POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
 POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)

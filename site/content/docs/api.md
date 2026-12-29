@@ -61,6 +61,7 @@ not send the cookie over HTTP.
 | `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
 | `GET /api/export/events` | every event of your archive as NDJSON (`application/x-ndjson`), newest first, one event per line in the shape of `GET /api/events`; takes its filters (`source`, `category`, `type`, `q`, `from`, `to`, `tz`). The last line is `{"export": {"complete": true, "events": n}}`; a download without it was cut off. It is not a snapshot: an import or reprocess that runs at the same time can change what the file holds. One export per account at a time (429 otherwise) |
+| `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`), `detail` (a provider's id), `ip`, `client` |
 | `GET /api/auth/sessions` | where your account is signed in: `id`, `client` (the browser's User-Agent at login), `created_at`, `last_seen_at`, `current` |
 | `POST /api/auth/sessions/revoke` | `{"id"}`, ends one of these sessions; 404 if it is already gone |
 | `POST /api/auth/sessions/revoke-others` | ends all of them except the one that asks; answers `{"revoked": n}` |

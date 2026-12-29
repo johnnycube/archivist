@@ -60,7 +60,11 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	if err != nil {
 		return err
 	}
-	return s.Auth.replacePassword(ctx, u.ID, hash)
+	if err := s.Auth.replacePassword(ctx, u.ID, hash); err != nil {
+		return err
+	}
+	s.Auth.audit(ctx, u.ID, AuditPasswordReset, "")
+	return nil
 }
 
 // UnlinkLogins removes every external login of the account and ends all its
@@ -97,6 +101,9 @@ func (s AdminService) UnlinkLogins(ctx context.Context, email string) (int, erro
 		if removed {
 			n++
 		}
+	}
+	if n > 0 {
+		s.Auth.audit(ctx, u.ID, AuditLoginsUnlinkedByAdm, "")
 	}
 	// Also when the loop stopped early: whoever used a login that IS gone
 	// must not keep a session.

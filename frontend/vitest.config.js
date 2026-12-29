@@ -19,6 +19,7 @@ export default mergeConfig(
           'src/lib/platform.js',
           'src/lib/media.js',
           'src/lib/client.js',
+          'src/lib/activity.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

@@ -69,6 +69,10 @@ without a password cannot be removed.
 **Export** downloads every event of the archive as one file with one JSON object per line. Its last line says that the
 export is complete. Media files are not in it.
 
+**Recent activity** lists logins and changes to the account with the time, the browser and the IP address: logins,
+a changed or reset password, linked and removed logins, sessions that were signed out. Failed logins are not listed.
+The server keeps the newest 500 entries of an account, and they are deleted with it.
+
 The section **Sessions** shows where the account is signed in: the browser and system as the browser reported them at
 login, when it signed in and when it was last used. Sign out a session you do not recognise, or all others at once, and
 then change the password. The time of last use can be up to five minutes behind.

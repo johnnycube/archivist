@@ -285,6 +285,7 @@ func (a AuthService) OIDCFinish(ctx context.Context, st OIDCState, state, code, 
 		}
 		return domain.User{}, "", ErrOIDCState
 	}
+	a.audit(ctx, u.ID, AuditLoggedInProvider, p.ID)
 	return u, token, nil
 }
 
@@ -384,6 +385,9 @@ func (a AuthService) linkAsserted(ctx context.Context, st OIDCState, state, code
 	if err := a.undoLinkUnlessLive(ctx, sessionToken, u.ID, p.ID, claims.Subject, had); err != nil {
 		return err
 	}
+	if !had {
+		a.audit(ctx, u.ID, AuditLoginLinked, p.ID)
+	}
 	if claims.EmailVerified && email != "" && email == u.Email && !u.EmailVerified {
 		return a.Users.MarkEmailVerified(ctx, u.ID)
 	}
@@ -469,6 +473,9 @@ func (a AuthService) UnlinkLogin(ctx context.Context, userID string, confirm Con
 	removed, err = a.Users.UnlinkIdentity(ctx, userID, provider, subject, a.oidcProviderIDs())
 	if err != nil {
 		return "", false, err
+	}
+	if removed {
+		a.audit(ctx, userID, AuditLoginUnlinked, provider)
 	}
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
 		return "", removed, err

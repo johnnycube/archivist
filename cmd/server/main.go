@@ -243,6 +243,7 @@ func postgresStores(cfg config, deps *app.Deps) func(ctx context.Context) error 
 	sessions.IdleTTL = cfg.SessionIdleTTL
 	deps.Sessions = sessions
 	deps.Attempts = postgres.NewAttempts(db)
+	deps.Audit = postgres.NewAudit(db)
 	slog.Info("store: postgres")
 	return db.PingContext
 }
@@ -257,6 +258,7 @@ func memoryStores(cfg config, deps *app.Deps) {
 	deps.Jobs = store.Jobs
 	deps.Sessions = store.Sessions
 	deps.Attempts = store.Attempts
+	deps.Audit = store.Audit
 	slog.Info("store: in-memory (set DATABASE_URL for postgres)")
 }
 

@@ -1,6 +1,9 @@
 package memory
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Options configures a Store.
 type Options struct {
@@ -22,6 +25,7 @@ type Store struct {
 	Jobs     *Jobs
 	Sessions *Sessions
 	Attempts *Attempts
+	Audit    *Audit
 }
 
 // NewStore returns an empty store.
@@ -33,6 +37,11 @@ func NewStore(o Options) *Store {
 		Jobs:     NewJobs(),
 		Sessions: NewSessions(o.SessionTTL),
 		Attempts: NewAttempts(),
+		Audit:    NewAudit(),
+	}
+	s.Audit.exists = func(id string) bool {
+		_, ok, _ := s.Users.ByID(context.Background(), id)
+		return ok
 	}
 	s.Sessions.IdleTTL = o.SessionIdleTTL
 	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
@@ -41,6 +50,7 @@ func NewStore(o Options) *Store {
 		s.Events.deleteUser,
 		s.Jobs.deleteUser,
 		s.Accounts.deleteUser,
+		s.Audit.deleteUser,
 	}
 	return s
 }

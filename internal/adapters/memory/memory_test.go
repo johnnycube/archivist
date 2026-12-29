@@ -1,6 +1,7 @@
 package memory_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -62,6 +63,18 @@ func TestPasswordReplacementContract(t *testing.T) {
 	porttest.RunPasswordReplacement(t, func(*testing.T) porttest.Store {
 		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
 		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestAuditLogContract(t *testing.T) {
+	porttest.RunAuditLog(t, func(*testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.Audit, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
 }
 
