@@ -407,9 +407,12 @@ const ledgerBatch = 1000
 // used is what the user's imports occupy (JobUsage.Stored) as far as the run
 // knows: read from the store, plus the bytes the run has written since. That
 // is an estimate — other uploads of the user are admitted and imports
-// deleted meanwhile — so it is read again, unless it was read a moment ago
-// and nothing was written since: every mediaQuotaRefresh, and before a file
-// that would not fit by the estimate is refused.
+// deleted meanwhile — so it is read again every mediaQuotaRefresh, and
+// before a file that would not fit by the estimate is refused, unless it was
+// read within mediaQuotaFloor: reading it is a query over the user's whole
+// ledger, and an archive decides how many files do not fit. Uploads still
+// arriving are not in it (admission counts those): a run can use up room one
+// of them was admitted against, which is then refused when it is enqueued.
 type mediaQuota struct {
 	limit  int64 // 0 = unlimited
 	jobs   Jobs
@@ -417,13 +420,17 @@ type mediaQuota struct {
 	clock  func() time.Time
 
 	known bool // used was read at least once
-	stale bool // written or recorded since used was read
 	used  int64
 	read  time.Time
 }
 
-// mediaQuotaRefresh is how old the usage read from the store may get.
-const mediaQuotaRefresh = 10 * time.Second
+// mediaQuotaRefresh is how old the usage read from the store may get;
+// mediaQuotaFloor is how old it must be to be read again for a file that
+// does not fit.
+const (
+	mediaQuotaRefresh = 10 * time.Second
+	mediaQuotaFloor   = time.Second
+)
 
 // room is how many more bytes the user may store, asked for a file of size
 // bytes. To read the usage afresh, the run's ledger is recorded first
@@ -433,8 +440,8 @@ func (q *mediaQuota) room(ctx context.Context, size int64, record func(context.C
 		return 0, nil
 	}
 	now := clockOrNow(q.clock)
-	old := now.Sub(q.read) >= mediaQuotaRefresh
-	if !q.known || old || q.stale && size > q.limit-q.used {
+	age := now.Sub(q.read)
+	if !q.known || age >= mediaQuotaRefresh || age >= mediaQuotaFloor && size > q.limit-q.used {
 		if err := record(ctx); err != nil {
 			return 0, err
 		}
@@ -442,7 +449,7 @@ func (q *mediaQuota) room(ctx context.Context, size int64, record func(context.C
 		if err != nil {
 			return 0, serverFault{fmt.Errorf("read storage usage: %w", err)}
 		}
-		q.used, q.read, q.known, q.stale = usage.Stored(), now, true, false
+		q.used, q.read, q.known = usage.Stored(), now, true
 	}
 	return max(q.limit-q.used, 0), nil
 }
@@ -451,7 +458,6 @@ func (q *mediaQuota) room(ctx context.Context, size int64, record func(context.C
 func (q *mediaQuota) add(n int64) {
 	if n > 0 {
 		q.used += n
-		q.stale = true
 	}
 }
 
@@ -872,7 +878,6 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 		orphaned, err := w.Jobs.RecordBlobs(ctx, job.UserID, job.ID, ledger)
 		ledger = ledger[:0]
-		quota.stale = true // the ledger is what Usage counts
 		if err != nil {
 			return serverFault{err}
 		}

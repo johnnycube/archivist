@@ -746,6 +746,9 @@ func TestMediaQuotaAsksAgainBeforeItRefuses(t *testing.T) {
 	// Room for one of the two files — until the first import is deleted,
 	// while the first file is being stored.
 	a.Worker.StorageLimit = first.ArchiveBytes + second.ArchiveBytes + 4000 + 4500
+	// (Time passes between the files: the usage is not read twice in a second.)
+	now := time.Now()
+	a.Worker.Clock = func() time.Time { now = now.Add(2 * time.Second); return now }
 	puts = 0
 	during = func() {
 		if puts == 1 {
@@ -780,5 +783,52 @@ func TestImportOnAFullBlobStoreIsAServerFault(t *testing.T) {
 	got, err := a.Import.GetJob(ctx, "u1", job.ID)
 	if err != nil || got.Status != domain.JobError || strings.Contains(got.Error, "MiB") || strings.Contains(got.Error, "MAX_USER_ARCHIVE_GB") {
 		t.Errorf("job = %s %q, %v; want a server error in general words", got.Status, got.Error, err)
+	}
+}
+
+// usageCounter counts the Usage queries of a run.
+type usageCounter struct {
+	app.Jobs
+	n *int
+}
+
+func (u usageCounter) Usage(ctx context.Context, userID string) (app.JobUsage, error) {
+	*u.n++
+	return u.Jobs.Usage(ctx, userID)
+}
+
+// An archive decides how many of its files do not fit; it must not decide
+// how often the user's ledger is summed up.
+func TestMediaQuotaDoesNotAskTheStorePerFile(t *testing.T) {
+	ctx := context.Background()
+	a := newImportApp(t, newMemBlobs())
+	big := strings.Repeat("G", 3000)
+	enqueue := func(files map[string]string) domain.ImportJob {
+		t.Helper()
+		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, files))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	first := runJob(t, a, "u1", enqueue(map[string]string{"big.jpg": big}).ID)
+	// New small files that fit, in turn with copies of a stored file that
+	// would not fit if it had to be written (it does not).
+	files := map[string]string{}
+	for i := range 150 {
+		files[fmt.Sprintf("%03d-a-new.jpg", i)] = fmt.Sprintf("%02d", i%100)
+		files[fmt.Sprintf("%03d-b-copy.jpg", i)] = big
+	}
+	second := enqueue(files)
+	a.Worker.StorageLimit = first.ArchiveBytes + second.ArchiveBytes + 3000 + 500
+	frozen := time.Now()
+	a.Worker.Clock = func() time.Time { return frozen }
+	asked := 0
+	a.Worker.Jobs = usageCounter{Jobs: a.Worker.Jobs, n: &asked}
+	if got := runJob(t, a, "u1", second.ID); got.Status != domain.JobDone {
+		t.Fatalf("job = %s %q; want done", got.Status, got.Error)
+	}
+	if asked > 2 {
+		t.Errorf("the usage was read %d times for %d files within one second; want it read once", asked, len(files))
 	}
 }
