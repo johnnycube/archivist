@@ -100,6 +100,11 @@ func TestAConversationIsFoundThroughOneOfItsEvents(t *testing.T) {
 	if err := a.Timeline.Export(ctx, q, func(evs []domain.StoredEvent) error { exported += len(evs); return nil }); err != nil || exported != 2 {
 		t.Errorf("export: %d events, %v; want 2", exported, err)
 	}
+	// A key the caller put on the query itself is not used.
+	forged := app.Query{UserID: me, Thread: &app.ThreadKey{SourceID: "telegram", ThreadID: "chat-b"}}
+	if page, err := a.Timeline.Query(ctx, forged); err != nil || page.Total != 5 {
+		t.Errorf("a query with a key of its own: total %d, %v; want all 5", page.Total, err)
+	}
 	// Refused on each of them alike.
 	bad := app.Query{UserID: me, ThreadOf: ids["o1"]}
 	if _, err := a.Timeline.QueryCollapsed(ctx, bad, app.CollapseRule{}); !errors.Is(err, app.ErrNotFound) {

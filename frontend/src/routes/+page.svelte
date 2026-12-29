@@ -386,6 +386,9 @@
       if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
       filters.thread = '';
       threadGone = true;
+      // Replace the dead address, not push after it: Back would lead into
+      // it again and from there forward, for ever.
+      correctAddress();
       return reload();
     } finally {
       if (seq === reqSeq) loading = false;

@@ -16,6 +16,8 @@ type ThreadKey struct {
 // somebody else's event names no conversation: ErrNotFound, as for an event
 // that does not exist or is part of none.
 func (s TimelineService) inThread(ctx context.Context, q Query) (Query, error) {
+	// Only this resolution makes a key: one a caller set is not taken over.
+	q.Thread = nil
 	if q.ThreadOf == "" {
 		return q, nil
 	}

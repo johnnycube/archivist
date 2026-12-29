@@ -56,8 +56,8 @@ type exportSummaryDTO struct {
 
 // handleExportEvents streams the caller's events as NDJSON: one event per
 // line in timeline order, in the shape GET /api/events gives them, then one
-// trailer line. It takes the timeline's filters (source, category, type, q,
-// from, to, tz) and neither cursor nor limit.
+// trailer line. It takes the timeline's filters (source, connection,
+// category, type, q, favourite, thread, from, to, tz) and neither cursor nor limit.
 //
 // "Complete" means the export reached the end of the timeline, not that it is
 // a snapshot: an import or reprocess running meanwhile can add, move or remove
