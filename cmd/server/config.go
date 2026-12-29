@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/johnnycube/archivist/internal/adapters/crypto"
 	"github.com/johnnycube/archivist/internal/adapters/rest"
 	"github.com/johnnycube/archivist/internal/app"
 )
@@ -54,6 +55,11 @@ type config struct {
 	// PublicURL is where users reach the server (PUBLIC_URL, scheme://host
 	// [:port], no path): the base of the OIDC callback URLs.
 	PublicURL string
+
+	// Secrets seals the secrets the server stores and has to read again
+	// (SECRETS_KEY, SECRETS_KEY_PREVIOUS; ADR 0023). Without a key it seals
+	// nothing.
+	Secrets *crypto.Sealer
 
 	// Warnings are non-fatal findings (deprecated or risky settings), logged
 	// at startup once logging is set up.
@@ -255,6 +261,12 @@ func loadConfig() (config, error) {
 		}
 	}
 	errs = append(errs, pinCallbacks(c.OIDC, c.PublicURL)...)
+	// The keys are never echoed, not even in an error.
+	sealer, err := crypto.NewSealer(strings.TrimSpace(os.Getenv("SECRETS_KEY")), strings.TrimSpace(os.Getenv("SECRETS_KEY_PREVIOUS")))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("SECRETS_KEY / SECRETS_KEY_PREVIOUS: %w", err))
+	}
+	c.Secrets = sealer
 	// The remaining S3 settings (URL shape, required keys) are validated by
 	// the blob adapter when it is constructed.
 	return c, errors.Join(errs...)

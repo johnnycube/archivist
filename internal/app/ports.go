@@ -397,6 +397,11 @@ const SessionClientMax = 256
 //
 // Get returns the user's state; ok is false when there is neither a pending
 // nor a confirmed secret.
+//
+// Reseal puts to in the place of the stored secret, pending or confirmed,
+// while that IS from, and changes nothing else about the state (false: it is
+// another one, or there is none). It exists for the adapter that keeps
+// secrets encrypted in the store (ADR 0023) to change how one is stored.
 type SecondFactors interface {
 	Begin(ctx context.Context, userID, secret string, now time.Time) (ok bool, err error)
 	Confirm(ctx context.Context, userID, secret string, step int64, recoveryHashes []string, now time.Time) (ok bool, err error)
@@ -406,6 +411,7 @@ type SecondFactors interface {
 	ReplaceRecoveryCodes(ctx context.Context, userID string, hashes []string) (ok bool, err error)
 	Remove(ctx context.Context, userID string) (wasConfirmed bool, err error)
 	Abandon(ctx context.Context, userID string) error
+	Reseal(ctx context.Context, userID, from, to string) (ok bool, err error)
 }
 
 // TOTPState is what SecondFactors knows about one user.

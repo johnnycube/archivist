@@ -146,3 +146,15 @@ func (s *SecondFactors) deleteUser(userID string) {
 	defer s.mu.Unlock()
 	delete(s.byUser, userID)
 }
+
+// Reseal swaps the stored secret while it is from.
+func (s *SecondFactors) Reseal(_ context.Context, userID, from, to string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.byUser[userID]
+	if f == nil || f.secret != from {
+		return false, nil
+	}
+	f.secret = to
+	return true, nil
+}

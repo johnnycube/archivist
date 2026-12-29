@@ -155,6 +155,14 @@ func (p SecondFactors) Abandon(ctx context.Context, userID string) error {
 	return err
 }
 
+// Reseal swaps the stored secret while it is from.
+func (p SecondFactors) Reseal(ctx context.Context, userID, from, to string) (bool, error) {
+	if !isUUID(userID) {
+		return false, nil
+	}
+	return affectedOne(p.db.ExecContext(ctx, `UPDATE user_totp SET secret = $3 WHERE user_id = $1 AND secret = $2`, userID, from, to))
+}
+
 // affectedOne reports whether a statement changed exactly one row.
 func affectedOne(res sql.Result, err error) (bool, error) {
 	if err != nil {

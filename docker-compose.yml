@@ -72,6 +72,9 @@ services:
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-0}
       # Require "Authorization: Bearer <token>" on /metrics (min. 16 chars).
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # Encrypts the secrets of two-factor logins in the database (.env.example).
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      SECRETS_KEY_PREVIOUS: ${SECRETS_KEY_PREVIOUS:-}
       # Soft heap ceiling for the Go runtime: the GC works harder as the heap
       # approaches it instead of letting a large import grow until the kernel
       # OOM-kills the container. Imports stream, but JSON records (up to
