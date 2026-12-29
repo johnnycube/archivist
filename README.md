@@ -76,6 +76,10 @@ Archivist is meant for a single node behind an HTTPS reverse proxy.
 
 The database and the stored archives refer to each other: back them up
 together, while no import runs (stopping the app is simplest).
+`deploy/backup.sh [directory]` does that — it stops the server, writes the
+dump, the data volume (and the object store's, with the S3 overlay) and
+`.env` into a timestamped directory, verifies them and starts the server
+again; `BACKUP_KEEP=7` keeps the newest seven. By hand:
 
 ```bash
 docker compose stop app
