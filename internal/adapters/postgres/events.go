@@ -752,6 +752,16 @@ func buildFilter(q app.Query) (string, []any, int) {
 	}
 	in("category", q.Categories)
 	in("type", q.Types)
+	if t := q.Thread; t != nil {
+		if !isUUID(t.AccountID) || t.ThreadID == "" {
+			where += " AND false"
+		} else {
+			// The partial index of 0032 (user, account, thread, timeline order).
+			add(" AND account_id = $%d::uuid", t.AccountID)
+			add(" AND thread_external_id = $%d", t.ThreadID)
+			add(" AND source_id = $%d", t.SourceID)
+		}
+	}
 	// Date bounds in the timeline order's own expression, so they bound the
 	// index scan instead of filtering it; undated events are excluded
 	// explicitly (as the contract says once either bound is set).

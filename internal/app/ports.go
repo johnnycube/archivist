@@ -74,11 +74,20 @@ type Query struct {
 	Search     string
 	// Favourites narrows to the events the user marked as favourite.
 	Favourites bool
-	From       time.Time
-	To         time.Time
-	Limit      int
-	Cursor     string
-	Loc        *time.Location
+	// ThreadOf asks for the conversation the event with this id is part of.
+	// It is for the callers of TimelineService, which resolves it to Thread;
+	// stores do not read it.
+	ThreadOf string
+	// Thread narrows to one conversation: the events of that connection and
+	// source with exactly that thread id. Like every filter it only ever
+	// matches the query's user's events; a key whose account is not an id,
+	// or whose thread id is empty, matches nothing.
+	Thread *ThreadKey
+	From   time.Time
+	To     time.Time
+	Limit  int
+	Cursor string
+	Loc    *time.Location
 	// SkipSummary spares the store the Total and Facets of the whole filtered
 	// set (a count and three GROUP BYs over it): a page after the first does
 	// not need them again. Page.Total is then 0 and the facets empty.

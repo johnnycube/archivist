@@ -85,6 +85,13 @@ func TestConnectionsContract(t *testing.T) {
 	})
 }
 
+func TestThreadsContract(t *testing.T) {
+	porttest.RunThreads(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
 func TestAnnotationsContract(t *testing.T) {
 	porttest.RunAnnotations(t, func(*testing.T) porttest.Store {
 		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})

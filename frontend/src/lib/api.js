@@ -10,6 +10,7 @@ async function req(path, opts = {}) {
     const err = new Error(data.error || `HTTP ${r.status}`);
     // A machine-readable reason, where the server gives one ("reauth_required").
     err.code = data.code || '';
+    err.status = r.status;
     throw err;
   }
   return data;
@@ -109,6 +110,7 @@ export const api = {
   // `connection` filter takes.
   connections: () => req('/api/connections'),
   events: (qs) => req('/api/events?' + qs),
+  event: (id) => req('/api/events/' + encodeURIComponent(id)),
   // Collapsed timeline: runs of repetitive events arrive as one {kind:"cluster"}
   // item each; `limit` counts items and the page is `items`, not `events`.
   eventsCollapsed: (qs) => req('/api/events?collapse=1&' + qs),

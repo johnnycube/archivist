@@ -124,6 +124,7 @@ The first two take the same filters:
 | `source`, `category`, `type` | one value, or several separated by commas |
 | `connection` | ids from `GET /api/connections`, separated by commas: only the events of these accounts. Anything that is not an id is a `400`. |
 | `favourite` | `1`: only the events you marked with a star |
+| `thread` | the id of one of your events: only the conversation it is part of (the events of the same account with the same `thread_external_id`). `404` when the event is not yours, does not exist or is part of no conversation; `400` when it is not an id. |
 | `q` | words to find, at most 512 bytes, see [Search](/docs/timeline/#search-for-words) |
 | `from`, `to` | `2023-09-16`, the whole day included, or a time in RFC 3339 |
 | `tz` | time zone for day boundaries, such as `Europe/Berlin`; UTC if missing |

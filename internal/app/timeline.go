@@ -70,6 +70,9 @@ func (s TimelineService) Query(ctx context.Context, q Query) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	if q, err = s.inThread(ctx, q); err != nil {
+		return Page{}, err
+	}
 	q.SkipSummary = q.Cursor != ""
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -92,6 +95,11 @@ func (s TimelineService) Export(ctx context.Context, q Query, emit func([]domain
 	q.Cursor, q.Limit = "", MaxPageLimit
 	q, err := q.Normalize()
 	if err != nil {
+		return err
+	}
+	// Once, not per page: the conversation is the one the event was in when
+	// the export began.
+	if q, err = s.inThread(ctx, q); err != nil {
 		return err
 	}
 	q.SkipSummary = true
@@ -138,6 +146,9 @@ func (s TimelineService) QueryCollapsed(ctx context.Context, q Query, rule Colla
 	if err != nil {
 		return CollapsedPage{}, err
 	}
+	if q, err = s.inThread(ctx, q); err != nil {
+		return CollapsedPage{}, err
+	}
 	q.SkipSummary = q.Cursor != ""
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -168,10 +179,13 @@ func (s TimelineService) Histogram(ctx context.Context, q Query, by HistogramKey
 	// A histogram is not paginated: only the filters matter.
 	q.Cursor, q.Limit = "", 0
 	q.Search = strings.TrimSpace(q.Search)
+	q, err := s.inThread(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	var buckets []HistogramBucket
-	var err error
 	if by == HistogramByCategory {
 		buckets, err = s.Events.HistogramByCategory(ctx, q)
 	} else {

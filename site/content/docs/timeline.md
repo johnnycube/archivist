@@ -76,6 +76,12 @@ pictures, audio and video that were in the export, and the fields Archivist kept
 it belongs to, the link, and whatever else the source provides. Other attachments, a PDF from a chat for example, are
 offered as a download.
 
+**Show the conversation** appears on an event that is part of one: a message of a chat, a comment under a post, a turn
+of a session with an assistant. It narrows the timeline to that conversation and takes the other filters off; search,
+the date range and the chart then work inside it, and the address can be bookmarked. **Show all events** above the
+timeline leads back. A conversation is shown newest first and message by message, also when **Group repetitive events** is on.
+What counts as one conversation is what the source's export says; the same chat imported under two connections is two.
+
 **Favourite** at the top right marks the event with a star. Under the text you can write a **note**, up to 4096 bytes.
 Both show on the card in the timeline. **Favourites only** in the sidebar narrows the timeline to the events with a star,
 together with every other filter.

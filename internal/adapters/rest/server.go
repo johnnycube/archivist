@@ -683,6 +683,9 @@ func (s *Server) readError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, app.ErrBadCursor):
 		httpError(w, http.StatusBadRequest, "bad cursor")
+	case errors.Is(err, app.ErrNotFound):
+		// The only thing a read looks up by id is ?thread=.
+		httpError(w, http.StatusNotFound, "no such conversation: thread must be an event of yours that is part of one")
 	case errors.Is(err, app.ErrQueryTimeout):
 		httpError(w, http.StatusServiceUnavailable, app.ErrQueryTimeout.Error())
 	default:
@@ -826,7 +829,7 @@ func (e errBadParam) Error() string { return e.msg }
 // the query (app.Query.Loc) to the histogram's buckets and the collapse rule.
 func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	p := r.URL.Query()
-	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite"} {
+	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread"} {
 		if err := checkText(name, p.Get(name), maxParamBytes); err != nil {
 			return app.Query{}, err
 		}
@@ -848,6 +851,12 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 		q.Favourites = true
 	default:
 		return q, errBadParam{"bad favourite: want 1 or 0"}
+	}
+	if id := p.Get("thread"); id != "" {
+		if uuid.Validate(id) != nil || len(id) != 36 {
+			return q, errBadParam{"bad thread: want the id of an event"}
+		}
+		q.ThreadOf = strings.ToLower(id)
 	}
 	for i, id := range q.Accounts {
 		if uuid.Validate(id) != nil || len(id) != 36 {
