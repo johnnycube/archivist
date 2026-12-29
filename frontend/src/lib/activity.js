@@ -12,6 +12,14 @@ const ACTIONS = {
   logins_unlinked: () => 'Linked logins removed by the operator',
   session_revoked: () => 'Signed out a session',
   other_sessions_revoked: () => 'Signed out all other sessions',
+  logged_in_passkey: (d) => 'Logged in with the passkey' + (d ? ' “' + d + '”' : ''),
+  passkey_added: (d) => 'Passkey' + (d ? ' “' + d + '”' : '') + ' added',
+  passkey_removed: (d) => 'Passkey' + (d ? ' “' + d + '”' : '') + ' removed',
+  passkeys_removed: () => 'All passkeys removed by the operator',
+  passkey_cloned: (d) =>
+    'A login with the passkey' +
+    (d ? ' “' + d + '”' : '') +
+    ' was refused: a copy of it seems to be in use. Remove it.',
   two_factor_enabled: () => 'Two-factor login switched on',
   two_factor_disabled: () => 'Two-factor login switched off',
   two_factor_reset: () => 'Two-factor login switched off by the operator',
@@ -27,6 +35,8 @@ export function describeActivity(entry, providers = []) {
   if (!Object.hasOwn(ACTIONS, action)) return action || 'Unknown activity';
   const label = ACTIONS[action];
   const detail = typeof entry.detail === 'string' ? entry.detail : '';
+  // A passkey's detail is the name its owner gave it, never a provider.
+  if (action.includes('passkey')) return label(detail);
   const provider = providers.find((p) => p.id === detail);
   return label(provider ? provider.name : detail || 'an identity provider');
 }

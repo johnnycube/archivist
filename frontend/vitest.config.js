@@ -22,6 +22,7 @@ export default mergeConfig(
           'src/lib/activity.js',
           'src/lib/twofactor.js',
           'src/lib/connections.js',
+          'src/lib/passkeys.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

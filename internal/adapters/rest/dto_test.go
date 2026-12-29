@@ -97,6 +97,11 @@ func TestWireFormat(t *testing.T) {
 		"sources":             toSourceDTOs(sources),
 		"connections":         toConnectionDTOs([]app.SourceAccount{{ID: "77777777-7777-4777-8777-777777777777", Source: "reddit", Label: "work", CreatedAt: at, Events: 12}, {}}),
 		"connections_none":    toConnectionDTOs(nil),
+		"passkeys": toPasskeyDTOs([]app.Passkey{
+			{ID: "88888888-8888-4888-8888-888888888888", UserID: "SECRET-USER-ID", CredentialID: []byte("SECRET-CREDENTIAL"), Record: []byte(`{"publicKey":"SECRET-KEY"}`), Name: "Laptop <1>", CreatedAt: at, LastUsedAt: at.Add(time.Hour)},
+			{},
+		}),
+		"passkeys_none": toPasskeyDTOs(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()

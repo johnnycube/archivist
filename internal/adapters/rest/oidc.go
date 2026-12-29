@@ -67,14 +67,18 @@ func toOIDCProviderDTOs(in []app.OIDCProviderInfo) []oidcProviderDTO {
 }
 
 // authOptionsDTO is what the login page offers: password signup (when the
-// operator opened it) and the identity providers.
+// operator opened it), the identity providers, and a login with a passkey.
 type authOptionsDTO struct {
 	Signup    bool              `json:"signup"`
 	Providers []oidcProviderDTO `json:"providers"`
+	Passkeys  bool              `json:"passkeys"`
 }
 
 func (s *Server) handleAuthOptions(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, authOptionsDTO{Signup: s.App.Auth.SignupOpen(), Providers: toOIDCProviderDTOs(s.App.Auth.OIDCProviders())})
+	writeJSON(w, http.StatusOK, authOptionsDTO{
+		Signup: s.App.Auth.SignupOpen(), Providers: toOIDCProviderDTOs(s.App.Auth.OIDCProviders()),
+		Passkeys: s.App.Auth.PasskeysEnabled(),
+	})
 }
 
 func (s *Server) handleOIDCProviders(w http.ResponseWriter, _ *http.Request) {

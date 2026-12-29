@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { cleanCode } from '#lib/twofactor.js';
+  import { getPasskey, passkeyError, passkeysSupported } from '#lib/passkeys.js';
 
   const dispatch = createEventDispatcher();
   let mode = 'login';
@@ -16,6 +17,8 @@
   let providers = [];
   // Password signup is offered only where the operator opened it.
   let signup = false;
+  // A login with a passkey: where the server offers it and the browser can.
+  let passkeys = false;
 
   // Why an OIDC login came back here (the callback redirects to /?auth_error=).
   const AUTH_ERRORS = {
@@ -40,6 +43,7 @@
       const opts = await api.authOptions();
       providers = opts.providers || [];
       signup = !!opts.signup;
+      passkeys = !!opts.passkeys && passkeysSupported();
     } catch {
       providers = [];
     }
@@ -48,6 +52,21 @@
   function startOver() {
     needCode = false;
     code = '';
+  }
+
+  async function withPasskey() {
+    error = '';
+    busy = true;
+    try {
+      const start = await api.passkeyLoginOptions();
+      const response = await getPasskey(start.options);
+      dispatch('authed', await api.passkeyLogin(start.ceremony, response));
+    } catch (e) {
+      // The browser's own errors have a name; the rest is the server's.
+      error = e && e.name && e.name !== 'Error' ? passkeyError(e) : e.message;
+    } finally {
+      busy = false;
+    }
   }
 
   // Svelte action: put the cursor into the code field when it appears.
@@ -148,8 +167,15 @@
       {#if !signup}
         <p class="muted hint">New accounts are created by the operator of this server.</p>
       {/if}
-      {#if providers.length}
+      {#if providers.length || (passkeys && mode === 'login')}
         <div class="or"><span>or</span></div>
+      {/if}
+      {#if passkeys && mode === 'login'}
+        <button class="provider" style="width:100%" disabled={busy} on:click={withPasskey}>
+          Log in with a passkey
+        </button>
+      {/if}
+      {#if providers.length}
         {#each providers as p (p.id)}
           <a class="btn provider" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start'}>
             Continue with {p.name}

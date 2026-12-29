@@ -35,7 +35,8 @@ export const api = {
   // Identity providers to log in through: [{id, name}]; the login starts with a
   // full navigation to /api/auth/oidc/<id>/start.
   oidcProviders: () => req('/api/auth/oidc'),
-  // What the login page offers: {signup: bool, providers: [{id, name}]}.
+  // What the login page offers: {signup: bool, providers: [{id, name}],
+  // passkeys: bool}.
   authOptions: () => req('/api/auth/options'),
   // Starts linking provider `id` to the signed-in account, confirmed with the
   // account's password: answers {url}, the provider page to navigate to; it
@@ -67,6 +68,16 @@ export const api = {
     jsonPost('/api/auth/login', code ? { email, password, code } : { email, password }),
   // Two-factor login of the account: {available, enabled, enabled_at,
   // recovery_codes} (recovery_codes = how many are unused).
+  // Passkeys. A ceremony is two requests: the first answers {ceremony,
+  // options}, the second sends the browser's answer back with `ceremony`.
+  passkeyLoginOptions: () => jsonPost('/api/auth/passkey/login/options', {}),
+  passkeyLogin: (ceremony, response) => jsonPost('/api/auth/passkey/login', { ceremony, response }),
+  // {available, passkeys: [{id, name, created_at, last_used_at?}]}
+  passkeys: () => req('/api/auth/passkeys'),
+  passkeyRegisterOptions: (password) => jsonPost('/api/auth/passkeys/options', { password }),
+  passkeyRegister: (ceremony, name, response) =>
+    jsonPost('/api/auth/passkeys', { ceremony, name, response }),
+  passkeyRemove: (id, password) => jsonPost('/api/auth/passkeys/remove', { id, password }),
   twoFactor: () => req('/api/auth/two-factor'),
   // Starts the setup: {secret, uri} for the authenticator app, shown once.
   twoFactorSetup: (password) => jsonPost('/api/auth/two-factor/setup', { password }),

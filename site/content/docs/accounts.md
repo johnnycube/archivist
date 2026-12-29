@@ -25,6 +25,7 @@ docker compose exec app /app/archivist admin list-users
 | `reset-password` | `-email`, `-password-stdin` | Sets a new password and ends the account's sessions. |
 | `unlink-logins` | `-email` | Removes every linked login of an identity provider and ends the account's sessions. Refused for an account without a password. |
 | `disable-2fa` | `-email` | Switches off the two-factor login of an account. For a person who lost the authenticator app and the recovery codes. |
+| `remove-passkeys` | `-email` | Removes every passkey of an account and ends its sessions. |
 | `list-users` | | Lists the accounts with their logins, waiting imports and the space they use. |
 | `list-imports` | `-email`, `-n` (20) | Lists the newest imports of an account with their ids. |
 | `cancel-import` | `-email`, `-id` | Cancels a waiting or running import. |
@@ -83,6 +84,29 @@ Their password then logs in alone. The change appears in the activity list of th
 
 The server keeps the secret of the authenticator app in the database as it is, because it has to compute the codes
 from it. Someone who can read your database can compute them too.
+
+## Passkeys
+
+A passkey logs a person in with the fingerprint, face or PIN of their device instead of the password. It works only at
+the address of your server, so it cannot be given to a fake login page.
+
+Passkeys need [`PUBLIC_URL`](/docs/configuration/) with an `https` address. Without it, the server does not offer them
+and says so in its log at start. Do not change the host name later: every passkey was made for the old one and stops
+working.
+
+A person adds a passkey on the **Account** page under **Passkeys**, confirms with their password, and then uses **Log
+in with a passkey** on the login page. They can hold up to 20 and remove each of them there.
+
+- A passkey is an additional way in. The password or the provider login of the account stays, so a lost device locks
+  nobody out.
+- A login with a passkey is not asked for a two-factor code. The device has already checked who holds it.
+- Changing or resetting a password does not remove passkeys. If somebody else may have added one, remove them:
+
+```sh
+docker compose exec app /app/archivist admin remove-passkeys -email you@example.org
+```
+
+This also ends the sessions of the account. Additions, removals and logins with a passkey appear in the activity list.
 
 ## What users do themselves
 

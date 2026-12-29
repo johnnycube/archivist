@@ -45,3 +45,20 @@ describe('describeActivity', () => {
     expect(describeActivity({ action: 'constructor' })).toBe('constructor');
   });
 });
+
+describe('passkey entries', () => {
+  it('show the passkey’s name, never a provider of the same name', () => {
+    const providers = [{ id: 'gitea', name: 'Company Gitea' }];
+    expect(describeActivity({ action: 'passkey_added', detail: 'gitea' }, providers)).toBe(
+      'Passkey “gitea” added'
+    );
+    expect(describeActivity({ action: 'logged_in_passkey', detail: '' }, providers)).toBe(
+      'Logged in with the passkey'
+    );
+    expect(describeActivity({ action: 'passkey_cloned', detail: 'Key' })).toMatch(/refused/);
+    expect(describeActivity({ action: 'passkeys_removed' })).toMatch(/operator/);
+    expect(describeActivity({ action: 'passkey_removed', detail: 'Key' })).toBe(
+      'Passkey “Key” removed'
+    );
+  });
+});

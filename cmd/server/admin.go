@@ -27,6 +27,7 @@ docker compose exec app /app/archivist admin ...).
   reset-password -email E [-password-stdin]   set a new password, end the account's sessions
   unlink-logins  -email E                     remove every linked login (OIDC), end the account's sessions
   disable-2fa    -email E                     switch off two-factor login (authenticator and recovery codes lost)
+  remove-passkeys -email E                    remove every passkey of an account and end its sessions
   list-users                                  every account, what it stores, its imports in progress
   delete-user    -email E -yes                delete an account and all its data
   list-imports   -email E [-n 20]             an account's recent imports
@@ -69,14 +70,15 @@ var errUsage = errors.New("usage")
 
 // adminCommands are the admin commands by name.
 var adminCommands = map[string]func(context.Context, app.AdminService, adminOpts) error{
-	"create-user":    setPassword,
-	"reset-password": setPassword,
-	"unlink-logins":  unlinkLogins,
-	"disable-2fa":    disableTwoFactor,
-	"list-users":     func(ctx context.Context, a app.AdminService, o adminOpts) error { return listUsers(ctx, a, o.stdout) },
-	"delete-user":    deleteUser,
-	"list-imports":   listImportsCmd,
-	"cancel-import":  cancelImport,
+	"create-user":     setPassword,
+	"reset-password":  setPassword,
+	"unlink-logins":   unlinkLogins,
+	"disable-2fa":     disableTwoFactor,
+	"remove-passkeys": removePasskeys,
+	"list-users":      func(ctx context.Context, a app.AdminService, o adminOpts) error { return listUsers(ctx, a, o.stdout) },
+	"delete-user":     deleteUser,
+	"list-imports":    listImportsCmd,
+	"cancel-import":   cancelImport,
 }
 
 // adminCommand parses and runs one admin command (testable without a
@@ -172,6 +174,18 @@ func disableTwoFactor(ctx context.Context, admin app.AdminService, o adminOpts) 
 		return nil
 	}
 	say(o.stdout, "disable-2fa: two-factor login of %s is off; the password logs in alone again\n", o.email)
+	return nil
+}
+
+func removePasskeys(ctx context.Context, admin app.AdminService, o adminOpts) error {
+	if err := o.requireEmail(); err != nil {
+		return err
+	}
+	n, err := admin.RemovePasskeys(ctx, o.email)
+	if err != nil {
+		return err
+	}
+	say(o.stdout, "remove-passkeys: removed %d passkey(s) of %s and ended its sessions\n", n, o.email)
 	return nil
 }
 

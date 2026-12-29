@@ -23,6 +23,11 @@ const (
 	AuditTwoFactorReset        = "two_factor_reset"        // switched off by the operator
 	AuditRecoveryCodeUsed      = "recovery_code_used"      // a login with a recovery code
 	AuditRecoveryCodesReplaced = "recovery_codes_replaced" // by the owner
+	AuditLoggedInPasskey       = "logged_in_passkey"       // detail: the passkey's name
+	AuditPasskeyAdded          = "passkey_added"           // detail: its name
+	AuditPasskeyRemoved        = "passkey_removed"         // detail: its name
+	AuditPasskeysRemovedByAdm  = "passkeys_removed"        // all, by the operator
+	AuditPasskeyCloned         = "passkey_cloned"          // a login refused: the counter went backwards; detail: its name
 )
 
 // auditTimeout bounds writing one audit entry.
