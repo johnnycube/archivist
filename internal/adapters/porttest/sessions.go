@@ -16,6 +16,8 @@ import (
 // (the application layer generates and hashes tokens), so there is no clear
 // token a store could leak; the suite uses arbitrary strings as hashes.
 func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Duration) (app.Sessions, Env)) {
+	t.Run("listing and ending a user's own sessions", func(t *testing.T) { runSessionManagement(t, newStore) })
+
 	const ttl = time.Hour
 	// The pre-idle-timeout contract holds unchanged for a store without one.
 	factory := func(t *testing.T, ttl time.Duration) (app.Sessions, Env) { return newStore(t, ttl, 0) }
@@ -427,4 +429,134 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 			t.Error("a session made by CreateReplacing outlived the TTL")
 		}
 	})
+}
+
+// listHashes is List reduced to the token hashes, in the order returned.
+func listHashes(t *testing.T, s app.Sessions, userID string, now time.Time) []string {
+	t.Helper()
+	infos, err := s.List(ctx, userID, now)
+	if err != nil {
+		t.Fatalf("List(%s): %v", userID, err)
+	}
+	out := make([]string, 0, len(infos))
+	for _, i := range infos {
+		out = append(out, i.TokenHash)
+	}
+	return out
+}
+
+func createSession(t *testing.T, s app.Sessions, hash, userID string, now time.Time) {
+	t.Helper()
+	if err := s.Create(ctx, hash, userID, now); err != nil {
+		t.Fatalf("Create(%s): %v", hash, err)
+	}
+}
+
+func wantHashes(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("%s = %v; want %v", what, got, want)
+	}
+}
+
+// sessionStore is RunSessions' factory.
+type sessionStore = func(t *testing.T, ttl, idle time.Duration) (app.Sessions, Env)
+
+// runSessionManagement checks List, SetClient, RevokeOwned and RevokeOthers.
+func runSessionManagement(t *testing.T, newStore sessionStore) {
+	t.Run("List is the user's live sessions, most recently used first", func(t *testing.T) { sessionsAreListed(t, newStore) })
+	t.Run("SetClient labels one session", func(t *testing.T) { sessionIsLabelled(t, newStore) })
+	t.Run("RevokeOwned ends only a session of that user", func(t *testing.T) { sessionIsRevokedByOwner(t, newStore) })
+	t.Run("RevokeOthers keeps one session and other users' sessions", func(t *testing.T) { otherSessionsAreRevoked(t, newStore) })
+}
+
+func sessionsAreListed(t *testing.T, newStore sessionStore) {
+	s, env := newStore(t, 10*time.Hour, 2*time.Hour)
+	alice, bob := env.NewUser(t), env.NewUser(t)
+	createSession(t, s, "a-old", alice, t0)
+	createSession(t, s, "a-new", alice, t0.Add(time.Minute))
+	createSession(t, s, "b-1", bob, t0)
+	wantHashes(t, "alice's sessions", listHashes(t, s, alice, t0.Add(2*time.Minute)), "a-new", "a-old")
+	wantHashes(t, "bob's sessions", listHashes(t, s, bob, t0.Add(2*time.Minute)), "b-1")
+	wantHashes(t, "an unknown user's sessions", listHashes(t, s, "no-such-user", t0))
+
+	// A use moves a session to the front; List itself is not a use.
+	used := t0.Add(time.Hour)
+	if _, ok, err := s.Lookup(ctx, "a-old", used); err != nil || !ok {
+		t.Fatalf("Lookup = %v, %v", ok, err)
+	}
+	infos, err := s.List(ctx, alice, used)
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("List = %+v, %v", infos, err)
+	}
+	if infos[0].TokenHash != "a-old" || !infos[0].LastSeenAt.Equal(used) || !infos[0].CreatedAt.Equal(t0) {
+		t.Errorf("first = %+v; want a-old, created %v, last seen %v", infos[0], t0, used)
+	}
+	// a-new idles out two hours after its creation, however often it is listed.
+	wantHashes(t, "after a-new idled out", listHashes(t, s, alice, t0.Add(2*time.Hour+time.Minute)), "a-old")
+	// ...and everything ends at the absolute expiry.
+	wantHashes(t, "after expiry", listHashes(t, s, alice, t0.Add(11*time.Hour)))
+}
+
+func sessionIsLabelled(t *testing.T, newStore sessionStore) {
+	s, env := newStore(t, time.Hour, 0)
+	alice := env.NewUser(t)
+	createSession(t, s, "a-1", alice, t0)
+	createSession(t, s, "a-2", alice, t0.Add(time.Second))
+	if err := s.SetClient(ctx, "a-1", "Firefox on Linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetClient(ctx, "no-such-session", "x"); err != nil {
+		t.Errorf("SetClient on an unknown hash: %v; want a no-op", err)
+	}
+	infos, err := s.List(ctx, alice, t0.Add(time.Minute))
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("List = %+v, %v", infos, err)
+	}
+	if infos[0].TokenHash != "a-2" || infos[0].Client != "" || infos[1].Client != "Firefox on Linux" {
+		t.Errorf("labels = %+v", infos)
+	}
+}
+
+func sessionIsRevokedByOwner(t *testing.T, newStore sessionStore) {
+	s, env := newStore(t, time.Hour, 0)
+	alice, bob := env.NewUser(t), env.NewUser(t)
+	createSession(t, s, "a-1", alice, t0)
+	createSession(t, s, "b-1", bob, t0)
+	for _, c := range []struct{ user, hash string }{{alice, "b-1"}, {alice, "no-such"}, {"no-such-user", "a-1"}} {
+		if ok, err := s.RevokeOwned(ctx, c.user, c.hash); err != nil || ok {
+			t.Errorf("RevokeOwned(%s, %s) = %v, %v; want false", c.user, c.hash, ok, err)
+		}
+	}
+	wantHashes(t, "bob's sessions", listHashes(t, s, bob, t0), "b-1")
+	if ok, err := s.RevokeOwned(ctx, alice, "a-1"); err != nil || !ok {
+		t.Errorf("RevokeOwned(own) = %v, %v; want true", ok, err)
+	}
+	if _, ok, _ := s.Lookup(ctx, "a-1", t0); ok {
+		t.Error("the revoked session is still live")
+	}
+	if ok, _ := s.RevokeOwned(ctx, alice, "a-1"); ok {
+		t.Error("a second RevokeOwned reported a removal")
+	}
+}
+
+func otherSessionsAreRevoked(t *testing.T, newStore sessionStore) {
+	s, env := newStore(t, time.Hour, 0)
+	alice, bob := env.NewUser(t), env.NewUser(t)
+	for _, h := range []string{"a-1", "a-2", "a-3"} {
+		createSession(t, s, h, alice, t0)
+	}
+	createSession(t, s, "b-1", bob, t0)
+	// Keeping somebody else's hash protects nothing of theirs and nothing of ours.
+	if n, err := s.RevokeOthers(ctx, bob, "a-1"); err != nil || n != 1 {
+		t.Errorf("RevokeOthers(bob, keep alice's) = %d, %v; want 1", n, err)
+	}
+	wantHashes(t, "alice's sessions", listHashes(t, s, alice, t0), "a-1", "a-2", "a-3")
+	if n, err := s.RevokeOthers(ctx, alice, "a-2"); err != nil || n != 2 {
+		t.Errorf("RevokeOthers = %d, %v; want 2", n, err)
+	}
+	wantHashes(t, "alice's sessions afterwards", listHashes(t, s, alice, t0), "a-2")
+	if n, err := s.RevokeOthers(ctx, alice, "a-2"); err != nil || n != 0 {
+		t.Errorf("a second RevokeOthers = %d, %v; want 0", n, err)
+	}
 }

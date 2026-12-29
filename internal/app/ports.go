@@ -309,6 +309,17 @@ type PasswordHasher interface {
 // once, also under concurrent callbacks. Any mismatch (another user's
 // session, another or no state, expired, a dead session) is (false, nil) and
 // leaves the pending link as it is. It goes with the session on Revoke.
+//
+// A user can see and end their own sessions. List returns userID's sessions
+// that are live at now (Lookup's rule), most recently used first (then newest
+// first, then by token hash, so the order is total); it does not count as use.
+// The token hashes it returns stay inside the application layer. SetClient
+// labels a session with what its client called itself (at most
+// SessionClientMax bytes of printable text, the caller's duty); an unknown
+// hash is a no-op. RevokeOwned revokes tokenHash only if it is userID's and
+// reports whether it removed a session; RevokeOthers revokes every session of
+// userID except keepHash and reports how many — neither touches another
+// user's sessions, whatever hash is passed.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
 	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error
@@ -318,7 +329,22 @@ type Sessions interface {
 	TakePendingLink(ctx context.Context, tokenHash, userID, stateHash string, now time.Time) (ok bool, err error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeUser(ctx context.Context, userID string) error
+	List(ctx context.Context, userID string, now time.Time) ([]SessionInfo, error)
+	SetClient(ctx context.Context, tokenHash, client string) error
+	RevokeOwned(ctx context.Context, userID, tokenHash string) (revoked bool, err error)
+	RevokeOthers(ctx context.Context, userID, keepHash string) (revoked int, err error)
 }
+
+// SessionInfo is one live session as Sessions.List reports it.
+type SessionInfo struct {
+	TokenHash  string
+	Client     string // see Sessions.SetClient; "" = unknown
+	CreatedAt  time.Time
+	LastSeenAt time.Time // may lag by SessionTouchInterval
+}
+
+// SessionClientMax bounds a session's client label, in bytes.
+const SessionClientMax = 256
 
 // SessionTouchInterval is the least time between two "last seen" writes of one
 // session (see Sessions).

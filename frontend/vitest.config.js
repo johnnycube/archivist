@@ -18,6 +18,7 @@ export default mergeConfig(
           'src/lib/url.js',
           'src/lib/platform.js',
           'src/lib/media.js',
+          'src/lib/client.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

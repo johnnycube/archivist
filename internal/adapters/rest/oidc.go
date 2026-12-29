@@ -183,6 +183,16 @@ func (s *Server) handleOIDCLinkStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": authURL})
 }
 
+// sessionDTO is one of the user's own live sessions. id names it for
+// POST /api/auth/sessions/revoke; it is not the token and not its hash.
+type sessionDTO struct {
+	ID         string    `json:"id"`
+	Client     string    `json:"client"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	Current    bool      `json:"current"`
+}
+
 // linkedLoginDTO is one external login of the account. subject is the
 // provider's id for the person; with provider it names the login to
 // POST /api/auth/logins/unlink.
@@ -240,7 +250,7 @@ func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 	if removed { // only then is the provider a name of ours, not the client's text
 		s.logger().Info("oidc identity unlinked", "provider", req.Provider, "user", uid)
 	}
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -272,7 +282,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger().Info("oidc login", "provider", id, "user", u.ID)
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

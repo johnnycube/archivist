@@ -66,6 +66,10 @@ The section **Linked logins** shows every login that opens the account, with the
 day it was linked. Remove one you do not recognise: that also signs out all other sessions. The last login of an account
 without a password cannot be removed.
 
+The section **Sessions** shows where the account is signed in: the browser and system as the browser reported them at
+login, when it signed in and when it was last used. Sign out a session you do not recognise, or all others at once, and
+then change the password. The time of last use can be up to five minutes behind.
+
 An account that was made through a provider has no password. There the page asks for none, but you must have
 authenticated at the provider during the last 10 minutes. Otherwise the page asks you to log in through the provider
 again, and then to repeat the change. A stolen session is not enough to set a password, link a login or delete the archive, once the authentication at the
