@@ -293,6 +293,21 @@ func TestARegisteredAuthenticatorIsExcluded(t *testing.T) {
 	}
 }
 
+func TestTheRelyingPartyIsTheLowerCaseHost(t *testing.T) {
+	v, err := webauthn.New("https://Archive.Example.COM", "Archivist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDevice(virtualwebauthn.AuthenticatorOptions{})
+	p, err := register(t, v, d, rp)
+	if err != nil {
+		t.Fatalf("registration at a mixed-case public URL: %v", err)
+	}
+	if _, err := login(t, v, d, rp, finder(p)); err != nil {
+		t.Errorf("login at a mixed-case public URL: %v", err)
+	}
+}
+
 func TestNewRefusesAddressesWithoutWebAuthn(t *testing.T) {
 	for _, ok := range []string{"https://archive.example.com", "https://archive.example.com:8443", "http://localhost:8080"} {
 		if _, err := webauthn.New(ok, "Archivist"); err != nil {

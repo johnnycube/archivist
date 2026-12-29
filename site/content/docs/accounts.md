@@ -82,6 +82,9 @@ docker compose exec app /app/archivist admin disable-2fa -email you@example.org
 
 Their password then logs in alone. The change appears in the activity list of their account.
 
+The server keeps the secret of the authenticator app in the database as it is, because it has to compute the codes
+from it. Someone who can read your database can compute them too.
+
 ## Passkeys
 
 A passkey logs a person in with the fingerprint, face or PIN of their device instead of the password. It works only at
@@ -104,9 +107,6 @@ docker compose exec app /app/archivist admin remove-passkeys -email you@example.
 ```
 
 This also ends the sessions of the account. Additions, removals and logins with a passkey appear in the activity list.
-
-The server keeps the secret of the authenticator app in the database as it is, because it has to compute the codes
-from it. Someone who can read your database can compute them too.
 
 ## What users do themselves
 

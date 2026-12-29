@@ -16,6 +16,10 @@ const ACTIONS = {
   passkey_added: (d) => 'Passkey' + (d ? ' “' + d + '”' : '') + ' added',
   passkey_removed: (d) => 'Passkey' + (d ? ' “' + d + '”' : '') + ' removed',
   passkeys_removed: () => 'All passkeys removed by the operator',
+  passkey_cloned: (d) =>
+    'A login with the passkey' +
+    (d ? ' “' + d + '”' : '') +
+    ' was refused: a copy of it seems to be in use. Remove it.',
   two_factor_enabled: () => 'Two-factor login switched on',
   two_factor_disabled: () => 'Two-factor login switched off',
   two_factor_reset: () => 'Two-factor login switched off by the operator',

@@ -27,6 +27,7 @@ const (
 	AuditPasskeyAdded          = "passkey_added"           // detail: its name
 	AuditPasskeyRemoved        = "passkey_removed"         // detail: its name
 	AuditPasskeysRemovedByAdm  = "passkeys_removed"        // all, by the operator
+	AuditPasskeyCloned         = "passkey_cloned"          // a login refused: the counter went backwards; detail: its name
 )
 
 // auditTimeout bounds writing one audit entry.

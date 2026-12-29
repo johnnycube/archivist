@@ -38,17 +38,18 @@ func (s *Passkeys) Add(_ context.Context, p app.Passkey, limit int) (string, err
 	if s.exists != nil && !s.exists(p.UserID) { // under the lock: deleteUser takes it too
 		return "", app.ErrNotFound
 	}
-	n := 0
+	n, known := 0, false
 	for _, k := range s.keys {
-		if bytes.Equal(k.CredentialID, p.CredentialID) {
-			return "", app.ErrPasskeyExists
-		}
+		known = known || bytes.Equal(k.CredentialID, p.CredentialID)
 		if k.UserID == p.UserID {
 			n++
 		}
 	}
-	if n >= limit {
+	if n >= limit { // the limit first, as the PostgreSQL store does
 		return "", app.ErrTooManyPasskeys
+	}
+	if known {
+		return "", app.ErrPasskeyExists
 	}
 	p = clonePasskey(p)
 	p.ID, p.LastUsedAt = newID(), time.Time{}

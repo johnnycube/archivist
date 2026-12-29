@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	wa "github.com/go-webauthn/webauthn/webauthn"
@@ -36,7 +37,7 @@ func New(publicURL, displayName string) (*Verifier, error) {
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, fmt.Errorf("public URL %q: want scheme://host[:port]", publicURL)
 	}
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname()) // browsers compare the lower-case form
 	if u.Scheme == "http" && host != "localhost" {
 		return nil, fmt.Errorf("%w: %s", ErrInsecureOrigin, publicURL)
 	}
@@ -47,7 +48,7 @@ func New(publicURL, displayName string) (*Verifier, error) {
 	w, err := wa.New(&wa.Config{
 		RPID:          host,
 		RPDisplayName: displayName,
-		RPOrigins:     []string{u.Scheme + "://" + u.Host},
+		RPOrigins:     []string{u.Scheme + "://" + strings.ToLower(u.Host)},
 		// No attestation: who made the authenticator is nothing this server
 		// decides on, and not asking spares the user a consent prompt.
 		AttestationPreference: protocol.PreferNoAttestation,

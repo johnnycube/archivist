@@ -222,6 +222,9 @@ func (a AuthService) PasskeyLoginFinish(ctx context.Context, token string, respo
 	})
 	switch {
 	case errors.Is(err, ErrPasskeyRejected), errors.Is(err, ErrNotFound):
+		// The client learns nothing; the operator with a wrong PUBLIC_URL or
+		// a proxy that rewrites the origin finds the reason here.
+		a.log().Info("passkey login rejected", "err", err)
 		return domain.User{}, "", ErrInvalidCredentials
 	case err != nil:
 		return domain.User{}, "", err
@@ -229,6 +232,8 @@ func (a AuthService) PasskeyLoginFinish(ctx context.Context, token string, respo
 	p := got.Passkey
 	if got.Cloned {
 		a.log().Warn("passkey login refused: the authenticator's counter went backwards", "user", p.UserID, "passkey", p.ID)
+		// The one failed login the owner is told about: it says a copy exists.
+		a.audit(ctx, p.UserID, AuditPasskeyCloned, p.Name)
 		return domain.User{}, "", ErrInvalidCredentials
 	}
 	u, ok, err := a.Users.ByID(ctx, p.UserID)
@@ -238,19 +243,38 @@ func (a AuthService) PasskeyLoginFinish(ctx context.Context, token string, respo
 	if !ok {
 		return domain.User{}, "", ErrInvalidCredentials
 	}
-	now := clockOrNow(a.Clock)
-	// Before the session: a passkey removed a moment ago logs nobody in.
-	if still, err := a.Passkeys.Used(ctx, u.ID, p.ID, got.Record, now); err != nil {
-		return domain.User{}, "", err
-	} else if !still {
-		return domain.User{}, "", ErrInvalidCredentials
-	}
-	session, err := a.startSession(ctx, u.ID, previousToken, now)
+	session, err := a.passkeySession(ctx, u.ID, p, got.Record, previousToken)
 	if err != nil {
 		return domain.User{}, "", err
 	}
 	a.audit(ctx, u.ID, AuditLoggedInPasskey, p.Name)
 	return u, session, nil
+}
+
+// passkeySession records the use of p and starts the session of a verified
+// passkey login. ErrInvalidCredentials when the passkey is gone, before or
+// after.
+func (a AuthService) passkeySession(ctx context.Context, userID string, p Passkey, record []byte, previousToken string) (string, error) {
+	now := clockOrNow(a.Clock)
+	// Before the session: a passkey removed a moment ago logs nobody in.
+	if still, err := a.Passkeys.Used(ctx, userID, p.ID, record, now); err != nil {
+		return "", err
+	} else if !still {
+		return "", ErrInvalidCredentials
+	}
+	session, err := a.startSession(ctx, userID, previousToken, now)
+	if err != nil {
+		return "", err
+	}
+	// And after it: whoever removed the passkey meanwhile ended the sessions
+	// there were (AdminService.RemovePasskeys) — this one came after.
+	if kept, ok, err := a.Passkeys.ByCredential(ctx, p.CredentialID); err != nil || !ok || kept.ID != p.ID || kept.UserID != userID {
+		if err == nil {
+			err = ErrInvalidCredentials
+		}
+		return "", errors.Join(err, a.Sessions.Revoke(ctx, hashSessionToken(session)))
+	}
+	return session, nil
 }
 
 // putCeremony stores c for PasskeyCeremonyWindow and returns its token, which

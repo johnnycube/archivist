@@ -103,6 +103,10 @@ func passkeysLimits(t *testing.T, newStore PasskeyStore) {
 	if list, _ := p.List(ctx, alice); len(list) != 3 || full != 6 {
 		t.Errorf("alice holds %d passkeys, %d refused; want 3 and 6", len(list), full)
 	}
+	// A full account is told that first, also for a credential that is known.
+	if _, err := p.Add(ctx, app.Passkey{UserID: alice, CredentialID: []byte("cred-1"), Record: []byte(`{}`), CreatedAt: passkeyT0}, 3); !errors.Is(err, app.ErrTooManyPasskeys) {
+		t.Errorf("Add(a stored credential) to a full account = %v; want ErrTooManyPasskeys", err)
+	}
 	for _, id := range []string{"not-an-id", "00000000-0000-4000-8000-000000000000"} {
 		if _, err := p.Add(ctx, app.Passkey{UserID: id, CredentialID: []byte("c"), Record: []byte(`{}`), CreatedAt: passkeyT0}, 3); !errors.Is(err, app.ErrNotFound) {
 			t.Errorf("Add for user %q = %v; want ErrNotFound", id, err)

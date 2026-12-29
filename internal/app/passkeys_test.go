@@ -256,6 +256,9 @@ func TestWhatIsNotAKnownPasskeyLogsNobodyIn(t *testing.T) {
 	copied := d.Clone()
 	copied.Counter = 4
 	denied("a copy with an older counter", copied)
+	if got := auditActions(t, f.App, alice); !slices.Contains(got, app.AuditPasskeyCloned) {
+		t.Errorf("the owner is not told about the refused copy: %v", got)
+	}
 
 	// Removed: gone at once, and the same for a deleted account.
 	if err := f.Auth.RemovePasskey(pkCtx, alice, p.ID, app.Confirmation{Password: tfPassword}); err != nil {

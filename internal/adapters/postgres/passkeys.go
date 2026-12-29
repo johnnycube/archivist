@@ -20,8 +20,9 @@ func NewPasskeys(db *sql.DB) Passkeys { return Passkeys{db: db} }
 
 var _ app.Passkeys = Passkeys{}
 
-// Add inserts p. The user's row is locked first, so that two registrations
-// at once count each other; the unique index on credential_id refuses a
+// Add inserts p. The user's row is locked first (NO KEY: inserts that
+// reference the user go on), so that two registrations at once count each
+// other; the unique index on credential_id refuses a
 // credential that is stored already.
 func (p Passkeys) Add(ctx context.Context, k app.Passkey, limit int) (string, error) {
 	if !isUUID(k.UserID) {
@@ -36,7 +37,7 @@ func (p Passkeys) Add(ctx context.Context, k app.Passkey, limit int) (string, er
 	// the lock a moment ago committed, and a statement sees what was
 	// committed when it began.
 	var n int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, k.UserID).Scan(&n)
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, k.UserID).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", app.ErrNotFound
 	}

@@ -741,8 +741,8 @@ type Passkey struct {
 	UserID       string
 	CredentialID []byte
 	// Record is the verifier's credential record (public key, counters,
-	// flags). It is the PasskeyVerifier's to read and write; stores keep it
-	// as it is.
+	// flags) as JSON. It is the PasskeyVerifier's to read and write; stores
+	// keep its content (not necessarily its bytes: PostgreSQL holds jsonb).
 	Record []byte
 	// Name is what its owner calls it.
 	Name       string
@@ -770,7 +770,7 @@ type Ceremony struct {
 //
 // Passkeys: Add stores p for p.UserID and returns its id. ErrPasskeyExists
 // when the credential id is stored already (for anyone), ErrTooManyPasskeys
-// when the user has limit already — checked with the insert, so that two
+// when the user has limit already (also when the credential is known besides) — checked with the insert, so that two
 // registrations at once cannot both fit — and ErrNotFound for a user that
 // does not exist. List returns a user's passkeys, oldest first. ByCredential
 // finds the passkey with that credential id, whoever owns it: a login starts

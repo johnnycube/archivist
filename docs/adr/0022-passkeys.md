@@ -41,6 +41,9 @@ implemented.
   offer no WebAuthn on (plain http other than localhost, an IP address), the
   server starts with passkeys off and says so in the log. Changing the host
   later orphans every passkey — they were made for the old one.
+- **The session is re-checked against the passkey after it is created**,
+  as the password login re-checks the password: a passkey removed in that
+  instant (by the operator, who also ends the sessions) logs nobody in.
 - **A counter that went backwards refuses the login.** It means two copies
   of the credential are in use. Synced passkeys report no counter at all, so
   this only ever fires for hardware that has one.
@@ -70,4 +73,13 @@ implemented.
 - An unanswered challenge stays in `webauthn_ceremonies` until the next one
   is issued after its expiry; the per-IP limit bounds how many there are.
 - `Confirmation` does not accept a passkey in place of the password yet: an
-  account with a password still types it to confirm a change.
+  account with a password still types it to confirm a change. An account
+  without a password confirms by a recent login (ADR 0019), and a passkey
+  login is one: for ten minutes after it, that account can set a first
+  password, link or unlink logins, add passkeys and delete itself. User
+  verification is what makes that acceptable.
+- A login refused for a counter that went backwards is recorded in the
+  owner's activity (`passkey_cloned`) — the one failed login that is,
+  because it tells them a copy exists.
+- Passkey and password logins share the per-IP limit of the auth routes (10
+  a minute); a passkey login is two requests.
