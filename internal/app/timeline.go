@@ -70,6 +70,45 @@ func (s TimelineService) Query(ctx context.Context, q Query) (Page, error) {
 	return page, timedOut(ctx, err)
 }
 
+// Export walks every event the query matches, in timeline order, and hands
+// them to emit page by page (MaxPageLimit events each). It is the timeline's
+// own keyset pagination driven to the end, so it holds no cursor or
+// transaction open in the store and each page runs under the read timeout.
+// The query's cursor and limit are ignored. It is not a snapshot: events an
+// import or reprocess adds, moves or removes while the export runs may be
+// missing from it or, when their date changed, appear twice. emit's error ends the export and
+// is returned as it is.
+func (s TimelineService) Export(ctx context.Context, q Query, emit func([]domain.StoredEvent) error) error {
+	q.Cursor, q.Limit = "", MaxPageLimit
+	q, err := q.Normalize()
+	if err != nil {
+		return err
+	}
+	q.SkipSummary = true
+	for {
+		page, err := s.exportPage(ctx, q)
+		if err != nil {
+			return err
+		}
+		if len(page.Events) > 0 {
+			if err := emit(page.Events); err != nil {
+				return err
+			}
+		}
+		if page.NextCursor == "" {
+			return nil
+		}
+		q.Cursor = page.NextCursor
+	}
+}
+
+func (s TimelineService) exportPage(ctx context.Context, q Query) (Page, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	page, err := s.Events.Timeline(ctx, q)
+	return page, timedOut(ctx, err)
+}
+
 // TimelineQueryTimeout bounds one read of the archive (a page, a histogram),
 // so a pathological filter cannot hold a database connection, which every
 // user shares, for minutes. A timeout surfaces as context.DeadlineExceeded.

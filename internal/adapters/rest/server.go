@@ -80,6 +80,7 @@ type Server struct {
 	ipLimiter *limiterStore // keyed by route group + client IP
 	csp       string        // Content-Security-Policy header, see buildCSP
 	cspWarned sync.Once
+	exports   exportGate
 }
 
 // New builds an HTTP adapter over the application.
@@ -143,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
 	mux.Handle("GET /api/events/{id}", s.requireUser(s.handleEvent))
+	mux.Handle("GET /api/export/events", s.requireUser(s.rateLimit("export", 6, time.Minute, s.handleExportEvents)))
 	mux.Handle("GET /api/events/{id}/media/{idx}", s.requireUser(s.handleMedia))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })

@@ -216,6 +216,7 @@ POST   /api/auth/delete     {password}         delete the account and all its da
 GET    /api/auth/logins                        the account's linked logins           (auth)
 POST   /api/auth/logins/unlink {provider,subject,password}
                                                remove one, revoke other sessions     (auth)
+GET    /api/export/events                      every event as NDJSON, timeline filters (auth)
 GET    /api/auth/sessions                      where the account is signed in        (auth)
 POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
 POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)
