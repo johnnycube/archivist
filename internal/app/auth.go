@@ -172,6 +172,12 @@ type AuthService struct {
 	// neither; see passkeys.go).
 	Passkeys Passkeys
 	Verifier PasskeyVerifier
+	// Mail and PublicURL are the password reset by email (optional, both or
+	// neither; see passwordreset.go). Background runs what must not delay
+	// an answer (nil = a goroutine).
+	Mail       Mailer
+	PublicURL  string
+	Background func(task func())
 	// Jobs, Blobs and Staging (each optional) are what account deletion has to
 	// clean up besides the user row.
 	Jobs    Jobs
@@ -201,6 +207,7 @@ func newAuthService(d Deps) AuthService {
 		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts, Audit: d.Audit,
 		SecondFactors: d.SecondFactors, Codes: d.Codes,
 		Passkeys: d.Passkeys, Verifier: d.PasskeyVerifier,
+		Mail: d.Mailer, PublicURL: d.PublicURL, Background: d.Background,
 		Jobs: d.Jobs, Blobs: d.Blobs, Staging: d.Staging,
 		SignupDisabled: d.SignupDisabled, OIDC: d.OIDC, Clock: d.Clock, Log: d.Log,
 	}

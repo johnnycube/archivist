@@ -20,6 +20,7 @@ func clearEnv(t *testing.T) {
 		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "API_RATE_LIMIT", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
 		"IMPORT_TIMEOUT", "MAX_IMPORT_EVENTS", "PUBLIC_URL", "ARCHIVIST_OIDC_PROVIDERS",
 		"SECRETS_KEY", "SECRETS_KEY_PREVIOUS",
+		"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TLS",
 	} {
 		t.Setenv(k, "")
 	}
@@ -398,6 +399,50 @@ func TestConfigSecretsKey(t *testing.T) {
 		}
 		if err != nil && (strings.Contains(err.Error(), "c2hvcnQ") || strings.Contains(err.Error(), "not a key") || strings.Contains(err.Error(), key)) {
 			t.Errorf("%s: the error repeats the key: %v", name, err)
+		}
+	}
+}
+
+func TestConfigSMTP(t *testing.T) {
+	clearEnv(t)
+	c, err := loadConfig()
+	if err != nil || c.Mailer != nil {
+		t.Fatalf("without SMTP_HOST: mailer %v, %v", c.Mailer, err)
+	}
+	set := func(env map[string]string) {
+		for _, k := range []string{"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TLS", "PUBLIC_URL"} {
+			t.Setenv(k, env[k])
+		}
+	}
+	set(map[string]string{"SMTP_HOST": "mail.example.com", "SMTP_FROM": "Archivist <archive@example.com>", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "a-mail-secret", "SMTP_TLS": "TLS", "SMTP_PORT": "465", "PUBLIC_URL": "https://archive.example.com"})
+	c, err = loadConfig()
+	if err != nil || c.Mailer == nil {
+		t.Fatalf("a full configuration: mailer %v, %v", c.Mailer, err)
+	}
+	if slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.Contains(w, "SMTP") }) {
+		t.Errorf("warnings = %v", c.Warnings)
+	}
+	// Without the public address there is a mailer and nothing to send.
+	set(map[string]string{"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com"})
+	c, err = loadConfig()
+	if err != nil || !slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.Contains(w, "PUBLIC_URL") }) {
+		t.Errorf("without PUBLIC_URL: %v, warnings %v", err, c.Warnings)
+	}
+	for name, env := range map[string]map[string]string{
+		"settings without a host":  {"SMTP_FROM": "archive@example.com", "SMTP_PASSWORD": "a-mail-secret"},
+		"no sender":                {"SMTP_HOST": "mail.example.com"},
+		"a bad port":               {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_PORT": "smtp"},
+		"an unknown TLS mode":      {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_TLS": "maybe"},
+		"credentials in the clear": {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_TLS": "none", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "a-mail-secret"},
+		"a username alone":         {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_USERNAME": "u"},
+	} {
+		set(env)
+		_, err := loadConfig()
+		if err == nil || !strings.Contains(err.Error(), "SMTP_") {
+			t.Errorf("%s = %v; want it refused", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "a-mail-secret") {
+			t.Errorf("%s: the error repeats the password: %v", name, err)
 		}
 	}
 }

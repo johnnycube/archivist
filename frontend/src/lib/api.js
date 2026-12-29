@@ -36,7 +36,7 @@ export const api = {
   // full navigation to /api/auth/oidc/<id>/start.
   oidcProviders: () => req('/api/auth/oidc'),
   // What the login page offers: {signup: bool, providers: [{id, name}],
-  // passkeys: bool}.
+  // passkeys: bool, password_reset: bool}.
   authOptions: () => req('/api/auth/options'),
   // Starts linking provider `id` to the signed-in account, confirmed with the
   // account's password: answers {url}, the provider page to navigate to; it
@@ -61,6 +61,11 @@ export const api = {
   // Ends every session of the account but this one: {revoked: n}.
   revokeOtherSessions: () => jsonPost('/api/auth/sessions/revoke-others', {}),
   signup: (email, password) => jsonPost('/api/auth/signup', { email, password }),
+  // Password reset by email. The request is answered the same whether or
+  // not an account has the address; the link in the mail carries `token`.
+  // A link that does not work any more is err.code "reset_expired".
+  requestPasswordReset: (email) => jsonPost('/api/auth/password-reset/request', { email }),
+  resetPassword: (token, password) => jsonPost('/api/auth/password-reset', { token, password }),
   // code is the second factor of an account that has one: without it such
   // an account answers 401 with err.code "second_factor_required", and
   // "second_factor_invalid" for a wrong one.

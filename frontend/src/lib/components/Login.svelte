@@ -19,6 +19,10 @@
   let signup = false;
   // A login with a passkey: where the server offers it and the browser can.
   let passkeys = false;
+  // "Forgot your password?": where the server sends reset mails.
+  let reset = false;
+  // The request was sent; the answer is the same for every address.
+  let resetSent = false;
 
   // Why an OIDC login came back here (the callback redirects to /?auth_error=).
   const AUTH_ERRORS = {
@@ -44,6 +48,7 @@
       providers = opts.providers || [];
       signup = !!opts.signup;
       passkeys = !!opts.passkeys && passkeysSupported();
+      reset = !!opts.password_reset;
     } catch {
       providers = [];
     }
@@ -67,6 +72,25 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function requestReset() {
+    error = '';
+    busy = true;
+    try {
+      await api.requestPasswordReset(email);
+      resetSent = true;
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function leaveReset() {
+    mode = 'login';
+    resetSent = false;
+    error = '';
   }
 
   // Svelte action: put the cursor into the code field when it appears.
@@ -100,7 +124,7 @@
   <div class="kicker" style="text-align:center">Archivist</div>
   <h1>Your personal archive</h1>
   <div class="card">
-    {#if signup}
+    {#if signup && mode !== 'forgot'}
       <div class="tabs">
         <button class:sel={mode === 'login'} on:click={() => (mode = 'login')}>Log in</button>
         <button class:sel={mode === 'signup'} on:click={() => (mode = 'signup')}>Sign up</button>
@@ -139,6 +163,35 @@
         Back
       </button>
       {#if error}<div class="err">{error}</div>{/if}
+    {:else if mode === 'forgot'}
+      {#if resetSent}
+        <p class="muted step">
+          If an account has the address {email}, a mail with a link is on its way. The link works
+          once, for 30 minutes. Look in the spam folder too.
+        </p>
+      {:else}
+        <p class="muted step">Enter the email address of your account to get a link by mail.</p>
+        <label for="reset-email">Email</label>
+        <input
+          id="reset-email"
+          type="email"
+          autocomplete="username"
+          bind:value={email}
+          placeholder="you@example.com"
+          use:focus
+          on:keydown={(e) => e.key === 'Enter' && email && requestReset()}
+        />
+        <button
+          class="primary"
+          style="width:100%;margin-top:10px"
+          disabled={busy || !email}
+          on:click={requestReset}
+        >
+          Send the link
+        </button>
+        {#if error}<div class="err">{error}</div>{/if}
+      {/if}
+      <button style="width:100%;margin-top:8px" on:click={leaveReset}>Back to the login</button>
     {:else}
       <label for="auth-email">Email</label>
       <input
@@ -164,6 +217,17 @@
         {mode === 'login' ? 'Log in' : 'Create account'}
       </button>
       {#if error}<div class="err">{error}</div>{/if}
+      {#if reset && mode === 'login'}
+        <button
+          class="link"
+          on:click={() => {
+            mode = 'forgot';
+            error = '';
+          }}
+        >
+          Forgot your password?
+        </button>
+      {/if}
       {#if !signup}
         <p class="muted hint">New accounts are created by the operator of this server.</p>
       {/if}
@@ -230,6 +294,20 @@
     font-size: 12px;
     margin: 10px 0 0;
     text-align: center;
+  }
+  .link {
+    display: block;
+    margin: 10px auto 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--accent);
   }
   .or {
     display: flex;

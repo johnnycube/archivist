@@ -217,6 +217,15 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 		memoryStores(cfg, &deps)
 	}
 	deps.PasskeyVerifier = passkeyVerifier(cfg.PublicURL)
+	deps.PublicURL = cfg.PublicURL
+	if cfg.Mailer != nil { // not a nil *smtp.Mailer inside the interface
+		deps.Mailer = cfg.Mailer
+	}
+	if deps.Mailer != nil && deps.PublicURL != "" {
+		slog.Info("password reset by email: on")
+	} else {
+		slog.Info("password reset by email: off (set SMTP_HOST, SMTP_FROM and PUBLIC_URL)")
+	}
 	// Whatever the store: the two-factor secret is sealed on its way in.
 	deps.SecondFactors = crypto.SealedSecondFactors{Inner: deps.SecondFactors, Sealer: cfg.Secrets, Log: slog.Default()}
 	if cfg.Secrets.Enabled() {

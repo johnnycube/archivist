@@ -52,7 +52,37 @@ return 0 on success, 1 on an error and 2 for a wrong call.
 A password has 8 to 1,024 bytes, is not the email address and does not consist of one repeated character. Archivist does
 not compare it with lists of leaked passwords.
 
-There is no "forgot password" mail, because the server sends no mail at all. The operator resets passwords.
+### Forgotten passwords
+
+Without a mail server, the operator resets passwords with `reset-password`.
+
+With one, users do it themselves. Set these in `.env` and run `docker compose up -d`:
+
+```ini
+PUBLIC_URL=https://archive.example.org
+SMTP_HOST=mail.example.org
+SMTP_FROM=Archivist <archivist@example.org>
+SMTP_USERNAME=archivist
+SMTP_PASSWORD=<its password>
+```
+
+The login page then shows **Forgot your password?**. Who enters the address of their account gets a mail with a link.
+The link works once, for 30 minutes, and only until the password is changed in another way. It sets a new password and
+logs the account out everywhere. It does not log in: the new password does, together with the code of the authenticator
+app if the account has a two-factor login.
+
+- The page answers the same for every address, so it does not tell who has an account. At most 3 mails go to one address
+  in 15 minutes.
+- An account that was made through an identity provider and has no password gets no mail.
+- A reset changes the password and nothing else. Passkeys and the two-factor login of the account stay. Who resets
+  because somebody else may have been in the account should look at both on the **Account** page afterwards.
+- With an open sign-up, addresses are not verified: somebody can sign up with an address that is not theirs, and the
+  owner of that mailbox can then take the account over with a reset.
+- Whoever can read a user's mail can take over an account without a two-factor login this way. If you do not want that,
+  leave `SMTP_HOST` empty.
+- The connection to the mail server must be encrypted (`SMTP_TLS`, see [Configuration](/docs/configuration/)).
+- The server logs `password reset by email: on` at start. A mail that the mail server refused is logged as
+  `password reset: no link sent`; that line can contain the address.
 
 Blocking a person at your identity provider leaves their password and their open sessions in Archivist as they are. What
 to do then is under [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).

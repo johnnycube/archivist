@@ -41,8 +41,10 @@ After 10 failed logins from one address for one account within 15 minutes, furth
 at the password, also when it is right. After 100 failed logins for one account from anywhere, that account is refused
 for everyone. So strangers cannot guess a password quickly, but they can lock its owner out for a while.
 
-Not available: a second factor, password reset by email, a check against leaked passwords, an audit log.
-[OpenID Connect](/docs/oidc/) lets your identity provider take care of the first three, for the logins that go through
+Not available: a check against leaked passwords. A [password reset by email](/docs/accounts/#forgotten-passwords) is
+off until you set a mail server; with it, a user's mailbox is a way into their account unless it has a
+[two-factor login](/docs/accounts/#two-factor-login).
+[OpenID Connect](/docs/oidc/) lets your identity provider take care of passwords, for the logins that go through
 it. Blocking somebody there is not enough to lock them out here, see
 [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).
 
