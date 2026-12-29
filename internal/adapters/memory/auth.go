@@ -27,6 +27,9 @@ type Users struct {
 	// onDelete is what a user's deletion cascades to (set by NewStore; a
 	// stand-alone Users has nothing to cascade to).
 	onDelete []func(userID string)
+	// onPassword is what replacing a user's password ends (set by NewStore:
+	// their sessions).
+	onPassword []func(userID string)
 }
 
 type identityKey struct{ provider, subject string }
@@ -70,17 +73,55 @@ func (m *Users) ByID(_ context.Context, id string) (domain.User, bool, error) {
 	return u, ok, nil
 }
 
-func (m *Users) UpdatePassword(_ context.Context, id, hash string) error {
+// UpgradeHash swaps the hash from → to (see app.Users).
+func (m *Users) UpgradeHash(_ context.Context, id, from, to string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.byID[id]
-	if !ok {
-		return nil
+	if !ok || u.PasswordHash != from {
+		return false, nil
 	}
-	u.PasswordHash = hash
+	u.PasswordHash = to
 	m.byID[id] = u
 	m.byEmail[u.Email] = u
+	return true, nil
+}
+
+// PasswordHash reads the current hash; ReplacePassword holds the same lock
+// until the sessions are gone.
+func (m *Users) PasswordHash(_ context.Context, id string) (string, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	u, ok := m.byID[id]
+	return u.PasswordHash, ok, nil
+}
+
+// ReplacePassword stores the hash and, in a Store, ends the user's sessions
+// before anybody else sees the new hash (see app.Users).
+func (m *Users) ReplacePassword(_ context.Context, id, hash string) error {
+	m.replacePassword(id, nil, hash)
 	return nil
+}
+
+// ReplacePasswordFrom is ReplacePassword if the hash still is from.
+func (m *Users) ReplacePasswordFrom(_ context.Context, id, from, to string) (bool, error) {
+	return m.replacePassword(id, &from, to), nil
+}
+
+func (m *Users) replacePassword(id string, from *string, to string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[id]
+	if !ok || from != nil && u.PasswordHash != *from {
+		return false
+	}
+	u.PasswordHash = to
+	m.byID[id] = u
+	m.byEmail[u.Email] = u
+	for _, f := range m.onPassword {
+		f(id)
+	}
+	return true
 }
 
 // Delete removes the user and, in a Store, everything they own — the

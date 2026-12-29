@@ -39,8 +39,11 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			if _, ok, err := users.ByID(ctx, id); ok || err != nil {
 				t.Errorf("ByID(%q) = %v,%v; want false,nil", id, ok, err)
 			}
-			if err := users.UpdatePassword(ctx, id, "x"); err != nil {
-				t.Errorf("UpdatePassword(%q) = %v; want a no-op", id, err)
+			if ok, err := users.UpgradeHash(ctx, id, "", "x"); ok || err != nil {
+				t.Errorf("UpgradeHash(%q) = %v,%v; want false,nil", id, ok, err)
+			}
+			if _, ok, err := users.PasswordHash(ctx, id); ok || err != nil {
+				t.Errorf("PasswordHash(%q) = %v,%v; want false,nil", id, ok, err)
 			}
 			if err := users.Delete(ctx, id); err != nil {
 				t.Errorf("Delete(%q) = %v; want a no-op", id, err)
@@ -203,7 +206,7 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			t.Errorf("unlinking an unusable login = %v,%v; want true,nil", ok, err)
 		}
 		// With a password nothing has to remain.
-		if err := users.UpdatePassword(ctx, u.ID, "hash"); err != nil {
+		if err := users.ReplacePassword(ctx, u.ID, "hash"); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); !ok || err != nil {
@@ -349,12 +352,30 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 		}
 	})
 
-	t.Run("UpdatePassword changes only that user", func(t *testing.T) {
+	t.Run("UpgradeHash swaps only the hash it was given", func(t *testing.T) {
 		users := factory(t)
 		a, _ := users.Create(ctx, "a@example.com", "hash-a")
 		b, _ := users.Create(ctx, "b@example.com", "hash-b")
-		if err := users.UpdatePassword(ctx, a.ID, "hash-a2"); err != nil {
+		// The password was replaced since the caller read "hash-a": the old
+		// one is not written back, under whatever new parameters.
+		if err := users.ReplacePassword(ctx, a.ID, "hash-new"); err != nil {
 			t.Fatal(err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-a", "hash-a-stronger"); ok || err != nil {
+			t.Errorf("UpgradeHash over a replaced password = %v,%v; want false,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-new" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want the replaced password untouched", got, ok, err)
+		}
+		// Another user's hash is no match either.
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-b", "x"); ok || err != nil {
+			t.Errorf("UpgradeHash from another user's hash = %v,%v; want false,nil", ok, err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-new", "hash-a2"); !ok || err != nil {
+			t.Fatalf("UpgradeHash from the current hash = %v,%v; want true,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-a2" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want hash-a2", got, ok, err)
 		}
 		if got, _, _ := users.ByID(ctx, a.ID); got.PasswordHash != "hash-a2" {
 			t.Errorf("ByID hash = %q, want hash-a2", got.PasswordHash)
@@ -558,4 +579,143 @@ func RunUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 	if acct := env.NewAccount(t, stays, "reddit"); len(page.Events) == 1 && page.Events[0].AccountID != acct {
 		t.Errorf("remaining user's account changed: event on %q, Ensure = %q", page.Events[0].AccountID, acct)
 	}
+}
+
+// RunPasswordReplacement checks Users.ReplacePassword against a store's
+// sibling Sessions: the new hash is stored and every session of that user
+// — and of nobody else — is gone; UpgradeHash ends none. ReplacePasswordFrom
+// does the same, if the hash is the expected one.
+func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
+	s := factory(t)
+	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
+	me, other := env.NewUser(t), env.NewUser(t)
+	for hash, u := range map[string]string{"me-1": me, "me-2": me, "other-1": other} {
+		if err := s.Sessions.Create(ctx, hash, u, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherHash := storedHash(t, s, other)
+
+	// A re-hash of the same password ends nothing.
+	if ok, err := s.Users.UpgradeHash(ctx, me, storedHash(t, s, me), "rehashed"); !ok || err != nil {
+		t.Fatalf("UpgradeHash = %v,%v", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "rehashed" {
+		t.Fatalf("hash after UpgradeHash = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": true, "me-2": true, "other-1": true})
+
+	if err := s.Users.ReplacePassword(ctx, me, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after ReplacePassword = %q", got)
+	}
+	if got := storedHash(t, s, other); got != otherHash {
+		t.Errorf("ReplacePassword changed another user's hash to %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": false, "me-2": false, "other-1": true})
+
+	// The account is usable again at once.
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+	replacePasswordFrom(t, s, me, otherHash)
+	replaceUnknownPassword(t, s)
+	firstPassword(t, s)
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+}
+
+// replacePasswordFrom: a change confirmed against a hash that is no longer
+// the user's does nothing; against the current one ("replaced") it is a
+// replacement. It leaves the user with one session, "me-3".
+func replacePasswordFrom(t *testing.T, s Store, me, otherHash string) {
+	t.Helper()
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "rehashed", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom a replaced hash = %v,%v; want false,nil", ok, err)
+	}
+	// "" is a hash like any other — the one of an account without a
+	// password — not "whatever the hash is".
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom \"\" for a user with a password = %v,%v; want false,nil", ok, err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, otherHash, "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom another user's hash = %v,%v; want false,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after refused ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "replaced", "changed"); !ok || err != nil {
+		t.Fatalf("ReplacePasswordFrom the current hash = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "changed" {
+		t.Errorf("hash after ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": false, "other-1": true})
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func storedHash(t *testing.T, s Store, id string) string {
+	t.Helper()
+	u, ok, err := s.Users.ByID(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("ByID(%q) = %v, %v", id, ok, err)
+	}
+	return u.PasswordHash
+}
+
+// wantLive checks which session hashes are alive at t0.
+func wantLive(t *testing.T, s Store, want map[string]bool) {
+	t.Helper()
+	for hash, alive := range want {
+		_, ok, err := s.Sessions.Lookup(ctx, hash, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != alive {
+			t.Errorf("session %q alive = %v; want %v", hash, ok, alive)
+		}
+	}
+}
+
+// replaceUnknownPassword: replacing the password of an id nobody has is a
+// no-op.
+func replaceUnknownPassword(t *testing.T, s Store) {
+	t.Helper()
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if ok, err := s.Users.ReplacePasswordFrom(ctx, id, "", "x"); ok || err != nil {
+			t.Errorf("ReplacePasswordFrom(%q) = %v,%v; want false,nil", id, ok, err)
+		}
+	}
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if err := s.Users.ReplacePassword(ctx, id, "x"); err != nil {
+			t.Errorf("ReplacePassword(%q) = %v; want a no-op", id, err)
+		}
+	}
+}
+
+// firstPassword: the first password of an account without one replaces "",
+// once, and ends its sessions.
+func firstPassword(t *testing.T, s Store) {
+	t.Helper()
+	sso, err := s.Users.Create(ctx, "sso@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sessions.Create(ctx, "sso-1", sso.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "first"); !ok || err != nil {
+		t.Fatalf("first password of a password-less user = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, sso.ID); got != "first" {
+		t.Errorf("hash after the first password = %q", got)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "second"); ok || err != nil {
+		t.Errorf("a second first password = %v,%v; want false,nil", ok, err)
+	}
+	wantLive(t, s, map[string]bool{"sso-1": false})
 }

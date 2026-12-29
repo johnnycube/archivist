@@ -60,10 +60,7 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	if err != nil {
 		return err
 	}
-	if err := s.Auth.Users.UpdatePassword(ctx, u.ID, hash); err != nil {
-		return err
-	}
-	return s.Auth.Sessions.RevokeUser(ctx, u.ID)
+	return s.Auth.replacePassword(ctx, u.ID, hash)
 }
 
 // UnlinkLogins removes every external login of the account and ends all its

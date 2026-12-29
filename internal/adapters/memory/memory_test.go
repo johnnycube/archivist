@@ -57,6 +57,14 @@ func TestUserDeletionContract(t *testing.T) {
 	})
 }
 
+// ... and replacing a password ends the user's sessions.
+func TestPasswordReplacementContract(t *testing.T) {
+	porttest.RunPasswordReplacement(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
 // The Store's adapters are the ordinary ones: they pass their own contracts too.
 func TestStoreAdaptersContract(t *testing.T) {
 	porttest.RunJobs(t, func(*testing.T) (app.Jobs, porttest.Env) {

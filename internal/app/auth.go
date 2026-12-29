@@ -229,6 +229,12 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // one (verified against a dummy hash), so response timing does not reveal
 // which emails are registered.
 //
+// The password is checked once more after the session exists
+// (passwordStillValid): a login overtaken by a password change fails, and by
+// then has replaced the browser's previous session — which that change ended
+// anyway. (If the check itself fails, a store error, the login fails and the
+// previous session is gone too: the person logs in again.)
+//
 // A successful login is also when an outdated password hash gets upgraded: the
 // plaintext is at hand, so if the hasher says the stored hash NeedsRehash it is
 // replaced with a current one. That is best effort — a failure is logged and
@@ -239,7 +245,7 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // (Sessions.CreateReplacing), so a login never leaves the browser's old
 // session behind. It is revoked only if it belongs to the user logging in; an
 // empty, unknown or foreign token is left alone — a login must not be a way to
-// end somebody else's session. A failed login revokes nothing.
+// end somebody else's session. A login whose password does not verify revokes nothing.
 func (a AuthService) logIn(ctx context.Context, email, password, previousToken string) (domain.User, string, error) {
 	u, ok, err := a.Users.ByEmail(ctx, domain.NormalizeEmail(email))
 	if err != nil {
@@ -256,7 +262,48 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 		u.PasswordHash = a.upgradeHash(ctx, u, password)
 	}
 	token, err := a.startSession(ctx, u.ID, previousToken, clockOrNow(a.Clock))
-	return u, token, err
+	if err != nil {
+		return domain.User{}, "", err
+	}
+	// The password was verified against what was read a moment (one slow
+	// hash) ago. If it was changed meanwhile, the change ended the sessions
+	// there were — this one came after, on the strength of the old password.
+	if err := a.passwordStillValid(ctx, u, password); err != nil {
+		return domain.User{}, "", errors.Join(err, a.Sessions.Revoke(ctx, hashSessionToken(token)))
+	}
+	return u, token, nil
+}
+
+// passwordStillValid reports ErrInvalidCredentials when u's stored password
+// is no longer the one that was just verified (u.PasswordHash): the account
+// is gone, or has another hash that password does not match (a concurrent
+// re-hash of the same password does).
+func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, password string) error {
+	now, ok, err := a.Users.PasswordHash(ctx, u.ID) // waits for a change in flight
+	if err != nil {
+		return err
+	}
+	if !ok || now == "" {
+		return ErrInvalidCredentials
+	}
+	if now != u.PasswordHash && !a.Hasher.Verify(now, password) {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// replacePassword stores a new password's hash and ends every session of the
+// user: one atomic step in the store (Users.ReplacePassword), so no failure
+// leaves old sessions beside a new password. Sessions are revoked through
+// their own port as well: adapters that are not wired into one store (tests)
+// end them only there. When that second step fails, the caller gets an error
+// although the password IS changed and the sessions the store knew are gone —
+// the owner logs in with the new password.
+func (a AuthService) replacePassword(ctx context.Context, userID, hash string) error {
+	if err := a.Users.ReplacePassword(ctx, userID, hash); err != nil {
+		return err
+	}
+	return a.Sessions.RevokeUser(ctx, userID)
 }
 
 // LogInGuarded is THE login: credentials in, session token out (see logIn for
@@ -336,11 +383,16 @@ func attemptKey(parts ...string) string {
 // failure that is the old one.
 func (a AuthService) upgradeHash(ctx context.Context, u domain.User, password string) string {
 	hash, err := a.Hasher.Hash(password)
+	swapped := false
 	if err == nil {
-		err = a.Users.UpdatePassword(ctx, u.ID, hash)
+		// Only over the hash that was verified: if the password was changed
+		// since, this must not write the old one back.
+		swapped, err = a.Users.UpgradeHash(ctx, u.ID, u.PasswordHash, hash)
 	}
 	if err != nil {
 		a.log().Warn("password hash upgrade failed; keeping the old hash", "user", u.ID, "err", err)
+	}
+	if err != nil || !swapped {
 		return u.PasswordHash
 	}
 	return hash
@@ -432,10 +484,20 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if err != nil {
 		return "", err
 	}
-	if err := a.Users.UpdatePassword(ctx, userID, hash); err != nil {
+	// Only over the password the confirmation was checked against (for an
+	// account without one: over none). If it was replaced meanwhile — the
+	// operator's reset, the owner's change elsewhere — whoever confirmed
+	// with the old one does not get to replace the newer. (So is a change
+	// overtaken by another login's re-hash of the same password: refused
+	// once, and right on the next try. Accepted.)
+	replaced, err := a.Users.ReplacePasswordFrom(ctx, userID, u.PasswordHash, hash)
+	if err != nil {
 		return "", err
 	}
-	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
+	if !replaced {
+		return "", ErrInvalidCredentials
+	}
+	if err := a.Sessions.RevokeUser(ctx, userID); err != nil { // see replacePassword
 		return "", err
 	}
 	// The change was confirmed a moment ago, and the account has a password

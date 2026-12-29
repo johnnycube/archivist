@@ -92,8 +92,8 @@ func TestLoginUpgradesLegacyPasswordHash(t *testing.T) {
 // readOnlyUsers fails every password update.
 type readOnlyUsers struct{ app.Users }
 
-func (readOnlyUsers) UpdatePassword(context.Context, string, string) error {
-	return errors.New("database is read-only")
+func (readOnlyUsers) UpgradeHash(context.Context, string, string, string) (bool, error) {
+	return false, errors.New("database is read-only")
 }
 
 func TestLoginSurvivesFailedHashUpgrade(t *testing.T) {
