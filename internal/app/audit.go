@@ -13,6 +13,7 @@ const (
 	AuditLoggedInProvider      = "logged_in_provider"      // detail: provider id
 	AuditPasswordChanged       = "password_changed"        // by the owner
 	AuditPasswordReset         = "password_reset"          // by the operator
+	AuditPasswordResetByMail   = "password_reset_email"    // by the owner, through a link sent by email
 	AuditLoginLinked           = "login_linked"            // detail: provider id
 	AuditLoginUnlinked         = "login_unlinked"          // detail: provider id
 	AuditLoginsUnlinkedByAdm   = "logins_unlinked"         // by the operator

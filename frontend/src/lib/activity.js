@@ -7,6 +7,7 @@ const ACTIONS = {
   logged_in_provider: (p) => 'Logged in through ' + p,
   password_changed: () => 'Password changed',
   password_reset: () => 'Password reset by the operator',
+  password_reset_email: () => 'Password reset through a link sent by email',
   login_linked: (p) => 'Linked a login at ' + p,
   login_unlinked: (p) => 'Removed a login at ' + p,
   logins_unlinked: () => 'Linked logins removed by the operator',

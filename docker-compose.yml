@@ -72,6 +72,13 @@ services:
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-0}
       # Require "Authorization: Bearer <token>" on /metrics (min. 16 chars).
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # Mail for password reset links (.env.example); nothing is sent without SMTP_HOST.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TLS: ${SMTP_TLS:-}
       # Encrypts the secrets of two-factor logins in the database (.env.example).
       SECRETS_KEY: ${SECRETS_KEY:-}
       SECRETS_KEY_PREVIOUS: ${SECRETS_KEY_PREVIOUS:-}

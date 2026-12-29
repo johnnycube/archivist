@@ -783,9 +783,10 @@ number (bounded by the per-IP limit). The TOTP secret is sealed with `SECRETS_KE
 ten one-time recovery codes stand in for a lost phone; a provider login is not
 asked for a code. **Passkeys** (WebAuthn, ADR 0022) are another way to log in: discoverable
 credentials with user verification, bound to `PUBLIC_URL`'s host, the challenge kept server-side
-and answered once; added and removed with a `Confirmation`. *Not implemented:*
-email-based password reset (OIDC login exists, see the status table), a
-breached-password check (the server must work offline).
+and answered once; added and removed with a `Confirmation`. A **password reset by email** (ADR 0024, off without `SMTP_HOST`): a single-use link, 30 minutes,
+its token in the URL fragment and stored hashed, bound to the password hash it replaces; the request
+answers the same for every address and does its work after the answer; a reset logs nobody in.
+*Not implemented:* a breached-password check (the server must work offline).
 
 **Provider execution & egress (SSRF)** — *Implemented:* providers make no
 network calls at all, and a provider panic is contained to its import. *Not

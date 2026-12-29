@@ -46,9 +46,18 @@ type Deps struct {
 	// both or neither: without them the server offers no passkeys).
 	Passkeys        Passkeys
 	PasskeyVerifier PasskeyVerifier
-	Catalog         ProviderCatalog
-	Engine          ArchiveEngine
-	Jobs            Jobs
+	// Mailer and PublicURL are the password reset by email (optional, both
+	// or neither; it also needs Passkeys, whose store keeps the one-time
+	// tokens). PublicURL is where users reach the server (scheme://host
+	// [:port], no trailing slash): what the links in a mail point at.
+	Mailer    Mailer
+	PublicURL string
+	// Background runs work that must not delay an answer (nil = a
+	// goroutine of its own). Tests pass a function that runs it at once.
+	Background func(task func())
+	Catalog    ProviderCatalog
+	Engine     ArchiveEngine
+	Jobs       Jobs
 	// Staging holds uploaded archive parts until the worker has imported them.
 	// Required for imports.
 	Staging Staging

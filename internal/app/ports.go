@@ -760,6 +760,10 @@ type Passkey struct {
 const (
 	CeremonyPasskeyLogin    = "login"
 	CeremonyPasskeyRegister = "register"
+	// CeremonyPasswordReset is no WebAuthn ceremony: the one-time token of
+	// a password reset link lives in the same store. UserID is the account,
+	// State a fingerprint of the password hash the link was issued for.
+	CeremonyPasswordReset = "password_reset"
 )
 
 // Ceremony is the server's half of a WebAuthn ceremony in progress: the
@@ -790,7 +794,8 @@ type Ceremony struct {
 // the browser holds) and removes ceremonies that expired before now.
 // TakeCeremony returns the ceremony under key and removes it in the same
 // step — a challenge is answered once, whoever asks twice gets (…, false) the
-// second time — and reports false for one that expired.
+// second time — and reports false for one that expired. The same store keeps
+// the one-time tokens of password reset links (CeremonyPasswordReset).
 type Passkeys interface {
 	Add(ctx context.Context, p Passkey, limit int) (string, error)
 	List(ctx context.Context, userID string) ([]Passkey, error)
@@ -800,6 +805,20 @@ type Passkeys interface {
 	RemoveAll(ctx context.Context, userID string) (int, error)
 	PutCeremony(ctx context.Context, key string, c Ceremony, now time.Time) error
 	TakeCeremony(ctx context.Context, key string, now time.Time) (Ceremony, bool, error)
+}
+
+// Mail is one plain-text message to one address.
+type Mail struct {
+	To      string
+	Subject string
+	Text    string
+}
+
+// Mailer hands mail to whatever delivers it. Send returns once the message
+// was accepted for delivery or refused; it honours ctx. The sender address
+// is the adapter's configuration.
+type Mailer interface {
+	Send(ctx context.Context, m Mail) error
 }
 
 // ErrPasskeyExists and ErrTooManyPasskeys are Passkeys.Add's refusals.

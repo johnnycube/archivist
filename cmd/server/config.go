@@ -14,6 +14,7 @@ import (
 
 	"github.com/johnnycube/archivist/internal/adapters/crypto"
 	"github.com/johnnycube/archivist/internal/adapters/rest"
+	"github.com/johnnycube/archivist/internal/adapters/smtp"
 	"github.com/johnnycube/archivist/internal/app"
 )
 
@@ -55,6 +56,10 @@ type config struct {
 	// PublicURL is where users reach the server (PUBLIC_URL, scheme://host
 	// [:port], no path): the base of the OIDC callback URLs.
 	PublicURL string
+
+	// Mailer sends the server's mail (SMTP_*), nil without SMTP_HOST: the
+	// password reset by email is then off.
+	Mailer *smtp.Mailer
 
 	// Secrets seals the secrets the server stores and has to read again
 	// (SECRETS_KEY, SECRETS_KEY_PREVIOUS; ADR 0023). Without a key it seals
@@ -267,6 +272,14 @@ func loadConfig() (config, error) {
 		errs = append(errs, fmt.Errorf("SECRETS_KEY / SECRETS_KEY_PREVIOUS: %w", err))
 	}
 	c.Secrets = sealer
+	mailer, err := smtpFromEnv()
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.Mailer = mailer
+	if c.Mailer != nil && c.PublicURL == "" {
+		c.Warnings = append(c.Warnings, "SMTP_HOST is set but PUBLIC_URL is not: no password reset mails are sent, their links need the address users reach the server at")
+	}
 	// The remaining S3 settings (URL shape, required keys) are validated by
 	// the blob adapter when it is constructed.
 	return c, errors.Join(errs...)
@@ -331,4 +344,34 @@ func isLoopbackAddr(addr string) bool {
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.IsLoopback()
+}
+
+// smtpFromEnv reads SMTP_*. Without SMTP_HOST there is no mailer, and the
+// other settings must be absent too: a password that silently does nothing
+// is a mistake worth a boot error. Values are never echoed.
+func smtpFromEnv() (*smtp.Mailer, error) {
+	get := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+	cfg := smtp.Config{
+		Host: get("SMTP_HOST"), Username: get("SMTP_USERNAME"), Password: os.Getenv("SMTP_PASSWORD"),
+		From: get("SMTP_FROM"), TLS: strings.ToLower(get("SMTP_TLS")),
+	}
+	port := get("SMTP_PORT")
+	if cfg.Host == "" {
+		if cfg.Username != "" || cfg.Password != "" || cfg.From != "" || cfg.TLS != "" || port != "" {
+			return nil, errors.New("SMTP_*: set SMTP_HOST as well, or none of them")
+		}
+		return nil, nil
+	}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 {
+			return nil, errors.New("SMTP_PORT: want a port number")
+		}
+		cfg.Port = n
+	}
+	m, err := smtp.New(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("SMTP_*: %w", err)
+	}
+	return m, nil
 }

@@ -28,6 +28,9 @@ internal/app/         APPLICATION LAYER
   passkeys.go           login with a passkey (WebAuthn, ADR 0022): Passkey{Register,Login}
                           {Start,Finish} behind the ports Passkeys (store + one-time
                           ceremonies) and PasskeyVerifier; off without PUBLIC_URL
+  passwordreset.go      password reset by email (ADR 0024): RequestPasswordReset (same
+                          answer for every address, work in the background), ResetPassword;
+                          port Mailer; tokens in the Passkeys ceremony store
   import.go uploads.go  ImportService (admission, upload gate, quotas, reprocess,
                           delete, cancel) and the Worker (budget, ledger, sweep)
   timeline.go query.go  TimelineService, page size, keyset cursors
@@ -39,6 +42,8 @@ internal/adapters/    implementations of the ports
                           SealedSecondFactors (SECRETS_KEY, ADR 0023)
   webauthn/             app.PasskeyVerifier on go-webauthn; webauthntest.Device is the
                           authenticator the tests use (descope/virtualwebauthn)
+  smtp/                 app.Mailer on wneessen/go-mail (password reset links; STARTTLS
+                          required by default)
   blob/                 write-once blob store: filesystem, S3 (minio-go)
   oidc/                 app.OIDCProvider on go-oidc + x/oauth2
   staging/              uploaded archive parts on disk (os.Root), free-disk check

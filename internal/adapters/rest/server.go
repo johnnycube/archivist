@@ -146,6 +146,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/auth/two-factor/cancel", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorCancel)))
 	mux.Handle("POST /api/auth/two-factor/disable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorDisable)))
 	mux.Handle("POST /api/auth/two-factor/recovery-codes", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorRecoveryCodes)))
+	mux.HandleFunc("POST /api/auth/password-reset/request", s.rateLimit("auth", 10, time.Minute, s.handlePasswordResetRequest))
+	mux.HandleFunc("POST /api/auth/password-reset", s.rateLimit("auth", 10, time.Minute, s.handlePasswordReset))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 

@@ -72,12 +72,14 @@ type authOptionsDTO struct {
 	Signup    bool              `json:"signup"`
 	Providers []oidcProviderDTO `json:"providers"`
 	Passkeys  bool              `json:"passkeys"`
+	// PasswordReset: the server mails a link to who forgot their password.
+	PasswordReset bool `json:"password_reset"`
 }
 
 func (s *Server) handleAuthOptions(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, authOptionsDTO{
 		Signup: s.App.Auth.SignupOpen(), Providers: toOIDCProviderDTOs(s.App.Auth.OIDCProviders()),
-		Passkeys: s.App.Auth.PasskeysEnabled(),
+		Passkeys: s.App.Auth.PasskeysEnabled(), PasswordReset: s.App.Auth.PasswordResetEnabled(),
 	})
 }
 

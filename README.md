@@ -199,7 +199,7 @@ before switching and the `/healthz` version after.
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), password reset by email, encryption of events and media by the
+path), encryption of events and media by the
 application (the secret of a two-factor login is encrypted with `SECRETS_KEY`,
 ADR 0023), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
@@ -371,6 +371,11 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `API_RATE_LIMIT` | `1200` | Requests to `/api/` one client (IP; IPv6 /64) may make per minute, over all routes, after a burst of as many; `0` = no limit. Login and the other credential routes have stricter limits of their own |
 | `TRUSTED_ORIGINS` | unset | Extra origins the CSRF check accepts (comma-separated) |
 | `METRICS_TOKEN` | unset | Bearer token for `/metrics` (at least 16 chars); unset = open |
+| `SMTP_HOST` | unset | The mail server. With it, `SMTP_FROM` and `PUBLIC_URL`, the login page offers "Forgot your password?" and the server mails a reset link (ADR 0024). Unset = the server sends no mail |
+| `SMTP_FROM` | — | The sender: `archivist@example.com` or `Archivist <archivist@example.com>`. Required with `SMTP_HOST` |
+| `SMTP_PORT` | by `SMTP_TLS` | 587, 465 or 25 |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | unset | Credentials for the mail server; both or neither |
+| `SMTP_TLS` | `starttls` | `starttls` (required, not opportunistic), `tls` (implicit, port 465) or `none` (a relay on the same host; refused with credentials) |
 | `SECRETS_KEY` | unset | Encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Unset = stored as they are. Existing secrets are encrypted at their account's next password login. Without the key they cannot be read: those accounts' password logins fail until it is back or `admin disable-2fa` switched the second factor off. It protects a database copy without the key, not the host and not a backup that holds `.env` beside the dump |
 | `SECRETS_KEY_PREVIOUS` | unset | The key used before, while `SECRETS_KEY` is being replaced |
 | `LOG_FORMAT` | `json` | `json` or `text` |

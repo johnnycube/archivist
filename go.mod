@@ -1,6 +1,6 @@
 module github.com/johnnycube/archivist
 
-go 1.26.0
+go 1.26.10
 
 // npm packages may ship Go sources (flatted does); keep them out of ./...
 ignore ./frontend/node_modules
@@ -14,6 +14,7 @@ ignore ./frontend/node_modules
 //   - pquerna/otp       one-time codes (RFC 4226/6238) of the two-factor login, internal/adapters/crypto
 //   - go-webauthn/webauthn  WebAuthn ceremonies of the passkey login, internal/adapters/webauthn
 //   - descope/virtualwebauthn  an authenticator for the tests of it (webauthntest), test only
+//   - wneessen/go-mail  SMTP client for the password reset mail, internal/adapters/smtp
 //   - x/time/rate       request rate limiting
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
@@ -35,6 +36,7 @@ require (
 	github.com/pquerna/otp v1.5.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
+	github.com/wneessen/go-mail v0.8.2
 	golang.org/x/crypto v0.62.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
