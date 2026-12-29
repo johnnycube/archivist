@@ -3,6 +3,8 @@ package rest
 import (
 	"net/http"
 	"time"
+
+	"github.com/johnnycube/archivist/internal/app"
 )
 
 // connectionDTO is one entry of GET /api/connections: an account at a source
@@ -23,9 +25,14 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 		s.readError(w, r, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"connections": toConnectionDTOs(list)})
+}
+
+// toConnectionDTOs never returns nil: no connections is [] on the wire.
+func toConnectionDTOs(list []app.SourceAccount) []connectionDTO {
 	out := make([]connectionDTO, 0, len(list))
 	for _, a := range list {
 		out = append(out, connectionDTO{ID: a.ID, Source: a.Source, Label: a.Label, CreatedAt: a.CreatedAt.UTC(), Events: a.Events})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"connections": out})
+	return out
 }

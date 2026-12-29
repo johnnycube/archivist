@@ -17,6 +17,12 @@ describe('connectionChoices', () => {
     expect(connectionChoices([list[0], list[2]], new Set(['c'])).map((c) => c.id)).toEqual(['c']);
   });
 
+  it('shows a selected connection that the list does not hold', () => {
+    const got = connectionChoices([], new Set(['x']));
+    expect(got).toEqual([{ id: 'x', source: '', label: '', unknown: true }]);
+    expect(connectionName(got[0])).toBe('unknown connection');
+  });
+
   it('survives input that is not a list of connections', () => {
     expect(connectionChoices(undefined)).toEqual([]);
     expect(connectionChoices([null, {}, list[0], list[1]]).map((c) => c.id)).toEqual(['a', 'b']);

@@ -95,6 +95,8 @@ func TestWireFormat(t *testing.T) {
 		"histogram_none":      toBucketDTOs(nil),
 		"histogram_category":  toCategoryBucketDTOs([]app.HistogramBucket{{Day: "2024-03-09", Counts: map[string]int{"consumption": 40, "message": 5}}}),
 		"sources":             toSourceDTOs(sources),
+		"connections":         toConnectionDTOs([]app.SourceAccount{{ID: "77777777-7777-4777-8777-777777777777", Source: "reddit", Label: "work", CreatedAt: at, Events: 12}, {}}),
+		"connections_none":    toConnectionDTOs(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()

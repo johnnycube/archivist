@@ -129,11 +129,9 @@
   onMount(async () => {
     applyURL(location.search); // bookmarked/shared filters apply BEFORE the first fetch
     try {
-      user = await api.me();
-      const first = filters.connections.size > 0; // before they are sent
-      if (first) await loadConnections();
-      correctAddress(); // otherwise it already says this; nothing is pushed
-      await Promise.all([reload(), loadCatalog(), first ? null : loadConnections()]);
+      const me = await api.me();
+      await enter(me);
+      await Promise.all([reload(), loadCatalog()]);
     } catch {
       user = null;
     } finally {
@@ -163,7 +161,9 @@
       sources: listParam(p.get('source')),
       // Only what can be an id: the server answers anything else with a 400.
       connections: new Set(
-        [...listParam(p.get('connection'))].filter((id) => CONNECTION_ID.test(id))
+        [...listParam(p.get('connection'))]
+          .filter((id) => CONNECTION_ID.test(id))
+          .map((id) => id.toLowerCase()) // as the server lists and compares them
       ),
       categories: listParam(p.get('category')),
       types: listParam(p.get('type')),
@@ -414,10 +414,20 @@
   $: consumptionTotal =
     (facets.categories || []).find((f) => f.value === 'consumption')?.count || 0;
 
-  async function onAuthed(e) {
-    user = e.detail;
-    await loadConnections(); // first: the filters may be somebody else's
+  // enter(me) makes `me` the user of this page. The connections come first:
+  // the filters (from the address bar, or left by whoever was logged in
+  // before) may name connections that are not this account's, and nothing —
+  // not the list, not the chart, which starts as soon as there is a user —
+  // may ask for them.
+  async function enter(me) {
+    await loadConnections();
     correctAddress(); // and start tracking the address bar
+    histQS = baseParams().toString();
+    user = me;
+  }
+
+  async function onAuthed(e) {
+    await enter(e.detail);
     await reload();
   }
   async function logout() {
@@ -427,6 +437,7 @@
     connections = [];
     connectionsLoaded = false;
     days = [];
+    histQS = '';
     histLoaded = null;
   }
 </script>

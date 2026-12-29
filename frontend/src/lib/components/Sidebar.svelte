@@ -158,7 +158,9 @@
           <div
             class="facet"
             class:active={filters.connections.has(c.id)}
-            title={connectionName(c) + ' — ' + platform(c.source).label}
+            title={c.unknown
+              ? 'The connections could not be loaded. Click to take this filter off.'
+              : connectionName(c) + ' — ' + platform(c.source).label}
             on:click={() => toggle('connections', c.id)}
             on:keydown={(e) => e.key === 'Enter' && toggle('connections', c.id)}
             role="button"
@@ -166,7 +168,7 @@
           >
             <span class="v">
               <i class="dot" style="background:{platform(c.source).color}"></i>{connectionName(c)}
-            </span><span class="c">{(c.events || 0).toLocaleString()}</span>
+            </span><span class="c">{c.unknown ? '' : (c.events || 0).toLocaleString()}</span>
           </div>
         {/each}
       </div>
