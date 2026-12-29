@@ -11,8 +11,7 @@ import (
 )
 
 // exportWriteTimeout bounds writing ONE event of an export to the client: it
-// is an idle timeout, renewed per line, so a slow line only has to keep
-// moving. The server has no global write timeout (media and uploads are
+// is renewed per line, so a slow export only has to keep finishing lines. The server has no global write timeout (media and uploads are
 // long), so without it a client that stops reading would hold the export open
 // for as long as it likes.
 const exportWriteTimeout = 2 * time.Minute
@@ -70,6 +69,10 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 	query, err := timelineQuery(r, false)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if r.Method == http.MethodHead { // the GET pattern matches HEAD: no body, so no walk
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		return
 	}
 	if !s.exports.enter(query.UserID) {
