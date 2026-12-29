@@ -3,8 +3,78 @@
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
+  import { api } from '#lib/api.js';
+  import { applyAnnotation, changed, noteProblem } from '#lib/annotations.js';
   export let event;
   const dispatch = createEventDispatcher();
+
+  // What the user adds: a star and a note. The form starts from the event
+  // each time another one is opened.
+  let favourite = false;
+  let note = '';
+  let saving = false;
+  let noteError = '';
+  // The form follows the event that is open, not every update of it:
+  // typing must survive a re-render of the page behind.
+  const shown = { id: '' };
+  function sync(ev) {
+    const id = ev ? ev.id : '';
+    if (id === shown.id) return;
+    shown.id = id;
+    favourite = !!ev?.favourite;
+    note = ev?.note || '';
+    noteError = '';
+  }
+  $: sync(event);
+  $: dirty = changed(event, favourite, note);
+
+  // send(ev, change) saves one part and puts the server's answer — the whole
+  // annotation, also what another tab changed meanwhile — on ev: the event
+  // that was open when it started, whatever is open when the answer comes.
+  async function send(ev, change) {
+    saving = true;
+    try {
+      const a = await api.annotate(ev.id, change);
+      applyAnnotation(ev, a);
+      dispatch('annotated', ev);
+      return a;
+    } catch (e) {
+      if (shown.id === ev.id) noteError = e.message;
+      return null;
+    } finally {
+      saving = false;
+    }
+  }
+
+  // The star sends the star and nothing else: the note on the server and
+  // the one being typed are not its business.
+  async function toggleStar() {
+    const ev = event;
+    const a = await send(ev, { favourite: !favourite });
+    if (a && shown.id === ev.id) favourite = !!a.favourite;
+  }
+
+  async function saveNote() {
+    noteError = noteProblem(note);
+    if (noteError) return;
+    const ev = event;
+    const a = await send(ev, { note });
+    if (a && shown.id === ev.id) {
+      note = a.note || '';
+      favourite = !!a.favourite;
+    }
+  }
+
+  // Closing with a note that was typed and not saved asks first.
+  function close() {
+    if (
+      dirty &&
+      (event?.note || '') !== note.trim() &&
+      !confirm('Discard the note you have not saved?')
+    )
+      return;
+    dispatch('close');
+  }
 
   $: cat = event?.category || 'other';
   $: p = platform(event?.source_id);
@@ -25,15 +95,26 @@
       : 'undated';
 </script>
 
-<svelte:window on:keydown={(e) => e.key === 'Escape' && event && dispatch('close')} />
+<svelte:window on:keydown={(e) => e.key === 'Escape' && event && close()} />
 
 {#if event}
-  <div class="backdrop" on:click|self={() => dispatch('close')} role="presentation">
+  <div class="backdrop" on:click|self={() => close()} role="presentation">
     <div class="card modal" style="--src:{p.color}">
       <div class="row" style="gap:8px">
         <span class="chip">{p.label}</span>
         <span class="badge cat-{cat}">{cat}</span>
         <span class="type">{event.type}</span>
+        <span style="flex:1"></span>
+        <button
+          class="starbtn"
+          class:on={favourite}
+          disabled={saving}
+          aria-pressed={favourite}
+          title={favourite ? 'Remove from your favourites' : 'Mark as a favourite'}
+          on:click={toggleStar}
+        >
+          {favourite ? '★' : '☆'} Favourite
+        </button>
       </div>
       <h2>{event.title || '(no title)'}</h2>
       <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
@@ -89,15 +170,54 @@
           {/if}
         </div>
       {/if}
+      <div class="mynote">
+        <label for="ev-note">Your note</label>
+        <textarea
+          id="ev-note"
+          rows="3"
+          bind:value={note}
+          disabled={saving}
+          placeholder="Only you see this. It is not part of the imported data."></textarea>
+        <div class="row" style="gap:8px">
+          <button class="primary" disabled={saving || !dirty} on:click={saveNote}>
+            Save the note
+          </button>
+          {#if noteError}<span class="err" style="margin:0">{noteError}</span>{/if}
+        </div>
+      </div>
       <pre>{JSON.stringify(meta, null, 2)}</pre>
       <div class="row" style="justify-content:flex-end">
-        <button on:click={() => dispatch('close')}>Close</button>
+        <button on:click={() => close()}>Close</button>
       </div>
     </div>
   </div>
 {/if}
 
 <style>
+  .starbtn {
+    font-size: 12px;
+    padding: 3px 10px;
+  }
+  .starbtn.on {
+    color: #f5c451;
+    border-color: #f5c451;
+  }
+  .mynote {
+    margin: 14px 0 10px;
+  }
+  .mynote label {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .mynote textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    font: inherit;
+    margin-bottom: 6px;
+  }
   .backdrop {
     position: fixed;
     inset: 0;

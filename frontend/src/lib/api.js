@@ -60,6 +60,11 @@ export const api = {
   revokeSession: (id) => jsonPost('/api/auth/sessions/revoke', { id }),
   // Ends every session of the account but this one: {revoked: n}.
   revokeOtherSessions: () => jsonPost('/api/auth/sessions/revoke-others', {}),
+  // Changes what the user added to an event: change is {favourite}, {note}
+  // or both, and what is left out stays as it is on the server. Answers what
+  // the event has then: {favourite, note, updated_at?}.
+  annotate: (id, change) =>
+    jsonPost('/api/events/' + encodeURIComponent(id) + '/annotation', change),
   signup: (email, password) => jsonPost('/api/auth/signup', { email, password }),
   // Password reset by email. The request is answered the same whether or
   // not an account has the address; the link in the mail carries `token`.

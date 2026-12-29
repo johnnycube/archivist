@@ -42,5 +42,20 @@ type StoredEvent struct {
 	// ImportJobID is the import that last wrote this event ("" = none, e.g. seed).
 	ImportJobID string
 	IngestedAt  time.Time
+	// Annotation is what the user added to the event. The timeline use
+	// cases fill it in; an EventRepository leaves it empty.
+	Annotation Annotation
 	Event
 }
+
+// Annotation is what a user adds to one of their events: a favourite mark
+// and a note. The zero value is "nothing added".
+type Annotation struct {
+	Favourite bool
+	Note      string
+	// UpdatedAt is when it was last changed (zero for none).
+	UpdatedAt time.Time
+}
+
+// Empty reports whether there is nothing to store.
+func (a Annotation) Empty() bool { return !a.Favourite && a.Note == "" }

@@ -764,6 +764,9 @@ func buildFilter(q app.Query) (string, []any, int) {
 	if !q.To.IsZero() {
 		add(" AND COALESCE(occurred_at, TIMESTAMPTZ '-infinity') <= $%d", q.To.UTC())
 	}
+	if q.Favourites {
+		where += favouriteFilter
+	}
 	if strings.TrimSpace(q.Search) != "" {
 		add(" AND search_vector @@ plainto_tsquery('simple', $%d)", q.Search)
 	}

@@ -72,6 +72,8 @@ type Query struct {
 	Categories []string
 	Types      []string
 	Search     string
+	// Favourites narrows to the events the user marked as favourite.
+	Favourites bool
 	From       time.Time
 	To         time.Time
 	Limit      int
@@ -819,6 +821,36 @@ type Mail struct {
 // is the adapter's configuration.
 type Mailer interface {
 	Send(ctx context.Context, m Mail) error
+}
+
+// AnnotationChange is what to change of an annotation: nil leaves that part
+// as it is.
+type AnnotationChange struct {
+	Favourite *bool
+	Note      *string
+}
+
+// Annotations is the port to what users add to their events (ADR 0025).
+// Both methods are scoped by userID: an event of another user is unknown.
+//
+//   - Annotate applies change to the annotation of the event with that id
+//     and returns what the event has afterwards; false when the user has no
+//     such event. A part the change leaves nil keeps its stored value, and
+//     the merge is atomic: a change of the mark and a change of the note
+//     that meet lose nothing of each other. When nothing is left
+//     (Annotation.Empty) the row is removed and the answer is the zero
+//     Annotation; otherwise its UpdatedAt is now. An annotation belongs to its event: an
+//     import that updates the event keeps it, and whatever deletes the
+//     event (DeleteByImport, SweepImport, the user's deletion) deletes it.
+//   - Annotations returns the annotations of those of eventIDs that have
+//     one, by event id; ids that are unknown, malformed or another user's
+//     are left out. The map is never nil.
+//
+// Query.Favourites is the same data seen from the EventRepository; a store
+// implements both ports on one type.
+type Annotations interface {
+	Annotate(ctx context.Context, userID, eventID string, change AnnotationChange, now time.Time) (domain.Annotation, bool, error)
+	Annotations(ctx context.Context, userID string, eventIDs []string) (map[string]domain.Annotation, error)
 }
 
 // ErrPasskeyExists and ErrTooManyPasskeys are Passkeys.Add's refusals.

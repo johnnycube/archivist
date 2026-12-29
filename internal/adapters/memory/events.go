@@ -22,12 +22,17 @@ type Events struct {
 	mu     sync.RWMutex
 	byUser map[string]map[string]domain.StoredEvent
 	runs   map[string]string // event id → the import run that last wrote it
-	clock  func() time.Time
+	// notes are the annotations, by event id.
+	notes map[string]domain.Annotation
+	clock func() time.Time
 }
 
 // NewEvents returns an empty in-memory event repository.
 func NewEvents() *Events {
-	return &Events{byUser: map[string]map[string]domain.StoredEvent{}, runs: map[string]string{}, clock: time.Now}
+	return &Events{
+		byUser: map[string]map[string]domain.StoredEvent{}, runs: map[string]string{},
+		notes: map[string]domain.Annotation{}, clock: time.Now,
+	}
 }
 
 var _ app.EventRepository = (*Events)(nil)
@@ -72,6 +77,7 @@ func (m *Events) SweepImport(_ context.Context, userID string, run app.ImportRun
 		if se.ImportJobID == run.JobID && m.runs[id] != run.RunID {
 			delete(m.byUser[userID], id)
 			delete(m.runs, id)
+			delete(m.notes, id) // an annotation goes with its event
 			deleted++
 		}
 	}
@@ -86,6 +92,7 @@ func (m *Events) DeleteByImport(_ context.Context, userID, importJobID string) (
 		if importJobID != "" && se.ImportJobID == importJobID {
 			delete(m.byUser[userID], id)
 			delete(m.runs, id)
+			delete(m.notes, id) // an annotation goes with its event
 			deleted++
 		}
 	}
@@ -131,7 +138,7 @@ func (m *Events) histogram(q app.Query, key func(domain.StoredEvent) string) []a
 	loc := q.Zone()
 	byDay := map[string]map[string]int{}
 	for _, se := range m.byUser[q.UserID] {
-		if se.OccurredAt.IsZero() || !matches(se, q) {
+		if se.OccurredAt.IsZero() || !matches(se, q) || (q.Favourites && !m.favourite(se)) {
 			continue
 		}
 		day := app.LocalDay(se.OccurredAt, loc)
@@ -187,7 +194,7 @@ func (m *Events) Timeline(_ context.Context, q app.Query) (app.Page, error) {
 func (m *Events) filtered(q app.Query) (after []domain.StoredEvent, total int, facets app.Facets, err error) {
 	var matched []domain.StoredEvent
 	for _, se := range m.byUser[q.UserID] {
-		if matches(se, q) {
+		if matches(se, q) && (!q.Favourites || m.favourite(se)) {
 			matched = append(matched, se)
 		}
 	}
@@ -385,6 +392,7 @@ func (m *Events) deleteUser(userID string) {
 	defer m.mu.Unlock()
 	for id := range m.byUser[userID] {
 		delete(m.runs, id)
+		delete(m.notes, id) // an annotation goes with its event
 	}
 	delete(m.byUser, userID)
 }

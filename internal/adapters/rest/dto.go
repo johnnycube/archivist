@@ -145,6 +145,11 @@ type eventDTO struct {
 	Media            []mediaDTO  `json:"media,omitempty"`
 
 	Metadata map[string]any `json:"metadata,omitempty"`
+
+	// What the user added (POST /api/events/{id}/annotation); absent when
+	// nothing was.
+	Favourite bool   `json:"favourite,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 func toEventDTO(e domain.StoredEvent) eventDTO {
@@ -153,7 +158,7 @@ func toEventDTO(e domain.StoredEvent) eventDTO {
 		SourceID: e.SourceID, ExternalID: e.ExternalID, Type: e.Type, Category: string(e.Category),
 		OccurredAt: e.OccurredAt, Actor: e.Actor, Title: e.Title, Body: e.Body,
 		ThreadExternalID: e.ThreadExternalID, ParentExternalID: e.ParentExternalID,
-		Metadata: e.Metadata,
+		Metadata: e.Metadata, Favourite: e.Annotation.Favourite, Note: e.Annotation.Note,
 	}
 	for _, t := range e.Targets {
 		out.Targets = append(out.Targets, targetDTO{

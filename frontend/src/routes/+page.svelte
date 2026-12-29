@@ -35,7 +35,8 @@
     q: '',
     from: '',
     to: '',
-    hideConsumption: false
+    hideConsumption: false,
+    favourites: false
   });
 
   let filters = emptyFilters();
@@ -170,7 +171,8 @@
       q: p.get('q') || '',
       from: ISO.test(from) ? from : '',
       to: ISO.test(to) ? to : '',
-      hideConsumption: listParam(p.get('hide')).has('consumption')
+      hideConsumption: listParam(p.get('hide')).has('consumption'),
+      favourites: p.get('favourite') === '1'
     };
   }
 
@@ -184,6 +186,7 @@
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.hideConsumption) p.set('hide', 'consumption');
+    if (filters.favourites) p.set('favourite', '1');
     return p.toString();
   }
 
@@ -281,6 +284,7 @@
     if (cats.length) p.set('category', cats.join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
+    if (filters.favourites) p.set('favourite', '1');
     return p;
   }
 
@@ -504,7 +508,17 @@
     </main>
   </div>
 
-  <EventModal event={selected} on:close={() => (selected = null)} />
+  <EventModal
+    event={selected}
+    on:close={() => (selected = null)}
+    on:annotated={(e) => {
+      // The same objects the list holds: show the change on the card too.
+      selected = selected;
+      items = items;
+      // A star taken away under "Favourites only": the list is another one.
+      if (filters.favourites && !e.detail.favourite) reload();
+    }}
+  />
 {/if}
 
 <style>

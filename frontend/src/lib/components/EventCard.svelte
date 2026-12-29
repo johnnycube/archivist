@@ -49,9 +49,11 @@
       {#if time}<span class="mono">{time}</span>{/if}
       <span class="mono dim">{event.type}</span>
       <span class="grow"></span>
+      {#if event.favourite}<span class="star" title="Favourite" aria-label="Favourite">★</span>{/if}
       <span class="badge cat-{cat}">{cat}</span>
     </div>
     {#if event.title}<div class="title">{event.title}</div>{/if}
+    {#if event.note}<div class="note" title="Your note">✎ {event.note}</div>{/if}
     {#if event.body}<div class="body">{event.body}</div>{/if}
     {#if tgt}
       <div class="tgt">
@@ -97,6 +99,25 @@
 </div>
 
 <style>
+  .star {
+    color: #f5c451;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .note {
+    margin-top: 4px;
+    padding: 4px 8px;
+    border-left: 2px solid #f5c451;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .ev {
     display: flex;
     align-items: flex-start;

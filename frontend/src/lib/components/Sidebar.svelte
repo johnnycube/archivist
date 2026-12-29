@@ -4,7 +4,7 @@
   import { connectionChoices, connectionName } from '#lib/connections.js';
 
   export let facets = { sources: [], categories: [], types: [] };
-  export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption}
+  export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption, favourites}
   // The account's connections ([{id, source, label, events}]); offered as a
   // filter where a source has more than one.
   export let connections = [];
@@ -104,6 +104,15 @@
       <span>Group repetitive events</span>
     </label>
     <div class="hint">Runs of plays, watches and other repeats fold into one card.</div>
+    <label class="check">
+      <input
+        type="checkbox"
+        bind:checked={filters.favourites}
+        on:change={() => dispatch('change')}
+      />
+      <span>Favourites only</span>
+    </label>
+    <div class="hint">Events you marked with a star. Open an event to mark it or add a note.</div>
     <button
       class="chip"
       class:on={filters.hideConsumption}

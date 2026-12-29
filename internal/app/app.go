@@ -26,11 +26,14 @@ type App struct {
 
 // Deps bundles the driven ports needed to construct the App.
 type Deps struct {
-	Events   EventRepository
-	Users    Users
-	Accounts Accounts
-	Hasher   PasswordHasher
-	Sessions Sessions
+	Events EventRepository
+	// Annotations is what users add to their events (optional). When nil,
+	// Events is used if it implements the port too — the stores do.
+	Annotations Annotations
+	Users       Users
+	Accounts    Accounts
+	Hasher      PasswordHasher
+	Sessions    Sessions
 	// Attempts backs the login throttle (optional; nil = LogInGuarded does not
 	// throttle).
 	Attempts AttemptLimiter
@@ -102,10 +105,13 @@ func New(d Deps) *App {
 		Staging: d.Staging, Limits: d.Limits, Clock: clock, Gate: gate,
 	}
 	return &App{
-		Auth:     auth,
-		Import:   imports,
-		Admin:    AdminService{Auth: auth, Import: imports},
-		Timeline: TimelineService{Events: d.Events, Accounts: d.Accounts, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs},
+		Auth:   auth,
+		Import: imports,
+		Admin:  AdminService{Auth: auth, Import: imports},
+		Timeline: TimelineService{
+			Events: d.Events, Annotations: annotationsOf(d), Clock: clock,
+			Accounts: d.Accounts, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs,
+		},
 		Worker: Worker{
 			Jobs: d.Jobs, Catalog: d.Catalog, Engine: d.Engine,
 			Events: d.Events, Accounts: d.Accounts, Blobs: d.Blobs,
@@ -121,4 +127,16 @@ func clockOrNow(clock func() time.Time) time.Time {
 		return clock()
 	}
 	return time.Now()
+}
+
+// annotationsOf is the Annotations port of d: the one given, else the event
+// repository when it is one, else none.
+func annotationsOf(d Deps) Annotations {
+	if d.Annotations != nil {
+		return d.Annotations
+	}
+	if a, ok := d.Events.(Annotations); ok {
+		return a
+	}
+	return nil
 }
