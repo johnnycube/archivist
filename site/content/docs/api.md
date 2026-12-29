@@ -64,7 +64,7 @@ not send the cookie over HTTP.
 | `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`, `two_factor_enabled`, `two_factor_disabled`, `two_factor_reset`, `recovery_code_used`, `recovery_codes_replaced`), `detail` (a provider's id), `ip`, `client` |
 | `GET /api/auth/two-factor` | the two-factor login of your account: `available`, `enabled`, `enabled_at`, `recovery_codes` (how many are unused) |
 | `POST /api/auth/two-factor/setup` | `{"password"}`, starts the setup and answers `secret` and `uri` (`otpauth://`) for the authenticator app, once; `409` if it is already on |
-| `POST /api/auth/two-factor/enable` | `{"code"}`, switches it on with a first code of the app and answers `recovery_codes`, once; `403` with `code: second_factor_invalid` for a wrong code |
+| `POST /api/auth/two-factor/enable` | `{"code"}`, switches it on with a first code of the app and answers `recovery_codes`, once; `403` with `code: second_factor_invalid` for a wrong code, `409` without a setup or after its 15 minutes, `429` with `Retry-After` after too many wrong codes |
 | `POST /api/auth/two-factor/cancel` | drops a setup that was started and not completed (it also ends by itself after 15 minutes) |
 | `POST /api/auth/two-factor/disable` | `{"password"}`, switches it off |
 | `POST /api/auth/two-factor/recovery-codes` | `{"password"}`, answers new `recovery_codes`; the old ones stop working |

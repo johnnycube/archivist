@@ -312,7 +312,10 @@ func (a AuthService) TwoFactorEnable(ctx context.Context, userID, code string) (
 	}
 	if age := clockOrNow(a.Clock).Sub(st.Since); age > TwoFactorSetupWindow || age < 0 {
 		// Left unfinished: gone, and to be started again with the password.
-		return nil, errors.Join(ErrSecondFactorOff, a.SecondFactors.Abandon(ctx, userID))
+		if err := a.SecondFactors.Abandon(ctx, userID); err != nil {
+			a.log().Warn("expired two-factor setup not removed", "user", userID, "err", err)
+		}
+		return nil, ErrSecondFactorOff
 	}
 	code = normalizeCode(code)
 	var step int64

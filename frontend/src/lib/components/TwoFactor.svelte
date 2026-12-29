@@ -49,6 +49,8 @@
       await fn();
     } catch (e) {
       err = e.message;
+      // The setup is gone on the server (it took too long): back to the start.
+      if (setup && /no setup in progress/.test(e.message)) setup = null;
     } finally {
       busy = false;
       await load();
@@ -88,11 +90,18 @@
     });
 
   // The pending secret goes on the server too; if that fails it expires there.
-  function cancel() {
+  async function cancel() {
     setup = null;
     code = '';
     err = '';
-    api.twoFactorCancel().catch(() => {});
+    busy = true; // no new setup before this one is gone
+    try {
+      await api.twoFactorCancel();
+    } catch {
+      /* it expires by itself */
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
