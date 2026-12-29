@@ -24,6 +24,8 @@ Each run writes a directory of its own, named after the time in UTC, with `db.du
 `s3.tgz` if the [store of the Compose file](/docs/storage/#start-an-object-store-with-compose) is in use, and
 `SHA256SUMS`. The script reads the dump and the archives back before it reports success, starts the server again
 whatever happens, and removes a backup that did not complete. The server is stopped for as long as the copying takes.
+If something starts the server during that time, for example a deployment, the script fails, because the files and
+the database may then not fit together. It also fails if it cannot start the server again.
 
 `BACKUP_KEEP=7` in `.env` or in the environment keeps the newest seven backups in the directory and removes older ones.
 The script does not encrypt, does not copy anything off the machine and does not back up a bucket that is elsewhere.

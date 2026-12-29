@@ -37,6 +37,7 @@
 #                      Its first word is also the engine that inspects and
 #                      runs containers, so a stand-alone docker-compose does not
 set -euo pipefail
+shopt -s inherit_errexit
 umask 077
 
 # The target is the caller's path: make it absolute before leaving their
@@ -50,13 +51,22 @@ cd "$root"
 
 [ -f docker-compose.yml ] || { echo "backup: run from the checkout that holds docker-compose.yml" >&2; exit 1; }
 
-# .env next to docker-compose.yml: compose reads it, so does this script.
+# .env next to docker-compose.yml: compose reads it, so does this script. What
+# the caller set in the environment wins over the file, as it does for compose.
+settings=(BACKUP_KEEP COMPOSE COMPOSE_FILE ARCHIVIST_COMPOSE_OVERLAYS)
+declare -A given=()
+for name in "${settings[@]}"; do
+  if [ -n "${!name+set}" ]; then given[$name]="${!name}"; fi
+done
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091 # operator-provided, not part of the repository
   . ./.env
   set +a
 fi
+for name in "${!given[@]}"; do
+  export "$name=${given[$name]}"
+done
 
 keep="${BACKUP_KEEP:-}"
 if [ -n "$keep" ]; then
@@ -80,55 +90,80 @@ if "${compose[@]}" config --services 2>/dev/null | grep -qx s3; then s3=1; fi
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
-running() { [ -n "$("${compose[@]}" ps -q --status running "$1" 2>/dev/null)" ]; }
-
-# active SERVICE: its container is doing or may do something (running,
-# restarting, paused) — anything but created, exited or dead.
-active() {
-  local id state
-  id="$("${compose[@]}" ps -aq "$1" 2>/dev/null | head -1)"
-  [ -n "$id" ] || return 1
-  state="$("$engine" inspect --format '{{.State.Status}}' "$id")"
-  case "$state" in created | exited | dead) return 1 ;; esac
+# service_id SERVICE: the id of the service's own container, running or not
+# — not of a one-off `compose run` container, which `ps` lists as well.
+# Empty when there is none (or it cannot be told: the callers refuse then).
+service_id() {
+  local id
+  for id in $("${compose[@]}" ps -aq "$1"); do
+    if [ "$("$engine" inspect --format '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$id")" = False ]; then
+      printf '%s\n' "$id"
+      return 0
+    fi
+  done
 }
 
-# archive_volume SERVICE FILE: tar the /data of SERVICE's container (stopped,
-# or it would change underneath) into FILE, with the app's image — the object
-# store's own image has no tar — and check that the archive reads to its end.
+# active ID: the container is doing or may do something (running, restarting,
+# paused) — anything but created, exited or dead. A state that cannot be read
+# ends the run: guessing "stopped" would archive a volume in use.
+active() {
+  local state
+  state="$("$engine" inspect --format '{{.State.Status}}' "$1")" || state=""
+  case "$state" in
+    created | exited | dead) return 1 ;;
+    '') echo "backup: cannot read the state of container $1" >&2; exit 1 ;;
+  esac
+}
+
+# archive_volume ID FILE: tar the /data of the (stopped) container ID into
+# FILE with the app's image — the object store's own image has no tar — and
+# check that the archive reads to its end. The helper reads the volume as
+# root, so it gets it read-only and no network.
 archive_volume() {
-  local id
-  id="$("${compose[@]}" ps -aq "$1" | head -1)"
-  [ -n "$id" ] || { echo "backup: the $1 service has no container; start the installation once first" >&2; exit 1; }
-  "$engine" run --rm --user 0 --volumes-from "$id" --entrypoint tar "$app_image" czf - -C /data . >"$2"
+  "$engine" run --rm --user 0 --network none --volumes-from "$1:ro" --entrypoint tar "$app_image" czf - -C /data . >"$2"
   tar tzf "$2" >/dev/null
 }
 
-app_id="$("${compose[@]}" ps -aq app | head -1)"
+app_id="$(service_id app)"
 [ -n "$app_id" ] || { echo "backup: the app service has no container; start the installation first (docker compose up -d)" >&2; exit 1; }
 app_image="$("$engine" inspect --format '{{.Image}}' "$app_id")"
+db_id="$(service_id db)"
+s3_id=""
+if [ "$s3" = 1 ]; then
+  s3_id="$(service_id s3)"
+  [ -n "$s3_id" ] || { echo "backup: the s3 service has no container; start the installation once with the overlay" >&2; exit 1; }
+fi
 
 # Where the app keeps its files. In the compose project's own store: that
 # volume must be in the backup, so the compose files have to know the service.
 # In a bucket elsewhere: this script cannot reach it.
 s3_endpoint="$("$engine" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_id" | sed -n 's/^BLOB_S3_ENDPOINT=//p' | head -1)"
 external_bucket=0
-if [ -n "$s3_endpoint" ] && [ "$s3" = 0 ]; then
-  case "$s3_endpoint" in
-    http://s3:* | http://s3 | http://s3/*)
+case "$s3_endpoint" in
+  '') ;;
+  http://s3:* | http://s3 | http://s3/*)
+    if [ "$s3" = 0 ]; then
       echo "backup: the server stores its files in the compose project's object store (BLOB_S3_ENDPOINT=$s3_endpoint)," >&2
       echo "        but the compose files this script was given have no service s3. Set COMPOSE_FILE or" >&2
       echo "        ARCHIVIST_COMPOSE_OVERLAYS=deploy/compose.s3.yml in .env, as the installation was started." >&2
       exit 1
-      ;;
-    *) external_bucket=1 ;;
-  esac
-fi
+    fi
+    ;;
+  *) external_bucket=1 ;;
+esac
 
-running db || { echo "backup: the db service is not running; start the installation first (docker compose up -d)" >&2; exit 1; }
+if [ -z "$db_id" ] || [ "$("$engine" inspect --format '{{.State.Status}}' "$db_id")" != running ]; then
+  echo "backup: the db service is not running; start the installation first (docker compose up -d)" >&2
+  exit 1
+fi
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$target"
 target="$(cd "$target" && pwd -P)" # the directory itself, should the path be a link to it
+# One backup at a time per target: a second run would find the server stopped,
+# leave it so, and have it started under its archive by the first one's end.
+exec 9>"$target/.lock"
+flock -n 9 || { echo "backup: another backup into $target is running" >&2; exit 1; }
 dir="$target/$stamp"
 mkdir "$dir" # fails if it exists: never write into an earlier backup
 
@@ -139,8 +174,15 @@ s3_was_running=0
 done_ok=0
 finish() {
   status=$?
-  if [ "$s3_was_running" = 1 ]; then "${compose[@]}" start s3 >/dev/null || echo "backup: could not start s3 again" >&2; fi
-  if [ "$app_was_running" = 1 ]; then "${compose[@]}" start app >/dev/null || echo "backup: could not start app again" >&2; fi
+  # A server that stays down is a failure of the run, whatever the backup became.
+  if [ "$s3_was_running" = 1 ] && ! "${compose[@]}" start s3 >/dev/null; then
+    echo "backup: could NOT start s3 again" >&2
+    [ "$status" != 0 ] || status=1
+  fi
+  if [ "$app_was_running" = 1 ] && ! "${compose[@]}" start app >/dev/null; then
+    echo "backup: could NOT start the server (app) again" >&2
+    [ "$status" != 0 ] || status=1
+  fi
   if [ "$done_ok" != 1 ]; then
     rm -rf -- "$dir"
     echo "backup: failed; nothing was kept in $dir" >&2
@@ -149,7 +191,7 @@ finish() {
 }
 trap finish EXIT
 
-if active app; then
+if active "$app_id"; then
   app_was_running=1
   log "stopping the server"
   "${compose[@]}" stop app >/dev/null
@@ -162,18 +204,25 @@ log "dumping the database"
 "${compose[@]}" exec -T db pg_restore -f /dev/null <"$dir/db.dump"
 
 log "archiving the data volume"
-archive_volume app "$dir/data.tgz"
+archive_volume "$app_id" "$dir/data.tgz"
 
 if [ "$s3" = 1 ]; then
   log "archiving the object store's volume"
-  if active s3; then
+  if active "$s3_id"; then
     s3_was_running=1
     "${compose[@]}" stop s3 >/dev/null
   fi
-  archive_volume s3 "$dir/s3.tgz"
+  archive_volume "$s3_id" "$dir/s3.tgz"
 fi
 
 if [ -f .env ]; then cp .env "$dir/env"; fi
+
+# Whatever started the server meanwhile (a deploy, a restart policy, a person)
+# wrote after the dump: the files and the database may no longer fit.
+if active "$app_id" || { [ -n "$s3_id" ] && active "$s3_id"; }; then
+  echo "backup: the server or the object store was started while the backup ran; the backup is not consistent" >&2
+  exit 1
+fi
 
 (cd "$dir" && sha256sum -- * >SHA256SUMS)
 done_ok=1
@@ -183,8 +232,15 @@ if [ "$external_bucket" = 1 ]; then
 fi
 
 if [ -n "$keep" ]; then
-  # Only directories this script names (a UTC timestamp), oldest first.
-  mapfile -t old < <(find "$target" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z' | sort | head -n -"$keep")
+  # Only directories this script names (a UTC timestamp) and completed (they
+  # hold SHA256SUMS), oldest first: a leftover of a killed run neither counts
+  # as a backup nor is it removed here.
+  whole=()
+  while IFS= read -r d; do
+    if [ -f "$d/SHA256SUMS" ]; then whole+=("$d"); fi
+  done < <(find "$target" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z' | sort)
+  old=()
+  if [ "${#whole[@]}" -gt "$keep" ]; then old=("${whole[@]:0:${#whole[@]}-keep}"); fi
   for d in "${old[@]}"; do
     log "removing old backup $d"
     rm -rf -- "$d"
