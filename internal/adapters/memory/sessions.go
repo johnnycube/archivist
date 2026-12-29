@@ -1,7 +1,9 @@
 package memory
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +24,8 @@ type Sessions struct {
 
 type session struct {
 	userID   string
+	client   string
+	created  time.Time
 	authAt   time.Time
 	expires  time.Time
 	lastSeen time.Time
@@ -65,7 +69,7 @@ func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previou
 	if prev, ok := s.m[previousHash]; ok && prev.userID == userID {
 		delete(s.m, previousHash)
 	}
-	s.m[tokenHash] = session{userID: userID, authAt: authAt, expires: now.Add(s.ttl), lastSeen: now}
+	s.m[tokenHash] = session{userID: userID, created: now, authAt: authAt, expires: now.Add(s.ttl), lastSeen: now}
 	return nil
 }
 
@@ -143,4 +147,64 @@ func (s *Sessions) deleteUser(userID string) {
 			delete(s.m, h)
 		}
 	}
+}
+
+// List returns the user's live sessions, most recently used first (see
+// app.Sessions).
+func (s *Sessions) List(_ context.Context, userID string, now time.Time) ([]app.SessionInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []app.SessionInfo
+	for h, sess := range s.m {
+		if sess.userID == userID && s.live(sess, now) {
+			out = append(out, app.SessionInfo{TokenHash: h, Client: sess.client, CreatedAt: sess.created, LastSeenAt: sess.lastSeen})
+		}
+	}
+	slices.SortFunc(out, func(a, b app.SessionInfo) int {
+		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.TokenHash, b.TokenHash))
+	})
+	if len(out) > app.SessionListMax {
+		out = out[:app.SessionListMax]
+	}
+	return out, nil
+}
+
+// SetClient labels a session (see app.Sessions).
+func (s *Sessions) SetClient(_ context.Context, tokenHash, client string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.m[tokenHash]; ok {
+		sess.client = client
+		s.m[tokenHash] = sess
+	}
+	return nil
+}
+
+// RevokeOwned revokes the session if it is the user's (see app.Sessions).
+func (s *Sessions) RevokeOwned(_ context.Context, userID, tokenHash string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || sess.userID != userID {
+		return false, nil
+	}
+	delete(s.m, tokenHash)
+	return true, nil
+}
+
+// RevokeOthers revokes the user's sessions except keepHash (see app.Sessions).
+func (s *Sessions) RevokeOthers(_ context.Context, userID, keepHash string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kept, ok := s.m[keepHash]; !ok || kept.userID != userID {
+		return 0, nil
+	}
+	n := 0
+	for h, sess := range s.m {
+		if sess.userID == userID && h != keepHash {
+			delete(s.m, h)
+			n++
+		}
+	}
+	return n, nil
 }

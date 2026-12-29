@@ -127,6 +127,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/auth/oidc/{id}/link", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleOIDCLinkStart)))
 	mux.Handle("GET /api/auth/logins", s.requireUser(s.handleLogins))
 	mux.Handle("POST /api/auth/logins/unlink", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleLoginUnlink)))
+	mux.Handle("GET /api/auth/sessions", s.requireUser(s.handleSessions))
+	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevoke)))
+	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevokeOthers)))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 
@@ -225,7 +228,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, toUserDTO(u, nil))
 }
 
@@ -263,7 +266,7 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// All old sessions are revoked; keep this one alive with the fresh token.
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -686,8 +689,14 @@ func (s *Server) sessionCookie(name, value string, maxAge int) *http.Cookie {
 	}
 }
 
-// setSession writes the session cookie.
-func (s *Server) setSession(w http.ResponseWriter, token string) {
+// setSession writes the session cookie of a session just issued and labels
+// that session with the browser's User-Agent, so its owner can tell it from
+// their others (GET /api/auth/sessions). A label that cannot be stored costs
+// the login nothing.
+func (s *Server) setSession(w http.ResponseWriter, r *http.Request, token string) {
+	if err := s.App.Auth.LabelSession(r.Context(), token, r.UserAgent()); err != nil {
+		s.logger().Warn("session label not stored", "err", err)
+	}
 	http.SetCookie(w, s.sessionCookie(s.cookieName(), token, s.MaxAge))
 }
 
@@ -714,7 +723,7 @@ func (s *Server) revokeSessions(r *http.Request, keep string) {
 // shared browser the previous user's token must not stay valid.
 func (s *Server) replaceSession(w http.ResponseWriter, r *http.Request, token string) {
 	s.revokeSessions(r, token)
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 }
 
 func (s *Server) requireUser(next http.HandlerFunc) http.Handler {

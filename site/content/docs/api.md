@@ -60,6 +60,9 @@ not send the cookie over HTTP.
 | `GET /api/auth/me` | who is logged in |
 | `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
+| `GET /api/auth/sessions` | where your account is signed in: `id`, `client` (the browser's User-Agent at login), `created_at`, `last_seen_at`, `current` |
+| `POST /api/auth/sessions/revoke` | `{"id"}`, ends one of these sessions; 404 if it is already gone |
+| `POST /api/auth/sessions/revoke-others` | ends all of them except the one that asks; answers `{"revoked": n}` |
 | `GET /api/auth/logins` | the logins of identity providers that are linked to your account |
 | `POST /api/auth/logins/unlink` | `{"provider", "subject", "password"}`, removes one of them and ends the other logins |
 | `GET /api/auth/options` | whether sign-up is open, and the identity providers; no login needed |

@@ -240,7 +240,7 @@ func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 	if removed { // only then is the provider a name of ours, not the client's text
 		s.logger().Info("oidc identity unlinked", "provider", req.Provider, "user", uid)
 	}
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -272,7 +272,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger().Info("oidc login", "provider", id, "user", u.ID)
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

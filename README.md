@@ -216,6 +216,9 @@ POST   /api/auth/delete     {password}         delete the account and all its da
 GET    /api/auth/logins                        the account's linked logins           (auth)
 POST   /api/auth/logins/unlink {provider,subject,password}
                                                remove one, revoke other sessions     (auth)
+GET    /api/auth/sessions                      where the account is signed in        (auth)
+POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
+POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)
 GET    /api/auth/oidc                          configured identity providers
 GET    /api/auth/oidc/{id}/start[?fresh=1]     log in through a provider (browser navigation;
                                                fresh=1 asks it to authenticate anew)

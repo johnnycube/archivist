@@ -151,3 +151,65 @@ func (s *Sessions) RevokeUser(ctx context.Context, userID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
 	return err
 }
+
+// List returns the user's live sessions under Lookup's liveness rule.
+func (s *Sessions) List(ctx context.Context, userID string, now time.Time) ([]app.SessionInfo, error) {
+	if !isUUID(userID) {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT token_hash, client, created_at, last_seen_at FROM sessions
+WHERE user_id = $1 AND expires_at > $2 AND last_seen_at > $3
+ORDER BY last_seen_at DESC, created_at DESC, token_hash LIMIT $4`,
+		userID, now.UTC(), s.idleCutoff(now), app.SessionListMax)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	var out []app.SessionInfo
+	for rows.Next() {
+		var i app.SessionInfo
+		if err := rows.Scan(&i.TokenHash, &i.Client, &i.CreatedAt, &i.LastSeenAt); err != nil {
+			return nil, err
+		}
+		i.CreatedAt, i.LastSeenAt = i.CreatedAt.UTC(), i.LastSeenAt.UTC()
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
+// SetClient labels a session; an unknown hash updates nothing.
+func (s *Sessions) SetClient(ctx context.Context, tokenHash, client string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET client = $2 WHERE token_hash = $1`, tokenHash, client)
+	return err
+}
+
+// RevokeOwned deletes the session only where it is the user's.
+func (s *Sessions) RevokeOwned(ctx context.Context, userID, tokenHash string) (bool, error) {
+	if !isUUID(userID) {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = $1 AND user_id = $2`, tokenHash, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// RevokeOthers deletes the user's sessions except keepHash, and only while
+// keepHash is a session of that user as this statement sees it (two of them
+// running concurrently do not see each other's deletions).
+func (s *Sessions) RevokeOthers(ctx context.Context, userID, keepHash string) (int, error) {
+	if !isUUID(userID) {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2
+  AND EXISTS (SELECT 1 FROM sessions k WHERE k.token_hash = $2 AND k.user_id = $1)`, userID, keepHash)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}

@@ -30,8 +30,8 @@ source is implemented as its own isolated **provider package**.
 | Data model | `users`, `accounts` (unique per user/source/label), `events`, `event_targets`, `media`, `import_jobs`, `sessions`, `auth_failures`; threading via `thread_external_id` / `parent_external_id` | `raw_records`, `import_bundles`, `sync_runs`, `threads`, `tags`, `event_tags`, `encryption_keys`, `secrets`: created by migration 0001, never used, dropped again by 0006 (wherever they were empty); `EVENT_PARTICIPANT` never existed |
 | Reprocessing | Re-run providers over the write-once original ZIP | Re-normalizing from stored raw records |
 | Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, per-day histogram, PostgreSQL full-text search (`simple` config), media streaming | Meilisearch/Typesense, facets on connection/participants/tags/targets, thread and cross-source "activity" views |
-| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0026, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
-| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)) | MFA/TOTP, WebAuthn, password reset by email, breached-password check |
+| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0027, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
+| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, a user's own sessions listed and ended one by one or all others at once (`/api/auth/sessions`), login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)) | MFA/TOTP, WebAuthn, password reset by email, breached-password check |
 | Secrets | Nothing to protect yet: no API keys or OAuth tokens are stored | Envelope encryption (§9) |
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
@@ -474,7 +474,8 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > 0023 media under content keys (ADR 0017) · 0024 per-user search index
 > (optional `btree_gin`, ADR 0018) · 0025 `import_jobs.media_by_path` (jobs
 > that existed before 0025 release their path-keyed copies) · 0026
-> `sessions.authenticated_at` and the pending link attempt (ADR 0019).
+> `sessions.authenticated_at` and the pending link attempt (ADR 0019) · 0027
+> `sessions.client` (the browser's name for the session list).
 
 ```mermaid
 erDiagram
@@ -877,7 +878,7 @@ archivist/
                        #   src/lib/exportGuides.js drives /help/exports, the
                        #   footer, the import-form hints and docs/exports.md
                        #   (scripts/gen-export-docs.mjs, `make export-docs`)
-  migrations/          # goose SQL, 0001–0026 (§6)
+  migrations/          # goose SQL, 0001–0027 (§6)
   docs/                # platforms.md, exports.md (generated), reddit.md
   Dockerfile  docker-compose.yml  Makefile
 ```

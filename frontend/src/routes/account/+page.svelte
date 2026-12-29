@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
+  import { describeClient } from '#lib/client.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
 
@@ -20,6 +21,12 @@
   let linkMsg = '';
   let linkErr = '';
   let linkBusy = '';
+
+  let sessions = [];
+  let sessFailed = false;
+  let sessMsg = '';
+  let sessErr = '';
+  let sessBusy = '';
 
   // Set when the server wants a fresh login before a sensitive change: an
   // account without a password confirms by logging in through its provider
@@ -58,7 +65,7 @@
     } catch {
       providers = [];
     }
-    if (user) await loadLogins();
+    if (user) await Promise.all([loadLogins(), loadSessions()]);
     if (linked) {
       const p = providers.find((x) => x.id === linked);
       linkMsg = 'Linked ' + (p ? p.name : linked) + '. You can now log in through it.';
@@ -75,13 +82,60 @@
     }
   }
 
+  async function loadSessions() {
+    try {
+      sessions = (await api.sessions()).sessions || [];
+      sessFailed = false;
+    } catch {
+      sessions = [];
+      sessFailed = true;
+    }
+  }
+
   async function authed() {
     try {
       user = await api.me();
     } catch {
       user = null;
     }
-    if (user) await loadLogins();
+    if (user) await Promise.all([loadLogins(), loadSessions()]);
+  }
+
+  const when = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  async function revokeSession(s) {
+    sessMsg = '';
+    sessErr = '';
+    sessBusy = s.id;
+    try {
+      await api.revokeSession(s.id);
+      sessMsg = 'Signed out ' + describeClient(s.client) + '.';
+    } catch (e) {
+      // Already gone is what was wanted; the reloaded list shows it.
+      if (!/no such session/.test(e.message)) sessErr = e.message;
+    } finally {
+      sessBusy = '';
+      await loadSessions();
+    }
+  }
+
+  async function revokeOtherSessions() {
+    sessMsg = '';
+    sessErr = '';
+    sessBusy = 'others';
+    try {
+      const { revoked } = await api.revokeOtherSessions();
+      sessMsg =
+        revoked === 1 ? 'Signed out one other session.' : `Signed out ${revoked} other sessions.`;
+    } catch (e) {
+      sessErr = e.message;
+    } finally {
+      sessBusy = '';
+      await loadSessions();
+    }
   }
 
   // The message for a failed sensitive change; it also raises the "log in
@@ -144,6 +198,7 @@
     try {
       await api.changePassword(cur, next);
       pwMsg = 'Password changed. Other devices were signed out.';
+      await loadSessions();
       cur = next = next2 = '';
       user = { ...user, has_password: true };
     } catch (e) {
@@ -280,6 +335,39 @@
         {#if linkErr}<div class="err">{linkErr}</div>{/if}
       </div>
     {/if}
+
+    <div class="card">
+      <h3>Sessions</h3>
+      <p class="muted note">
+        Where this account is signed in. Sign out any you do not recognise, then change your
+        password. The device name is what the browser reported at login.
+      </p>
+      {#each sessions as s (s.id)}
+        <div class="provider">
+          <span>
+            {describeClient(s.client)}{s.current ? ' (this one)' : ''}
+            <span class="muted detail">
+              signed in {when(s.created_at)} · last used {when(s.last_seen_at)}
+            </span>
+          </span>
+          {#if !s.current}
+            <button disabled={!!sessBusy} on:click={() => revokeSession(s)}>
+              {sessBusy === s.id ? 'Signing out…' : 'Sign out'}
+            </button>
+          {/if}
+        </div>
+      {/each}
+      {#if sessFailed}
+        <p class="muted note">The sessions could not be loaded.</p>
+      {/if}
+      {#if sessions.length > 1}
+        <button disabled={!!sessBusy} on:click={revokeOtherSessions}>
+          {sessBusy === 'others' ? 'Signing out…' : 'Sign out all other sessions'}
+        </button>
+      {/if}
+      {#if sessMsg}<div class="ok">{sessMsg}</div>{/if}
+      {#if sessErr}<div class="err">{sessErr}</div>{/if}
+    </div>
 
     <div class="card danger">
       <h3>Delete account</h3>
