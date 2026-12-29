@@ -220,7 +220,7 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 	// Whatever the store: the two-factor secret is sealed on its way in.
 	deps.SecondFactors = crypto.SealedSecondFactors{Inner: deps.SecondFactors, Sealer: cfg.Secrets, Log: slog.Default()}
 	if cfg.Secrets.Enabled() {
-		slog.Info("stored secrets: sealed with SECRETS_KEY")
+		slog.Info("stored secrets: sealed with SECRETS_KEY", "key_id", cfg.Secrets.KeyID())
 	} else {
 		slog.Info("stored secrets: kept as they are (set SECRETS_KEY to encrypt the secrets of two-factor logins)")
 	}

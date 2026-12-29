@@ -85,6 +85,15 @@ func newSealKey(encoded string) (sealKey, error) {
 	return sealKey{id: hex.EncodeToString(sum[:4]), aead: aead}, nil
 }
 
+// KeyID is the id of the key that seals ("" without one): what a sealed
+// value carries after "sealed:v1:". It is no secret — it is in every value.
+func (s *Sealer) KeyID() string {
+	if !s.Enabled() {
+		return ""
+	}
+	return s.keys[0].id
+}
+
 // Enabled reports whether the Sealer has a key to seal with.
 func (s *Sealer) Enabled() bool { return s != nil && len(s.keys) > 0 }
 
@@ -126,7 +135,7 @@ func (s *Sealer) Open(stored, bound string) (plain string, current bool, err err
 		n := k.aead.NonceSize()
 		out, err := k.aead.Open(nil, raw[:n], raw[n:], []byte(bound))
 		if err != nil {
-			return "", false, ErrSealKey
+			continue // another key may share the id (4 bytes); it is the one that opens
 		}
 		return string(out), i == 0, nil
 	}

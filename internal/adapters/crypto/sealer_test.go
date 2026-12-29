@@ -72,6 +72,9 @@ func TestAPreviousKeyOpensAndAsksForSealingAgain(t *testing.T) {
 	if _, _, err := old.Open(fresh, "u"); !errors.Is(err, crypto.ErrSealKey) {
 		t.Errorf("the old key opens what the new one sealed: %v", err)
 	}
+	if id := rotated.KeyID(); len(id) != 8 || !strings.HasPrefix(fresh, "sealed:v1:"+id+":") || id == old.KeyID() {
+		t.Errorf("KeyID = %q; sealed value %q", id, fresh)
+	}
 	if _, current, err := rotated.Open(fresh, "u"); err != nil || !current {
 		t.Errorf("Open(sealed with the current key) = %v, %v", current, err)
 	}
@@ -79,7 +82,7 @@ func TestAPreviousKeyOpensAndAsksForSealingAgain(t *testing.T) {
 
 func TestASealerWithoutAKeySealsNothing(t *testing.T) {
 	for _, s := range []*crypto.Sealer{sealer(t, ""), nil} {
-		if s.Enabled() {
+		if s.Enabled() || s.KeyID() != "" {
 			t.Error("a sealer without a key is enabled")
 		}
 		if got, err := s.Seal("SECRET", "u"); err != nil || got != "SECRET" {

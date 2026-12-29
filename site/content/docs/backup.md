@@ -50,7 +50,8 @@ Copy `compose.local.yml` as well if you have one. The exports are ZIP files alre
 `/data` itself.
 
 The dump and `data.tgz` contain everything your users imported, unencrypted. `.env` contains the secrets of your identity
-providers and of the object store, and the token for `/metrics`. Encrypt all of it before it leaves the machine.
+providers and of the object store, the token for `/metrics`, and `SECRETS_KEY`, the key to the two-factor secrets in the
+dump. Encrypt all of it before it leaves the machine.
 
 ## With an object store
 

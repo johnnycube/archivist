@@ -58,5 +58,17 @@ secrets" as not implemented.
   client secrets and the S3 credentials are configuration, not stored data.
   Events and media are not encrypted by the application — that is the disk's
   or the object store's job (`BLOB_S3_SSE`).
+- Sealing gives confidentiality against who reads the database, not
+  integrity against who writes it: an unsealed secret is accepted (and then
+  sealed) while a key is set — lazy conversion needs that — and an older
+  sealed value can be put back into its own user's row. Who can write the
+  database can replace a password hash as well.
+- `SECRETS_KEY_PREVIOUS` is needed until every secret was read once; the
+  server logs the current key's id at boot so that the rest can be counted
+  (`secret NOT LIKE 'sealed:v1:<id>:%'`).
+- With an unreadable secret a login answers with a server error after the
+  password verified, where a wrong password is a 401: in that broken state
+  the answer tells the two apart. The login throttles still count the wrong
+  guesses.
 - Removing `SECRETS_KEY` again after secrets were sealed locks those
   accounts' password logins until it is put back.
