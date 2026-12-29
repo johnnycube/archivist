@@ -192,3 +192,34 @@ func TestAdminDisableTwoFactor(t *testing.T) {
 		t.Errorf("a second disable-2fa = %d %q", code, out)
 	}
 }
+
+func TestAdminRemovePasskeys(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	// No verifier: the command works on a server that has passkeys off.
+	a := app.New(app.Deps{Users: store.Users, Sessions: store.Sessions, Hasher: crypto.Hasher{}, Passkeys: store.Passkeys})
+	u, token, err := a.Auth.SignUp(ctx, "owner@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		if _, err := store.Passkeys.Add(ctx, app.Passkey{UserID: u.ID, CredentialID: []byte(id), Record: []byte(`{}`), Name: id}, app.MaxPasskeys); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _, errOut := run(t, a.Admin, "", "remove-passkeys"); code != 2 || !strings.Contains(errOut, "-email") {
+		t.Errorf("remove-passkeys without -email = %d %q", code, errOut)
+	}
+	if code, _, errOut := run(t, a.Admin, "", "remove-passkeys", "-email", "nobody@example.com"); code != 1 || !strings.Contains(errOut, "no account") {
+		t.Errorf("remove-passkeys for an unknown account = %d %q", code, errOut)
+	}
+	if code, out, errOut := run(t, a.Admin, "", "remove-passkeys", "-email", "owner@example.com"); code != 0 || !strings.Contains(out, "removed 2 ") {
+		t.Fatalf("remove-passkeys = %d %q %q", code, out, errOut)
+	}
+	if list, _ := store.Passkeys.List(ctx, u.ID); len(list) != 0 {
+		t.Errorf("passkeys left: %+v", list)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, token); ok {
+		t.Error("remove-passkeys left the account's session alive")
+	}
+}

@@ -56,7 +56,7 @@ Archivist is meant for a single node behind an HTTPS reverse proxy.
    ```bash
    COOKIE_SECURE=1                          # cookies over HTTPS only (__Host- prefix)
    TRUSTED_PROXIES=1                        # one proxy in front
-   PUBLIC_URL=https://archive.example.com   # also the base of OIDC callbacks
+   PUBLIC_URL=https://archive.example.com   # also the base of OIDC callbacks; passkeys are bound to it
    METRICS_TOKEN=<random, 16+ characters>   # or block /metrics at the proxy
    ```
    Signup stays closed (`ALLOW_SIGNUP=0`): create accounts with
@@ -199,7 +199,7 @@ before switching and the `/healthz` version after.
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), passkeys (WebAuthn), password reset by email, encryption of stored
+path), password reset by email, encryption of stored
 secrets (the one there is, the secret of a two-factor login, is stored as it
 is), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
@@ -231,6 +231,12 @@ POST   /api/auth/two-factor/cancel             drop a setup that was not complet
 POST   /api/auth/two-factor/disable {password} switch it off                         (auth)
 POST   /api/auth/two-factor/recovery-codes {password}
                                                new recovery codes, the old ones end  (auth)
+POST   /api/auth/passkey/login/options         start a login with a passkey: {ceremony, options}
+POST   /api/auth/passkey/login {ceremony,response}  finish it; sets the session cookie
+GET    /api/auth/passkeys                      the account's passkeys                (auth)
+POST   /api/auth/passkeys/options {password}   start adding one: {ceremony, options} (auth)
+POST   /api/auth/passkeys {ceremony,name,response}  finish adding it                 (auth)
+POST   /api/auth/passkeys/remove {id,password} remove one                            (auth)
 GET    /api/auth/sessions                      where the account is signed in        (auth)
 POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
 POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)
@@ -356,7 +362,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP` | `1` | `0`: only existing (linked or email-matched) accounts may log in |
 | `ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL` | `1` | `0`: never attach a first login to an existing account by email (it happens only when the provider and the account both verified the address) |
 | `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME` | `0` | `1`: for a provider that never reports `auth_time`, a new login confirms sensitive changes of an account without a password. Weaker: a browser logged in at the provider is enough ([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)) |
-| `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL` |
+| `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL`. Passkeys are bound to its host: without it (or over plain http) there are none, and changing the host later orphans them |
 | `STAGING_MAX_AGE` | `24h` | Age at which the janitor removes uploads that never became an import (at least `1h`) |
 | `SESSION_TTL` | `720h` | Login lifetime (Go duration, at least `1m`) |
 | `SESSION_IDLE_TTL` | `336h` | A session unused this long ends (at least `15m`; `0` disables; no effect if >= `SESSION_TTL`) |
@@ -391,6 +397,7 @@ docker compose exec app /app/archivist admin list-users
 docker compose exec app /app/archivist admin reset-password -email you@example.com
 docker compose exec app /app/archivist admin unlink-logins -email you@example.com
 docker compose exec app /app/archivist admin disable-2fa -email you@example.com
+docker compose exec app /app/archivist admin remove-passkeys -email you@example.com
 docker compose exec app /app/archivist admin list-imports -email you@example.com
 docker compose exec app /app/archivist admin cancel-import -email you@example.com -id <job id>
 docker compose exec app /app/archivist admin delete-user -email you@example.com -yes
@@ -404,6 +411,7 @@ new instance is made. A password reset ends the account's sessions.
 password and ends its sessions — a password reset alone leaves the links.
 `disable-2fa` switches off the two-factor login of an account whose owner lost
 the authenticator and the recovery codes; the password then logs in alone.
+`remove-passkeys` removes every passkey of an account and ends its sessions.
 `delete-user` removes the account and all its data, as the account page does;
 it refuses while one of its imports is queued or running.
 

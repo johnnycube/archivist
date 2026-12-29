@@ -168,6 +168,10 @@ type AuthService struct {
 	// (optional, both or neither; see totp.go).
 	SecondFactors SecondFactors
 	Codes         OneTimeCodes
+	// Passkeys and Verifier are the login with a passkey (optional, both or
+	// neither; see passkeys.go).
+	Passkeys Passkeys
+	Verifier PasskeyVerifier
 	// Jobs, Blobs and Staging (each optional) are what account deletion has to
 	// clean up besides the user row.
 	Jobs    Jobs
@@ -196,6 +200,7 @@ func newAuthService(d Deps) AuthService {
 	a := AuthService{
 		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts, Audit: d.Audit,
 		SecondFactors: d.SecondFactors, Codes: d.Codes,
+		Passkeys: d.Passkeys, Verifier: d.PasskeyVerifier,
 		Jobs: d.Jobs, Blobs: d.Blobs, Staging: d.Staging,
 		SignupDisabled: d.SignupDisabled, OIDC: d.OIDC, Clock: d.Clock, Log: d.Log,
 	}

@@ -42,9 +42,13 @@ type Deps struct {
 	// none can be set up).
 	SecondFactors SecondFactors
 	Codes         OneTimeCodes
-	Catalog       ProviderCatalog
-	Engine        ArchiveEngine
-	Jobs          Jobs
+	// Passkeys and PasskeyVerifier are the login with a passkey (optional,
+	// both or neither: without them the server offers no passkeys).
+	Passkeys        Passkeys
+	PasskeyVerifier PasskeyVerifier
+	Catalog         ProviderCatalog
+	Engine          ArchiveEngine
+	Jobs            Jobs
 	// Staging holds uploaded archive parts until the worker has imported them.
 	// Required for imports.
 	Staging Staging

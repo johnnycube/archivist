@@ -27,6 +27,7 @@ type Store struct {
 	Attempts      *Attempts
 	Audit         *Audit
 	SecondFactors *SecondFactors
+	Passkeys      *Passkeys
 }
 
 // NewStore returns an empty store.
@@ -40,12 +41,13 @@ func NewStore(o Options) *Store {
 		Attempts:      NewAttempts(),
 		Audit:         NewAudit(),
 		SecondFactors: NewSecondFactors(),
+		Passkeys:      NewPasskeys(),
 	}
 	exists := func(id string) bool {
 		_, ok, _ := s.Users.ByID(context.Background(), id)
 		return ok
 	}
-	s.Audit.exists, s.SecondFactors.exists = exists, exists
+	s.Audit.exists, s.SecondFactors.exists, s.Passkeys.exists = exists, exists, exists
 	s.Accounts.events = s.Events.countAccount
 	s.Sessions.IdleTTL = o.SessionIdleTTL
 	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
@@ -56,6 +58,7 @@ func NewStore(o Options) *Store {
 		s.Accounts.deleteUser,
 		s.Audit.deleteUser,
 		s.SecondFactors.deleteUser,
+		s.Passkeys.deleteUser,
 	}
 	return s
 }

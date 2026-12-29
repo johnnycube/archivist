@@ -732,3 +732,115 @@ type Jobs interface {
 	// domain.JobGaveUpMessage). Call on startup, before the worker runs.
 	Recover(ctx context.Context, maxAttempts int) (requeued, failed int, err error)
 }
+
+// Passkey is a WebAuthn credential a user logs in with (ADR 0022).
+type Passkey struct {
+	// ID names the passkey towards its owner (a uuid); CredentialID is the
+	// authenticator's own id of it, unique over all users.
+	ID           string
+	UserID       string
+	CredentialID []byte
+	// Record is the verifier's credential record (public key, counters,
+	// flags). It is the PasskeyVerifier's to read and write; stores keep it
+	// as it is.
+	Record []byte
+	// Name is what its owner calls it.
+	Name       string
+	CreatedAt  time.Time
+	LastUsedAt time.Time // zero = never
+}
+
+// Ceremony kinds: what a stored challenge was issued for.
+const (
+	CeremonyPasskeyLogin    = "login"
+	CeremonyPasskeyRegister = "register"
+)
+
+// Ceremony is the server's half of a WebAuthn ceremony in progress: the
+// challenge it issued (inside State, the verifier's own record), what for,
+// for whom (UserID, empty for a login — nobody is known yet) and until when.
+type Ceremony struct {
+	Kind    string
+	UserID  string
+	State   []byte
+	Expires time.Time
+}
+
+// Passkeys is the port to the passkeys and to the ceremonies in progress.
+//
+// Passkeys: Add stores p for p.UserID and returns its id. ErrPasskeyExists
+// when the credential id is stored already (for anyone), ErrTooManyPasskeys
+// when the user has limit already — checked with the insert, so that two
+// registrations at once cannot both fit — and ErrNotFound for a user that
+// does not exist. List returns a user's passkeys, oldest first. ByCredential
+// finds the passkey with that credential id, whoever owns it: a login starts
+// with nothing else. Used stores the record after a login and when it was;
+// Remove deletes one passkey of the user; both report false for an id that
+// is not a passkey of that user. RemoveAll deletes a user's passkeys and
+// returns how many there were. A deleted user's passkeys and ceremonies go
+// with the user.
+//
+// Ceremonies: PutCeremony stores c under key (the SHA-256 of a token only
+// the browser holds) and removes ceremonies that expired before now.
+// TakeCeremony returns the ceremony under key and removes it in the same
+// step — a challenge is answered once, whoever asks twice gets (…, false) the
+// second time — and reports false for one that expired.
+type Passkeys interface {
+	Add(ctx context.Context, p Passkey, limit int) (string, error)
+	List(ctx context.Context, userID string) ([]Passkey, error)
+	ByCredential(ctx context.Context, credentialID []byte) (Passkey, bool, error)
+	Used(ctx context.Context, userID, id string, record []byte, at time.Time) (bool, error)
+	Remove(ctx context.Context, userID, id string) (bool, error)
+	RemoveAll(ctx context.Context, userID string) (int, error)
+	PutCeremony(ctx context.Context, key string, c Ceremony, now time.Time) error
+	TakeCeremony(ctx context.Context, key string, now time.Time) (Ceremony, bool, error)
+}
+
+// ErrPasskeyExists and ErrTooManyPasskeys are Passkeys.Add's refusals.
+var (
+	ErrPasskeyExists   = errors.New("this passkey is registered already")
+	ErrTooManyPasskeys = errors.New("too many passkeys")
+)
+
+// PasskeyUser is what a passkey is created for: the handle the authenticator
+// stores and hands back at login (the user id, nothing personal) and the name
+// it shows in its account picker.
+type PasskeyUser struct {
+	ID   string
+	Name string
+}
+
+// PasskeyAssertion is a verified login: the passkey it was made with, its
+// record as it is now (the counter moved) and whether the authenticator's
+// counter went backwards — the sign of a copied credential.
+type PasskeyAssertion struct {
+	Passkey Passkey
+	Record  []byte
+	Cloned  bool
+}
+
+// PasskeyVerifier is the port to WebAuthn: it issues the options a browser
+// passes to navigator.credentials, and verifies what comes back. options and
+// response are the JSON of the WebAuthn API; state is the verifier's record
+// of the ceremony (the challenge, above all) that the caller keeps between
+// the two steps, out of the client's reach, and hands back unchanged.
+//
+// Both ceremonies require user verification (the authenticator asked for a
+// fingerprint, face or PIN) and both check the challenge, the origin and the
+// relying party; a registration asks for a discoverable credential and
+// excludes the authenticators that hold one of existing. Anything that does
+// not verify is an error wrapping ErrPasskeyRejected.
+//
+// FinishLogin does not know whose login it is: find is asked for the passkey
+// with the credential id of the response, and its error (ErrNotFound for an
+// unknown one) is FinishLogin's. The user handle of the response must be the
+// passkey's UserID.
+type PasskeyVerifier interface {
+	BeginRegistration(u PasskeyUser, existing []Passkey) (options, state []byte, err error)
+	FinishRegistration(u PasskeyUser, existing []Passkey, state, response []byte) (credentialID, record []byte, err error)
+	BeginLogin() (options, state []byte, err error)
+	FinishLogin(state, response []byte, find func(credentialID []byte) (Passkey, error)) (PasskeyAssertion, error)
+}
+
+// ErrPasskeyRejected is a WebAuthn response that did not verify.
+var ErrPasskeyRejected = errors.New("the passkey was not accepted")

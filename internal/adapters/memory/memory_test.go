@@ -85,6 +85,18 @@ func TestConnectionsContract(t *testing.T) {
 	})
 }
 
+func TestPasskeysContract(t *testing.T) {
+	porttest.RunPasskeys(t, func(*testing.T) (app.Passkeys, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.Passkeys, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	porttest.RunAuditLog(t, func(*testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
 		s := memory.NewStore(memory.Options{})

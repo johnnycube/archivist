@@ -171,6 +171,19 @@ func TestConnectionsContract(t *testing.T) {
 	})
 }
 
+func TestPasskeysContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunPasskeys(t, func(t *testing.T) (app.Passkeys, porttest.Env, func(*testing.T, string)) {
+		db := emptyDB(t)
+		return postgres.NewPasskeys(db), envOf(db), func(t *testing.T, id string) {
+			t.Helper()
+			if err := postgres.NewUsers(db).Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunAuditLog(t, func(t *testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {

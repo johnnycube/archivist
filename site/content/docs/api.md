@@ -62,6 +62,12 @@ not send the cookie over HTTP.
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
 | `GET /api/export/events` | every event of your archive as NDJSON (`application/x-ndjson`), newest first, one event per line in the shape of `GET /api/events`; takes its filters (`source`, `connection`, `category`, `type`, `q`, `from`, `to`, `tz`). The last line is `{"export": {"complete": true, "events": n}}`; a download without it was cut off. It is not a snapshot: an import or reprocess that runs at the same time can change what the file holds. One export per account at a time (429 otherwise) |
 | `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`, `two_factor_enabled`, `two_factor_disabled`, `two_factor_reset`, `recovery_code_used`, `recovery_codes_replaced`), `detail` (a provider's id), `ip`, `client` |
+| `POST /api/auth/passkey/login/options` | starts a login with a passkey: `ceremony` and `options` (`{"publicKey": …}` for `navigator.credentials.get`); `404` if the server has no passkeys |
+| `POST /api/auth/passkey/login` | `{"ceremony", "response"}` with the browser's answer as JSON; sets the cookie. `401` for a passkey that is not known, `409` if it took longer than five minutes or was answered before |
+| `GET /api/auth/passkeys` | `available` and your `passkeys`: `id`, `name`, `created_at`, `last_used_at` |
+| `POST /api/auth/passkeys/options` | `{"password"}`, starts adding a passkey: `ceremony` and `options` for `navigator.credentials.create` |
+| `POST /api/auth/passkeys` | `{"ceremony", "name", "response"}`, stores the passkey; `409` if it is registered already or the account holds 20 |
+| `POST /api/auth/passkeys/remove` | `{"id", "password"}` |
 | `GET /api/auth/two-factor` | the two-factor login of your account: `available`, `enabled`, `enabled_at`, `recovery_codes` (how many are unused) |
 | `POST /api/auth/two-factor/setup` | `{"password"}`, starts the setup and answers `secret` and `uri` (`otpauth://`) for the authenticator app, once; `409` if it is already on |
 | `POST /api/auth/two-factor/enable` | `{"code"}`, switches it on with a first code of the app and answers `recovery_codes`, once; `403` with `code: second_factor_invalid` for a wrong code, `409` without a setup or after its 15 minutes, `429` with `Retry-After` after too many wrong codes |

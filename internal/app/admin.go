@@ -88,6 +88,32 @@ func (s AdminService) DisableTwoFactor(ctx context.Context, email string) (bool,
 	return was, nil
 }
 
+// RemovePasskeys deletes every passkey of the account and ends all its
+// sessions: what the operator does when somebody else may have added one. It
+// returns how many were removed. It needs the store only, not a verifier, so
+// it works on a server that has passkeys switched off.
+func (s AdminService) RemovePasskeys(ctx context.Context, email string) (int, error) {
+	if s.Auth.Passkeys == nil {
+		return 0, ErrPasskeysUnavailable
+	}
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.Auth.Passkeys.RemoveAll(ctx, u.ID)
+	if err != nil {
+		return 0, err
+	}
+	// After the passkeys: a login with one that got in between is ended too.
+	if err := s.Auth.Sessions.RevokeUser(ctx, u.ID); err != nil {
+		return n, err
+	}
+	if n > 0 {
+		s.Auth.audit(ctx, u.ID, AuditPasskeysRemovedByAdm, "")
+	}
+	return n, nil
+}
+
 // UnlinkLogins removes every external login of the account and ends all its
 // sessions: what the operator does when somebody else may have linked one.
 // It returns how many were removed. An account without a password would be

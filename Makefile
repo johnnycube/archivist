@@ -44,10 +44,10 @@ build: web ## Build UI + Go binaries (-trimpath: reproducible, no build-machine 
 	go build -trimpath ./...
 
 run: ## Run the server with the in-memory store + demo data (http://localhost:8080)
-	DATABASE_URL=memory ALLOW_SIGNUP=1 SEED_DEMO=$${SEED_DEMO:-1} COOKIE_SECURE=0 LOG_FORMAT=text go run ./cmd/server
+	DATABASE_URL=memory ALLOW_SIGNUP=1 SEED_DEMO=$${SEED_DEMO:-1} COOKIE_SECURE=0 LOG_FORMAT=text PUBLIC_URL=$${PUBLIC_URL:-http://localhost:8080} go run ./cmd/server
 
 run-pg: ## Run the server against $(DATABASE_URL) + the dev S3 blob store (make dev-db dev-s3 first)
-	DATABASE_URL="$(DATABASE_URL)" MIGRATE=1 ALLOW_SIGNUP=1 COOKIE_SECURE=0 LOG_FORMAT=text \
+	DATABASE_URL="$(DATABASE_URL)" MIGRATE=1 ALLOW_SIGNUP=1 COOKIE_SECURE=0 LOG_FORMAT=text PUBLIC_URL=$${PUBLIC_URL:-http://localhost:8080} \
 	  BLOB_S3_ENDPOINT="$(BLOB_S3_ENDPOINT)" BLOB_S3_ACCESS_KEY="$(BLOB_S3_ACCESS_KEY)" BLOB_S3_SECRET_KEY="$(BLOB_S3_SECRET_KEY)" \
 	  go run ./cmd/server
 

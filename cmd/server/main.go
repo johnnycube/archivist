@@ -35,6 +35,7 @@ import (
 	"github.com/johnnycube/archivist/internal/adapters/postgres"
 	"github.com/johnnycube/archivist/internal/adapters/rest"
 	"github.com/johnnycube/archivist/internal/adapters/staging"
+	"github.com/johnnycube/archivist/internal/adapters/webauthn"
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/seed"
 )
@@ -215,7 +216,26 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 	} else {
 		memoryStores(cfg, &deps)
 	}
+	deps.PasskeyVerifier = passkeyVerifier(cfg.PublicURL)
 	return deps, dbReady, blobsReady
+}
+
+// passkeyVerifier returns the WebAuthn verifier for the server's public
+// address, or nil — passkeys are then off, which is logged and no reason not
+// to start: a passkey is bound to the address it was made at, so there are
+// none without PUBLIC_URL, and browsers offer WebAuthn on https only.
+func passkeyVerifier(publicURL string) app.PasskeyVerifier {
+	if publicURL == "" {
+		slog.Info("passkeys: off (set PUBLIC_URL to the address users reach the server at)")
+		return nil
+	}
+	v, err := webauthn.New(publicURL, "Archivist")
+	if err != nil {
+		slog.Warn("passkeys: off", "err", err)
+		return nil
+	}
+	slog.Info("passkeys: on", "address", publicURL)
+	return v
 }
 
 // postgresStores opens (and with MIGRATE=1 migrates) the database and puts
@@ -246,6 +266,7 @@ func postgresStores(cfg config, deps *app.Deps) func(ctx context.Context) error 
 	deps.Attempts = postgres.NewAttempts(db)
 	deps.Audit = postgres.NewAudit(db)
 	deps.SecondFactors = postgres.NewSecondFactors(db)
+	deps.Passkeys = postgres.NewPasskeys(db)
 	slog.Info("store: postgres")
 	return db.PingContext
 }
@@ -262,6 +283,7 @@ func memoryStores(cfg config, deps *app.Deps) {
 	deps.Attempts = store.Attempts
 	deps.Audit = store.Audit
 	deps.SecondFactors = store.SecondFactors
+	deps.Passkeys = store.Passkeys
 	slog.Info("store: in-memory (set DATABASE_URL for postgres)")
 }
 

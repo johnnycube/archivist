@@ -6,6 +6,7 @@
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import TwoFactor from '#lib/components/TwoFactor.svelte';
+  import Passkeys from '#lib/components/Passkeys.svelte';
 
   let user = null;
   let ready = false;
@@ -282,6 +283,7 @@
     </div>
 
     <TwoFactor {user} on:changed={loadActivity} />
+    <Passkeys {user} {refusal} on:changed={loadActivity} />
 
     {#if reauth}
       <div class="card">
