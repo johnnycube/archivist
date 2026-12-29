@@ -413,6 +413,9 @@ const ledgerBatch = 1000
 // ledger, and an archive decides how many files do not fit. Uploads still
 // arriving are not in it (admission counts those): a run can use up room one
 // of them was admitted against, which is then refused when it is enqueued.
+// And admission does not see what a run has written but not yet recorded: an
+// upload enqueued just then can leave the user over the limit by about one
+// file and mediaQuotaRefresh of writing — once; after that both refuse.
 type mediaQuota struct {
 	limit  int64 // 0 = unlimited
 	jobs   Jobs

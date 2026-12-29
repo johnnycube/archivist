@@ -26,10 +26,10 @@ type FS struct {
 	Dir string
 	// MinFree is the free space Put keeps on the filesystem, in bytes: a
 	// write fails with app.ErrInsufficientStorage once less is free (0 =
-	// no check). It is looked at before a write and every spaceCheckEvery
-	// bytes, so a write can go that much below. An import must not fill the disk the database and
-	// every other user's imports live on. Platforms that cannot tell the
-	// free space skip the check.
+	// no check). An import must not fill the disk the database and every
+	// other user's imports live on. It is looked at before a write and
+	// every spaceCheckEvery bytes, so a write can go that much below.
+	// Platforms that cannot tell the free space skip the check.
 	MinFree int64
 
 	free func(dir string) (uint64, bool) // nil = diskfree.Bytes (tests)

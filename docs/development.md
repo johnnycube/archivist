@@ -38,6 +38,7 @@ internal/adapters/    implementations of the ports
   metrics/              Prometheus registry: HTTP, import and queue metrics
   rest/                 DRIVING adapter: net/http, DTOs, CSP, media, rate limits, SPA
   porttest/             shared port contract suites (see Testing)
+internal/diskfree/    free space of a filesystem (statfs), for staging and the filesystem blob store
 internal/bundle/      the archive engine: ZIP pre-check, routing, CSV/JSON/JS
                         readers with bounds, dedupe, Limits, skipped arrays
 internal/webui/       embeds the built SvelteKit app (dist/ via //go:embed)
