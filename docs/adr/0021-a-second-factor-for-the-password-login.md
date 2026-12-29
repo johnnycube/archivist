@@ -31,7 +31,10 @@ nobody who runs the server for a family and has no identity provider.
   secret and returns it once, as text and as an `otpauth://` URI that the
   page draws as a QR code itself (`uqr`; the secret goes to no image
   service). The login changes only when `TwoFactorEnable` has seen a code of
-  that secret. A pending secret is replaced by starting again.
+  that secret. A pending secret is replaced by starting again, removed by
+  cancelling, and no longer accepted 15 minutes after it was made
+  (`TwoFactorSetupWindow`): an unfinished setup is not left for a stolen
+  session to guess codes of.
 - **The login is one endpoint, sent twice.** `POST /api/auth/login` with a
   correct password and no code answers 401 `second_factor_required`; the
   client asks for the code and sends email, password and code together. No
@@ -45,7 +48,9 @@ nobody who runs the server for a family and has no identity provider.
   over all clients (`MaxSecondFactorFailures`), checked only after the
   password verified, so it reveals nothing to anybody else. They also count
   as failed logins. A good code does not reset the budget. Completing a
-  setup draws on the same budget.
+  setup draws on the same budget. Counting and recording are two steps, as
+  in the login throttle: attempts running in parallel can overshoot the 10
+  by their number.
 - **Ten recovery codes** (`xxxxx-xxxxx`, 50 random bits each), shown once
   when the factor is switched on, stored as SHA-256, each good for one
   login. New ones replace all old ones. Their use is in the activity log.
@@ -69,6 +74,11 @@ nobody who runs the server for a family and has no identity provider.
   account page says so.
 - An account without a password cannot switch a second factor on: there is
   no login it would guard.
+- Switching the factor on ends no session. Someone who is already logged in
+  stays so; the owner ends the other sessions on the account page.
+- A code is used up when it is checked, before the session exists. A login
+  that fails after that (a database error) has spent it — also a recovery
+  code.
 - No "remember this device": every password login asks for a code. Sessions
   last `SESSION_TTL`, so that is rarely.
 - WebAuthn/passkeys are not part of this; they would be a further kind of

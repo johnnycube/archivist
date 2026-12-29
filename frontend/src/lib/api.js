@@ -72,6 +72,8 @@ export const api = {
   twoFactorSetup: (password) => jsonPost('/api/auth/two-factor/setup', { password }),
   // Completes it with a first code: {recovery_codes: [...]}, shown once.
   twoFactorEnable: (code) => jsonPost('/api/auth/two-factor/enable', { code }),
+  // Drops a setup that was started and not completed.
+  twoFactorCancel: () => jsonPost('/api/auth/two-factor/cancel', {}),
   twoFactorDisable: (password) => jsonPost('/api/auth/two-factor/disable', { password }),
   // Replaces the recovery codes: {recovery_codes: [...]}.
   twoFactorRecoveryCodes: (password) =>

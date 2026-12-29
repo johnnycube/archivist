@@ -66,8 +66,10 @@ func factorPendingThenConfirmed(t *testing.T, newStore SecondFactorStore) {
 	must(t, ok, err, "Begin")
 	ok, err = f.Begin(ctx, alice, "SECOND", t0) // starting again replaces the pending secret
 	must(t, ok, err, "second Begin")
+	ok, err = f.Begin(ctx, alice, "SECOND", t0.Add(time.Minute))
+	must(t, ok, err, "third Begin")
 	st, ok := factorState(t, f, alice)
-	if !ok || st.Secret != "SECOND" || st.Confirmed || st.RecoveryCodes != 0 {
+	if !ok || st.Secret != "SECOND" || st.Confirmed || st.RecoveryCodes != 0 || !st.Since.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("pending state = %+v, %v", st, ok)
 	}
 	// A pending secret is not one to log in with.
@@ -75,6 +77,8 @@ func factorPendingThenConfirmed(t *testing.T, newStore SecondFactorStore) {
 	mustNot(t, ok, err, "UseStep on a pending secret")
 	ok, err = f.ReplaceRecoveryCodes(ctx, alice, []string{"x"})
 	mustNot(t, ok, err, "ReplaceRecoveryCodes on a pending secret")
+	ok, err = f.UseRecoveryCode(ctx, alice, "x", t0)
+	mustNot(t, ok, err, "UseRecoveryCode on a pending secret")
 
 	ok, err = f.Confirm(ctx, alice, "FIRST", 7, []string{"h1"}, t0) // the replaced secret
 	mustNot(t, ok, err, "Confirm of a replaced secret")
@@ -158,12 +162,38 @@ func factorRecoveryCodes(t *testing.T, newStore SecondFactorStore) {
 		t.Errorf("unused codes = %d; want 1", st.RecoveryCodes)
 	}
 
-	ok, err = f.ReplaceRecoveryCodes(ctx, alice, []string{"n1", "n2", "n3"})
+	// Of concurrent uses of one code, exactly one wins.
+	const n = 8
+	wins := make(chan bool, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			ok, err := f.UseRecoveryCode(ctx, alice, "h2", t0)
+			if err != nil {
+				t.Error(err)
+			}
+			wins <- ok
+		})
+	}
+	wg.Wait()
+	close(wins)
+	won := 0
+	for ok := range wins {
+		if ok {
+			won++
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d of %d concurrent uses of one recovery code were accepted; want 1", won, n)
+	}
+
+	// (A hash given twice is one code.)
+	ok, err = f.ReplaceRecoveryCodes(ctx, alice, []string{"n1", "n2", "n3", "n3"})
 	must(t, ok, err, "ReplaceRecoveryCodes")
 	if st, _ := factorState(t, f, alice); st.RecoveryCodes != 3 || !st.Confirmed {
 		t.Errorf("state after replacing = %+v", st)
 	}
-	ok, err = f.UseRecoveryCode(ctx, alice, "h2", t0)
+	ok, err = f.UseRecoveryCode(ctx, alice, "h1", t0)
 	mustNot(t, ok, err, "a replaced recovery code")
 	ok, err = f.UseRecoveryCode(ctx, alice, "n3", t0)
 	must(t, ok, err, "a new recovery code")
@@ -196,6 +226,22 @@ func factorRemove(t *testing.T, newStore SecondFactorStore) {
 	mustNot(t, ok, err, "a step of a removed secret")
 	if st, ok := factorState(t, f, bob); !ok || st.RecoveryCodes != 2 {
 		t.Errorf("bob's state after alice's Remove = %+v, %v", st, ok)
+	}
+
+	// Abandon takes a pending secret and nothing else.
+	dave := env.NewUser(t)
+	ok, err = f.Begin(ctx, dave, "PENDING", t0)
+	must(t, ok, err, "Begin")
+	for _, u := range []string{dave, dave, bob, alice, "no-such-user"} {
+		if err := f.Abandon(ctx, u); err != nil {
+			t.Fatalf("Abandon(%s): %v", u, err)
+		}
+	}
+	if _, ok := factorState(t, f, dave); ok {
+		t.Error("a pending secret survived Abandon")
+	}
+	if st, ok := factorState(t, f, bob); !ok || !st.Confirmed || st.RecoveryCodes != 2 {
+		t.Errorf("Abandon touched a confirmed secret: %+v, %v", st, ok)
 	}
 
 	// A fresh start: the codes of the earlier secret do not come back.

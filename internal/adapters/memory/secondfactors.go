@@ -19,6 +19,7 @@ type SecondFactors struct {
 
 type secondFactor struct {
 	secret      string
+	since       time.Time
 	confirmedAt time.Time // zero = pending
 	lastStep    int64
 	codes       map[string]bool // recovery code hash → used
@@ -32,7 +33,7 @@ func NewSecondFactors() *SecondFactors {
 var _ app.SecondFactors = (*SecondFactors)(nil)
 
 // Begin stores a pending secret unless a confirmed one is there.
-func (s *SecondFactors) Begin(_ context.Context, userID, secret string, _ time.Time) (bool, error) {
+func (s *SecondFactors) Begin(_ context.Context, userID, secret string, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.exists != nil && !s.exists(userID) { // under the lock: deleteUser takes it too
@@ -41,7 +42,7 @@ func (s *SecondFactors) Begin(_ context.Context, userID, secret string, _ time.T
 	if f := s.byUser[userID]; f != nil && !f.confirmedAt.IsZero() {
 		return false, nil
 	}
-	s.byUser[userID] = &secondFactor{secret: secret}
+	s.byUser[userID] = &secondFactor{secret: secret, since: now}
 	return true, nil
 }
 
@@ -73,7 +74,7 @@ func (s *SecondFactors) Get(_ context.Context, userID string) (app.TOTPState, bo
 	if f == nil {
 		return app.TOTPState{}, false, nil
 	}
-	st := app.TOTPState{Secret: f.secret, Confirmed: !f.confirmedAt.IsZero(), ConfirmedAt: f.confirmedAt, LastStep: f.lastStep}
+	st := app.TOTPState{Secret: f.secret, Since: f.since, Confirmed: !f.confirmedAt.IsZero(), ConfirmedAt: f.confirmedAt, LastStep: f.lastStep}
 	for _, used := range f.codes {
 		if !used {
 			st.RecoveryCodes++
@@ -128,6 +129,16 @@ func (s *SecondFactors) Remove(_ context.Context, userID string) (bool, error) {
 	f := s.byUser[userID]
 	delete(s.byUser, userID)
 	return f != nil && !f.confirmedAt.IsZero(), nil
+}
+
+// Abandon deletes a pending secret.
+func (s *SecondFactors) Abandon(_ context.Context, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.byUser[userID]; f != nil && f.confirmedAt.IsZero() {
+		delete(s.byUser, userID)
+	}
+	return nil
 }
 
 func (s *SecondFactors) deleteUser(userID string) {

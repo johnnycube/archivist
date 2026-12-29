@@ -87,10 +87,12 @@
       msg = 'New recovery codes created. The old ones no longer work.';
     });
 
+  // The pending secret goes on the server too; if that fails it expires there.
   function cancel() {
     setup = null;
     code = '';
     err = '';
+    api.twoFactorCancel().catch(() => {});
   }
 </script>
 
@@ -100,7 +102,7 @@
     {#if setup}
       <p class="muted note">
         Scan this with an authenticator app (or type the key into it), then enter the six-digit code
-        the app shows. Nothing changes until you do.
+        the app shows, within 15 minutes. Nothing changes until you do.
       </p>
       <svg
         class="qr"

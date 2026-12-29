@@ -60,7 +60,7 @@ func (s *Server) twoFactorRefused(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, app.ErrSecondFactorEnabled):
 		httpError(w, http.StatusConflict, "two-factor login is already on")
 	case errors.Is(err, app.ErrSecondFactorOff):
-		httpError(w, http.StatusConflict, "two-factor login is not on; start the setup first")
+		httpError(w, http.StatusConflict, "no setup in progress, or it took too long; start it again")
 	case errors.Is(err, app.ErrNoPassword):
 		httpError(w, http.StatusConflict, "this account has no password to protect; set one first")
 	case errors.Is(err, app.ErrSecondFactorUnavailable):
@@ -100,11 +100,26 @@ func (s *Server) handleTwoFactorEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, err := s.App.Auth.TwoFactorEnable(r.Context(), uid, req.Code)
+	var throttled *app.TooManyAttemptsError
+	if errors.As(err, &throttled) { // here it is codes that were wrong, not passwords
+		w.Header().Set("Retry-After", retryAfterSeconds(throttled.RetryAfter))
+		httpError(w, http.StatusTooManyRequests, "too many wrong codes; try again later")
+		return
+	}
 	if s.twoFactorRefused(w, r, err) {
 		return
 	}
 	s.logger().Info("two-factor login enabled", "user", uid)
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+}
+
+// handleTwoFactorCancel drops a setup in progress (nothing else).
+func (s *Server) handleTwoFactorCancel(w http.ResponseWriter, r *http.Request) {
+	uid := r.Context().Value(userKey).(string)
+	if s.twoFactorRefused(w, r, s.App.Auth.TwoFactorCancel(r.Context(), uid)) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleTwoFactorDisable(w http.ResponseWriter, r *http.Request) {

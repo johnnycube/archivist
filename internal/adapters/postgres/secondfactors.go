@@ -63,15 +63,16 @@ func (p SecondFactors) Get(ctx context.Context, userID string) (app.TOTPState, b
 	var st app.TOTPState
 	var confirmedAt sql.NullTime
 	err := p.db.QueryRowContext(ctx, `
-SELECT secret, confirmed_at, last_step,
+SELECT secret, created_at, confirmed_at, last_step,
        (SELECT count(*) FROM user_recovery_codes r WHERE r.user_id = t.user_id AND r.used_at IS NULL)
-FROM user_totp t WHERE user_id = $1`, userID).Scan(&st.Secret, &confirmedAt, &st.LastStep, &st.RecoveryCodes)
+FROM user_totp t WHERE user_id = $1`, userID).Scan(&st.Secret, &st.Since, &confirmedAt, &st.LastStep, &st.RecoveryCodes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return app.TOTPState{}, false, nil
 	}
 	if err != nil {
 		return app.TOTPState{}, false, err
 	}
+	st.Since = st.Since.UTC()
 	if confirmedAt.Valid {
 		st.Confirmed, st.ConfirmedAt = true, confirmedAt.Time.UTC()
 	}
@@ -143,6 +144,15 @@ DELETE FROM user_totp WHERE user_id = $1 RETURNING confirmed_at IS NOT NULL`, us
 		return false, nil
 	}
 	return was, err
+}
+
+// Abandon deletes the row while it is pending.
+func (p SecondFactors) Abandon(ctx context.Context, userID string) error {
+	if !isUUID(userID) {
+		return nil
+	}
+	_, err := p.db.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1 AND confirmed_at IS NULL`, userID)
+	return err
 }
 
 // affectedOne reports whether a statement changed exactly one row.

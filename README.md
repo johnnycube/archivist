@@ -199,8 +199,9 @@ before switching and the `/healthz` version after.
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), passkeys (WebAuthn), password reset by email, encryption of stored secrets (there are
-none), an external search engine, an audit log. `ARCHITECTURE.md` describes
+path), passkeys (WebAuthn), password reset by email, encryption of stored
+secrets (the one there is, the secret of a two-factor login, is stored as it
+is), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
 
 ## HTTP API
@@ -212,7 +213,8 @@ structs; internal ids (`user_id`, `account_id`) are not on the wire.
 
 ```
 POST   /api/auth/signup     {email,password}   create account, set session cookie
-POST   /api/auth/login      {email,password}   set session cookie
+POST   /api/auth/login      {email,password[,code]} set session cookie; with two-factor login on,
+                                               401 code second_factor_required until code is sent
 POST   /api/auth/logout                        revoke the session
 GET    /api/auth/me                            current user
 POST   /api/auth/password   {current,new}      change password, revoke other sessions (auth)
@@ -225,6 +227,7 @@ GET    /api/auth/activity                      recent logins and account changes
 GET    /api/auth/two-factor                    is two-factor login on, recovery codes left (auth)
 POST   /api/auth/two-factor/setup {password}   start: the secret for the authenticator app (auth)
 POST   /api/auth/two-factor/enable {code}      switch it on; answers the recovery codes (auth)
+POST   /api/auth/two-factor/cancel             drop a setup that was not completed   (auth)
 POST   /api/auth/two-factor/disable {password} switch it off                         (auth)
 POST   /api/auth/two-factor/recovery-codes {password}
                                                new recovery codes, the old ones end  (auth)

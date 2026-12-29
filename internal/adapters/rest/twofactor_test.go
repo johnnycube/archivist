@@ -64,7 +64,7 @@ func TestTwoFactorOverHTTP(t *testing.T) {
 	s := newTwoFactorServer(t)
 	session := signup(t, s.h) // me@x.com / password123
 
-	for _, route := range []string{"GET /api/auth/two-factor", "POST /api/auth/two-factor/setup", "POST /api/auth/two-factor/enable", "POST /api/auth/two-factor/disable", "POST /api/auth/two-factor/recovery-codes"} {
+	for _, route := range []string{"GET /api/auth/two-factor", "POST /api/auth/two-factor/setup", "POST /api/auth/two-factor/enable", "POST /api/auth/two-factor/cancel", "POST /api/auth/two-factor/disable", "POST /api/auth/two-factor/recovery-codes"} {
 		method, path, _ := strings.Cut(route, " ")
 		if rec := request(s.h, method, path, `{}`, nil); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s without a session = %d; want 401", route, rec.Code)
@@ -83,6 +83,15 @@ func TestTwoFactorOverHTTP(t *testing.T) {
 	}
 	if rec := request(s.h, "POST", "/api/auth/two-factor/enable", `{"code":"123456"}`, nil, session); rec.Code != http.StatusConflict {
 		t.Fatalf("enable without a setup = %d %s; want 409", rec.Code, rec.Body.String())
+	}
+	// A setup that is cancelled is gone; the next one has another secret.
+	rec = request(s.h, "POST", "/api/auth/two-factor/setup", `{"password":"password123"}`, nil, session)
+	dropped := decodeBody[struct{ Secret string }](t, rec).Secret
+	if rec := request(s.h, "POST", "/api/auth/two-factor/cancel", `{}`, nil, session); rec.Code != 200 {
+		t.Fatalf("cancel = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(s.h, "POST", "/api/auth/two-factor/enable", fmt.Sprintf(`{"code":%q}`, s.code(t, dropped)), nil, session); rec.Code != http.StatusConflict {
+		t.Fatalf("enable after cancel = %d %s; want 409", rec.Code, rec.Body.String())
 	}
 	rec = request(s.h, "POST", "/api/auth/two-factor/setup", `{"password":"password123"}`, nil, session)
 	setup := decodeBody[struct{ Secret, URI string }](t, rec)

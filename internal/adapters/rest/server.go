@@ -135,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/auth/two-factor", s.requireUser(s.handleTwoFactor))
 	mux.Handle("POST /api/auth/two-factor/setup", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorSetup)))
 	mux.Handle("POST /api/auth/two-factor/enable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorEnable)))
+	mux.Handle("POST /api/auth/two-factor/cancel", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorCancel)))
 	mux.Handle("POST /api/auth/two-factor/disable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorDisable)))
 	mux.Handle("POST /api/auth/two-factor/recovery-codes", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorRecoveryCodes)))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))

@@ -54,7 +54,7 @@ not send the cookie over HTTP.
 
 | Request | Purpose |
 |---|---|
-| `POST /api/auth/login` | `{"email", "password"}`, sets the cookie |
+| `POST /api/auth/login` | `{"email", "password"}`, sets the cookie. An account with two-factor login answers `401` with `code: second_factor_required`; send the same request again with `"code"` (from the authenticator app, or a recovery code). A wrong code is `401` with `code: second_factor_invalid`, too many of them `429` with `Retry-After`. |
 | `POST /api/auth/logout` | ends the login |
 | `POST /api/auth/signup` | `{"email", "password"}`, creates an account; `403` unless `ALLOW_SIGNUP=1` |
 | `GET /api/auth/me` | who is logged in |
@@ -65,6 +65,7 @@ not send the cookie over HTTP.
 | `GET /api/auth/two-factor` | the two-factor login of your account: `available`, `enabled`, `enabled_at`, `recovery_codes` (how many are unused) |
 | `POST /api/auth/two-factor/setup` | `{"password"}`, starts the setup and answers `secret` and `uri` (`otpauth://`) for the authenticator app, once; `409` if it is already on |
 | `POST /api/auth/two-factor/enable` | `{"code"}`, switches it on with a first code of the app and answers `recovery_codes`, once; `403` with `code: second_factor_invalid` for a wrong code |
+| `POST /api/auth/two-factor/cancel` | drops a setup that was started and not completed (it also ends by itself after 15 minutes) |
 | `POST /api/auth/two-factor/disable` | `{"password"}`, switches it off |
 | `POST /api/auth/two-factor/recovery-codes` | `{"password"}`, answers new `recovery_codes`; the old ones stop working |
 | `GET /api/auth/sessions` | where your account is signed in: `id`, `client` (the browser's User-Agent at login), `created_at`, `last_seen_at`, `current` |

@@ -466,3 +466,67 @@ func TestNoSecondFactorWithoutAPasswordOrWithoutThePorts(t *testing.T) {
 		t.Errorf("login without the ports = %v", err)
 	}
 }
+
+// A setup nobody completed does not stay open for guessing.
+func TestAnUnfinishedSetupExpiresAndCanBeCancelled(t *testing.T) {
+	f := newTwoFactorApp(t)
+	ctx := context.Background()
+	u, _, err := f.Auth.SignUp(ctx, tfEmail, tfPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := app.Confirmation{Password: tfPassword}
+	e, err := f.Auth.TwoFactorSetup(ctx, u.ID, confirm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(app.TwoFactorSetupWindow + time.Second)
+	if _, err := f.Auth.TwoFactorEnable(ctx, u.ID, f.code(t, e.Secret, 0)); !errors.Is(err, app.ErrSecondFactorOff) {
+		t.Fatalf("enable after the window = %v; want ErrSecondFactorOff", err)
+	}
+	if _, ok, _ := f.store.SecondFactors.Get(ctx, u.ID); ok {
+		t.Error("the expired setup is still stored")
+	}
+
+	// Cancelling drops a setup in progress ...
+	e, err = f.Auth.TwoFactorSetup(ctx, u.ID, confirm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Auth.TwoFactorCancel(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Auth.TwoFactorEnable(ctx, u.ID, f.code(t, e.Secret, 0)); !errors.Is(err, app.ErrSecondFactorOff) {
+		t.Fatalf("enable after cancelling = %v; want ErrSecondFactorOff", err)
+	}
+	// ... and never a factor that is on.
+	e, err = f.Auth.TwoFactorSetup(ctx, u.ID, confirm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(app.TwoFactorSetupWindow - time.Second) // just in time
+	if _, err := f.Auth.TwoFactorEnable(ctx, u.ID, f.code(t, e.Secret, 0)); err != nil {
+		t.Fatalf("enable within the window = %v", err)
+	}
+	if err := f.Auth.TwoFactorCancel(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.Auth.TwoFactor(ctx, u.ID); !st.Enabled {
+		t.Fatal("cancelling switched an enabled second factor off")
+	}
+}
+
+// Wired with the store but without the arithmetic, an account that has a
+// second factor is closed, not open.
+func TestHalfWiredSecondFactorFailsClosed(t *testing.T) {
+	f := newTwoFactorApp(t)
+	f.enrol(t)
+	half := app.New(app.Deps{
+		Users: f.store.Users, Sessions: f.store.Sessions, Hasher: cryptoHasher{},
+		SecondFactors: f.store.SecondFactors, Clock: func() time.Time { return f.now },
+	})
+	_, token, err := half.Auth.LogInWithCode(context.Background(), tfEmail, tfPassword, "123456", "", "")
+	if err == nil || token != "" || errors.Is(err, app.ErrInvalidSecondFactor) {
+		t.Fatalf("login without the codes port = %q, %v; want an error that is nobody's wrong code", token, err)
+	}
+}

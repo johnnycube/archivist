@@ -43,6 +43,11 @@ const (
 	// valid at any moment). It is checked only after the password verified,
 	// so it tells nobody else anything about the account.
 	MaxSecondFactorFailures = 10
+	// TwoFactorSetupWindow is how long a setup may take from its start to
+	// its first code. A pending secret that nobody completed must not stay
+	// something a stolen session can guess codes of, at the budget's rate,
+	// for as long as it likes.
+	TwoFactorSetupWindow = 15 * time.Minute
 	// totpIssuer is the name authenticator apps show beside the account.
 	totpIssuer = "Archivist"
 )
@@ -93,7 +98,7 @@ func (a AuthService) secondFactorsOn() bool { return a.SecondFactors != nil && a
 // ErrSecondFactorRequired without a code; ErrInvalidSecondFactor for a wrong
 // one; a *TooManyAttemptsError after MaxSecondFactorFailures wrong ones.
 func (a AuthService) secondFactor(ctx context.Context, u domain.User, code string) error {
-	if !a.secondFactorsOn() {
+	if a.SecondFactors == nil {
 		return nil
 	}
 	st, ok, err := a.SecondFactors.Get(ctx, u.ID)
@@ -102,6 +107,9 @@ func (a AuthService) secondFactor(ctx context.Context, u domain.User, code strin
 	}
 	if !ok || !st.Confirmed {
 		return nil
+	}
+	if a.Codes == nil { // wired with half the ports: closed, not open
+		return errors.New("second factor: the account has one, the server cannot check codes (Deps.Codes is nil)")
 	}
 	if normalizeCode(code) == "" {
 		return ErrSecondFactorRequired
@@ -114,6 +122,8 @@ func (a AuthService) secondFactor(ctx context.Context, u domain.User, code strin
 // throttledCode runs one check of a code for userID behind the account's
 // budget of wrong codes. A good code does not reset the budget: the owner
 // logging in must not hand whoever else knows the password a fresh one.
+// Count and record are two steps, as in LogInGuarded: checks running in
+// parallel can overshoot the budget by their number.
 func (a AuthService) throttledCode(ctx context.Context, userID string, check func(now time.Time) (bool, error)) error {
 	now := clockOrNow(a.Clock)
 	key := attemptKey("second-factor", userID)
@@ -143,7 +153,9 @@ func (a AuthService) throttledCode(ctx context.Context, userID string, check fun
 
 // acceptCode reports whether code is good for the confirmed secret in st and
 // uses it up: a code of the authenticator is accepted once per step and never
-// for a step older than one already used; a recovery code once.
+// for a step older than one already used; a recovery code once. It is used
+// up here, before the session exists: a login that fails after this point (a
+// store error) has spent the code.
 func (a AuthService) acceptCode(ctx context.Context, userID string, st TOTPState, code string, now time.Time) (bool, error) {
 	code = normalizeCode(code)
 	if isTOTPCode(code) {
@@ -280,8 +292,10 @@ func (a AuthService) TwoFactorSetup(ctx context.Context, userID string, confirm 
 //
 // It takes no Confirmation: only TwoFactorSetup, which does, creates the
 // pending secret, and only who saw its answer can compute a code. Wrong codes
-// count against the account's budget (MaxSecondFactorFailures), so a stolen
-// session cannot guess its way to switching on a factor nobody holds.
+// count against the account's budget (MaxSecondFactorFailures) and a setup
+// must be completed within TwoFactorSetupWindow, so a stolen session cannot
+// guess its way to switching on a factor nobody holds. Sessions that exist
+// stay: switching the factor on says nothing about who holds them.
 func (a AuthService) TwoFactorEnable(ctx context.Context, userID, code string) ([]string, error) {
 	if !a.secondFactorsOn() {
 		return nil, ErrSecondFactorUnavailable
@@ -295,6 +309,10 @@ func (a AuthService) TwoFactorEnable(ctx context.Context, userID, code string) (
 	}
 	if !ok {
 		return nil, ErrSecondFactorOff
+	}
+	if age := clockOrNow(a.Clock).Sub(st.Since); age > TwoFactorSetupWindow || age < 0 {
+		// Left unfinished: gone, and to be started again with the password.
+		return nil, errors.Join(ErrSecondFactorOff, a.SecondFactors.Abandon(ctx, userID))
 	}
 	code = normalizeCode(code)
 	var step int64
@@ -318,6 +336,15 @@ func (a AuthService) TwoFactorEnable(ctx context.Context, userID, code string) (
 	}
 	a.audit(ctx, userID, AuditTwoFactorEnabled, "")
 	return shown, nil
+}
+
+// TwoFactorCancel drops a setup that was started and not completed. It
+// takes no Confirmation: it removes only what no login depends on yet.
+func (a AuthService) TwoFactorCancel(ctx context.Context, userID string) error {
+	if !a.secondFactorsOn() {
+		return ErrSecondFactorUnavailable
+	}
+	return a.SecondFactors.Abandon(ctx, userID)
 }
 
 // TwoFactorDisable switches the second factor off and discards its recovery

@@ -373,7 +373,8 @@ const SessionClientMax = 256
 // works once, of two concurrent calls one gets true. ReplaceRecoveryCodes
 // puts hashes in the place of all codes of a confirmed secret (false: there
 // is none). Remove deletes secret and codes, pending or confirmed, and
-// reports whether a confirmed secret was removed.
+// reports whether a confirmed secret was removed. Abandon deletes a pending
+// secret only; a confirmed one, or none, is left as it is.
 //
 // Get returns the user's state; ok is false when there is neither a pending
 // nor a confirmed secret.
@@ -385,12 +386,15 @@ type SecondFactors interface {
 	UseRecoveryCode(ctx context.Context, userID, codeHash string, now time.Time) (ok bool, err error)
 	ReplaceRecoveryCodes(ctx context.Context, userID string, hashes []string) (ok bool, err error)
 	Remove(ctx context.Context, userID string) (wasConfirmed bool, err error)
+	Abandon(ctx context.Context, userID string) error
 }
 
 // TOTPState is what SecondFactors knows about one user.
 type TOTPState struct {
 	// Secret is the shared secret, as the OneTimeCodes port made it.
 	Secret string
+	// Since is when Begin stored it.
+	Since time.Time
 	// Confirmed reports that the login asks for a code; ConfirmedAt is since when.
 	Confirmed   bool
 	ConfirmedAt time.Time
