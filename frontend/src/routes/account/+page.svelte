@@ -369,6 +369,18 @@
       {#if sessErr}<div class="err">{sessErr}</div>{/if}
     </div>
 
+    <div class="card">
+      <h3>Export</h3>
+      <p class="muted note">
+        Every event of your archive as one file, one JSON object per line, newest first. The last
+        line says that the export is complete; a file without it was cut off. Photos and other media
+        are not part of it — your original archives are kept on the server.
+      </p>
+      <a class="relogin" href="/api/export/events" download="archivist-events.ndjson">
+        Download events
+      </a>
+    </div>
+
     <div class="card danger">
       <h3>Delete account</h3>
       <p class="muted note">

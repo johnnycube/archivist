@@ -66,6 +66,9 @@ The section **Linked logins** shows every login that opens the account, with the
 day it was linked. Remove one you do not recognise: that also signs out all other sessions. The last login of an account
 without a password cannot be removed.
 
+**Export** downloads every event of the archive as one file with one JSON object per line. Its last line says that the
+export is complete. Media files are not in it.
+
 The section **Sessions** shows where the account is signed in: the browser and system as the browser reported them at
 login, when it signed in and when it was last used. Sign out a session you do not recognise, or all others at once, and
 then change the password. The time of last use can be up to five minutes behind.
