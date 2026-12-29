@@ -26,13 +26,14 @@ import (
 //	                                              default: derived from the request
 //	ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP=1             create an account on a first login
 //	ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL=1           attach a first login to the account with the same verified email
+//	ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=0  1: a provider that never reports auth_time confirms by a new login
 //
 // <ID> is the id upper-cased with "-" as "_" (my-idp → ARCHIVIST_OIDC_MY_IDP_*).
 
 type oidcProviderConfig struct {
 	ID, Name, Issuer, ClientID, ClientSecret, RedirectURL string
 	Scopes                                                []string
-	AutoSignup, LinkByEmail                               bool
+	AutoSignup, LinkByEmail, ReauthWithoutAuthTime        bool
 }
 
 var oidcIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -90,7 +91,7 @@ func parseOIDCProvider(id string, getenv func(string) string) (oidcProviderConfi
 	for _, sw := range []struct {
 		key string
 		dst *bool
-	}{{"AUTO_SIGNUP", &p.AutoSignup}, {"LINK_BY_EMAIL", &p.LinkByEmail}} {
+	}{{"AUTO_SIGNUP", &p.AutoSignup}, {"LINK_BY_EMAIL", &p.LinkByEmail}, {"REAUTH_WITHOUT_AUTH_TIME", &p.ReauthWithoutAuthTime}} {
 		switch v := get(sw.key); v {
 		case "":
 		case "1", "true":
@@ -137,10 +138,11 @@ func newOIDCProviders(cfg config) []app.OIDCProviderConfig {
 			fatal("oidc provider "+pc.ID, err)
 		}
 		slog.Info("oidc provider ready", "id", pc.ID, "issuer", pc.Issuer, "name", pc.Name,
-			"auto_signup", pc.AutoSignup, "link_by_email", pc.LinkByEmail, "redirect_url", pc.RedirectURL)
+			"auto_signup", pc.AutoSignup, "link_by_email", pc.LinkByEmail,
+			"reauth_without_auth_time", pc.ReauthWithoutAuthTime, "redirect_url", pc.RedirectURL)
 		out = append(out, app.OIDCProviderConfig{
 			ID: pc.ID, Name: pc.Name, Provider: p, RedirectURL: pc.RedirectURL,
-			AutoSignup: pc.AutoSignup, LinkByEmail: pc.LinkByEmail,
+			AutoSignup: pc.AutoSignup, LinkByEmail: pc.LinkByEmail, ReauthWithoutAuthTime: pc.ReauthWithoutAuthTime,
 		})
 	}
 	return out

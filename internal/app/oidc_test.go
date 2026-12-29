@@ -379,7 +379,7 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 			return err
 		},
 		"UnlinkLogin": func(c app.Confirmation) error {
-			_, err := a.Auth.UnlinkLogin(ctx, uid, c, "idp", "s1")
+			_, _, err := a.Auth.UnlinkLogin(ctx, uid, c, "idp", "s1")
 			return err
 		},
 	}
@@ -423,10 +423,14 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 	// …also when a fresh login was asked for and the provider ignored that.
 	_, token = providerLogin(t, a, idp, longAgo, true)
 	refused("after a provider that ignored max_age", app.Confirmation{SessionToken: token})
-	// A provider that does not say when confirms nothing on an ordinary login,
+	// A provider that does not say when confirms nothing — also when a fresh
+	// login was asked for: the claim is mandatory then, and both the request
+	// and the attempt's flag passed through the browser.
 	_, token = providerLogin(t, a, idp, time.Time{}, false)
 	refused("after a login without auth_time", app.Confirmation{SessionToken: token})
-	// and a time from the future (beyond clock skew) is not believed.
+	_, token = providerLogin(t, a, idp, time.Time{}, true)
+	refused("after a fresh login without auth_time", app.Confirmation{SessionToken: token})
+	// A time from the future (beyond clock skew) is not believed.
 	_, token = providerLogin(t, a, idp, clock.Now().Add(5*time.Minute), true)
 	refused("after a login from the future", app.Confirmation{SessionToken: token})
 
@@ -438,15 +442,9 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 	clock.Advance(app.ReauthWindow + time.Second)
 	refused("the window after a skewed login", app.Confirmation{SessionToken: token})
 
-	// A provider without auth_time, asked for a fresh login: taken at its word.
-	_, token = providerLogin(t, a, idp, time.Time{}, true)
-	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, app.Confirmation{SessionToken: token}, "r"); err != nil {
-		t.Errorf("fresh login without auth_time = %v; want it confirmed", err)
-	}
-
 	// A fresh login confirms; the account's only login still cannot be removed.
 	_, token = providerLogin(t, a, idp, clock.Now(), true)
-	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrLastLogin) {
+	if _, _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrLastLogin) {
 		t.Errorf("unlinking the only login = %v; want ErrLastLogin", err)
 	}
 	if _, ok, _ := a.Auth.Authenticate(ctx, token); !ok {
@@ -457,7 +455,7 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 		t.Fatalf("first password after a fresh login: %v", err)
 	}
 	// With a password, the login's age confirms nothing any more.
-	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
+	if _, _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
 		t.Errorf("fresh session without the password = %v; want ErrInvalidCredentials", err)
 	}
 }
@@ -474,12 +472,12 @@ func TestUnlinkLoginDoesNotRenewTheConfirmationWindow(t *testing.T) {
 		}
 	}
 	clock.Advance(6 * time.Minute)
-	token, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s2")
-	if err != nil {
-		t.Fatal(err)
+	token, removed, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s2")
+	if err != nil || !removed {
+		t.Fatalf("UnlinkLogin = %v, %v; want it removed", removed, err)
 	}
 	clock.Advance(6 * time.Minute) // 12 minutes after the login, 6 after the unlink
-	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s3"); !errors.Is(err, app.ErrReauthRequired) {
+	if _, _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s3"); !errors.Is(err, app.ErrReauthRequired) {
 		t.Errorf("12 minutes after the login = %v; want ErrReauthRequired", err)
 	}
 	if ids, _ := store.Users.Identities(ctx, uid); len(ids) != 2 {
@@ -529,7 +527,7 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 	// Somebody who logged in through the linked login holds a session.
 	_, viaProvider := providerLogin(t, a, idp, clock.Now(), false)
 
-	if _, err := a.Auth.UnlinkLogin(ctx, me.ID, app.Confirmation{Password: "wrong-password"}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
+	if _, _, err := a.Auth.UnlinkLogin(ctx, me.ID, app.Confirmation{Password: "wrong-password"}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
 		t.Errorf("wrong password = %v; want ErrInvalidCredentials", err)
 	}
 	if _, ok, _ := a.Auth.Authenticate(ctx, viaProvider); !ok {
@@ -538,9 +536,9 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 
 	// Naming another account's login, or none: nothing of theirs is touched
 	// and the answer is the same as for a removal.
-	token2, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "theirs")
-	if err != nil {
-		t.Fatalf("unlinking a login that is not mine = %v; want the idempotent answer", err)
+	token2, removed, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "theirs")
+	if err != nil || removed {
+		t.Fatalf("unlinking a login that is not mine = %v, %v; want the idempotent answer, nothing removed", removed, err)
 	}
 	if u, ok, _ := store.Users.ByIdentity(ctx, "idp", "theirs"); !ok || u.ID != other.ID {
 		t.Fatal("another account's identity was removed")
@@ -556,9 +554,9 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 	}
 	_, viaProvider = providerLogin(t, a, idp, clock.Now(), false)
 
-	fresh, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "s1")
-	if err != nil {
-		t.Fatal(err)
+	fresh, removed, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "s1")
+	if err != nil || !removed {
+		t.Fatalf("UnlinkLogin = %v, %v; want it removed", removed, err)
 	}
 	for name, old := range map[string]string{"the provider's": viaProvider, "the caller's old": token2} {
 		if _, ok, _ := a.Auth.Authenticate(ctx, old); ok {
@@ -624,5 +622,36 @@ func TestOIDCLoginThroughALoginRemovedMeanwhileLeavesNoSession(t *testing.T) {
 	}
 	if _, ok, _ := store.Sessions.Lookup(ctx, sessions.hashes[len(sessions.hashes)-1], time.Now()); ok {
 		t.Error("the login through a removed identity left a live session")
+	}
+}
+
+// The operator's opt-in for a provider that never reports auth_time.
+func TestReauthWithoutAuthTimeIsAnOptIn(t *testing.T) {
+	ctx := context.Background()
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "sso@example.com", EmailVerified: true}}
+	a, _, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{AutoSignup: true, ReauthWithoutAuthTime: true})
+	confirmed := func(token string) error {
+		uid, _, _ := a.Auth.Authenticate(ctx, token)
+		_, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, app.Confirmation{SessionToken: token}, "r")
+		return err
+	}
+	// An ordinary login still confirms nothing.
+	_, token := providerLogin(t, a, idp, time.Time{}, false)
+	if err := confirmed(token); !errors.Is(err, app.ErrReauthRequired) {
+		t.Errorf("ordinary login without auth_time = %v; want ErrReauthRequired", err)
+	}
+	// A fresh one counts from the moment it was made, for the window only.
+	_, token = providerLogin(t, a, idp, time.Time{}, true)
+	if err := confirmed(token); err != nil {
+		t.Errorf("fresh login without auth_time, opted in = %v; want it confirmed", err)
+	}
+	clock.Advance(app.ReauthWindow + time.Second)
+	if err := confirmed(token); !errors.Is(err, app.ErrReauthRequired) {
+		t.Errorf("after the window = %v; want ErrReauthRequired", err)
+	}
+	// The opt-in does not make a REPORTED old auth_time count.
+	_, token = providerLogin(t, a, idp, clock.Now().Add(-time.Hour), true)
+	if err := confirmed(token); !errors.Is(err, app.ErrReauthRequired) {
+		t.Errorf("fresh login with an old auth_time, opted in = %v; want ErrReauthRequired", err)
 	}
 }

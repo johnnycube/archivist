@@ -79,12 +79,16 @@ recent authentication at the provider. Archivist reads the time from the provide
 accepts 10 minutes. For the confirmation it sends the browser to the provider with `max_age=0`, which tells the provider
 to ask for the credentials again.
 
-- Keycloak, Authentik and other providers that implement both: a browser you left open cannot confirm anything, because
-  the provider asks for your credentials.
-- A provider that reports no `auth_time`: Archivist cannot check, and takes the time of the new login. If you are still
-  logged in at the provider, that login needs no credentials. A stolen session of Archivist alone still confirms nothing.
-- A provider that reports an old `auth_time` although it was asked to authenticate again: nothing is confirmed. Give the
-  account a password with `admin reset-password`, and it confirms with that.
+- A provider that reports `auth_time` and asks again for `max_age=0`, as Keycloak does: a browser you left open cannot
+  confirm anything, because the provider asks for your credentials.
+- A provider that reports an old `auth_time` although it was asked to authenticate again: nothing is confirmed.
+- A provider that reports no `auth_time`: nothing is confirmed either, because Archivist cannot tell whether the provider
+  asked.
+
+In the last two cases, give the account a password with `admin reset-password`; it then confirms with that. For a
+provider that never reports `auth_time` you can instead set `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=1`. A new
+login then counts as the confirmation. That is weaker: if the browser is still logged in at the provider, the new login
+needs no credentials, so whoever sits at it can confirm. A stolen session of Archivist alone still confirms nothing.
 
 ## What the provider does not control
 

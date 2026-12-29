@@ -336,6 +336,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `ARCHIVIST_OIDC_<ID>_REDIRECT_URL` | from `PUBLIC_URL` | The callback URL registered with the provider: `https://<host>/api/auth/oidc/<id>/callback` |
 | `ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP` | `1` | `0`: only existing (linked or email-matched) accounts may log in |
 | `ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL` | `1` | `0`: never attach a first login to an existing account by email (it happens only when the provider and the account both verified the address) |
+| `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME` | `0` | `1`: for a provider that never reports `auth_time`, a new login confirms sensitive changes of an account without a password. Weaker: a browser logged in at the provider is enough ([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)) |
 | `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL` |
 | `STAGING_MAX_AGE` | `24h` | Age at which the janitor removes uploads that never became an import (at least `1h`) |
 | `SESSION_TTL` | `720h` | Login lifetime (Go duration, at least `1m`) |

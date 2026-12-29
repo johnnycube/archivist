@@ -91,8 +91,9 @@ type claims struct {
 	AuthTime flexSeconds `json:"auth_time"`
 }
 
-// flexSeconds reads a JSON number of seconds, also when it is quoted; anything
-// else, and anything that is not a positive whole number of seconds, is 0.
+// flexSeconds reads a JSON number of seconds, also when it is quoted or
+// written with a fraction or an exponent (rounded down); anything else, and
+// anything that is not a positive time an int64 holds, is 0.
 type flexSeconds int64
 
 func (s *flexSeconds) UnmarshalJSON(data []byte) error {
@@ -101,8 +102,15 @@ func (s *flexSeconds) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &n); err != nil {
 		return nil //nolint:nilerr // a malformed auth_time is an absent one, not a failed login
 	}
-	if v, err := n.Int64(); err == nil && v > 0 {
-		*s = flexSeconds(v)
+	if v, err := n.Int64(); err == nil {
+		if v > 0 {
+			*s = flexSeconds(v)
+		}
+		return nil
+	}
+	// Below 2^62 the conversion is exact enough and cannot overflow.
+	if f, err := n.Float64(); err == nil && f >= 1 && f < 1<<62 {
+		*s = flexSeconds(f)
 	}
 	return nil
 }

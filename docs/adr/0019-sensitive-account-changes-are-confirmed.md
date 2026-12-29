@@ -38,9 +38,13 @@ password or delete the archive.
   report `auth_time`. A reported `auth_time` is believed whatever was asked
   for; one up to a minute ahead of the server's clock counts as now, one
   further ahead as unknown (`app.oidcAuthTime`).
-- A provider that reports no `auth_time` at all cannot be checked. For a
-  login that asked for a fresh one, the time of the login counts; for any
-  other login, nothing does.
+- A login without `auth_time` confirms nothing, also after a fresh attempt:
+  the claim is mandatory for a `max_age` request, and both that request and
+  the attempt's "fresh" flag (an unsigned cookie) pass through the browser,
+  so somebody at the browser can drop the one and keep the other. For a
+  provider that never reports `auth_time`, the operator can accept that
+  with `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME=1`: a fresh attempt's
+  login then counts from the moment it was made.
 - `GET /api/auth/logins` lists every identity of the account with provider,
   subject, the email the provider reported and the date, including those at
   providers that are no longer configured.
@@ -65,12 +69,15 @@ password or delete the archive.
 - A session alone no longer adds a login, and on an account without a
   password it no longer sets a password or deletes the archive. This holds
   against a stolen session cookie with every provider. Against somebody at
-  an unlocked browser it holds with providers that honour `max_age` and
-  report `auth_time` (Keycloak, Authentik and other complete
-  implementations); with one that does neither, the provider's own session
-  decides, as it does for the login itself.
+  an unlocked browser it holds with providers that report `auth_time` and
+  authenticate again for `max_age=0`. A provider that reports none confirms
+  nothing unless `REAUTH_WITHOUT_AUTH_TIME` is set for it, and then its own
+  session decides, as it does for the login itself.
 - People who log in only through a provider are asked to log in again before
   such a change when their authentication there is older than 10 minutes.
+  With a provider that reports no `auth_time` they cannot confirm at all
+  until the operator sets the option or gives the account a password
+  (`admin reset-password`).
 - Sessions that exist at the upgrade have no authentication time. Accounts
   with a password do not notice; the others log in again before their next
   sensitive change. Nobody is logged out.

@@ -221,7 +221,7 @@ func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	token, err := s.App.Auth.UnlinkLogin(r.Context(), uid, s.confirmation(r, req.Password), req.Provider, req.Subject)
+	token, removed, err := s.App.Auth.UnlinkLogin(r.Context(), uid, s.confirmation(r, req.Password), req.Provider, req.Subject)
 	switch {
 	case s.unconfirmed(w, err, "password is wrong"):
 		return
@@ -232,7 +232,9 @@ func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logger().Info("oidc identity unlinked", "provider", req.Provider, "user", uid)
+	if removed { // only then is the provider a name of ours, not the client's text
+		s.logger().Info("oidc identity unlinked", "provider", req.Provider, "user", uid)
+	}
 	s.setSession(w, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
