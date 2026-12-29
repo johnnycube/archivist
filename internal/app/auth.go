@@ -222,10 +222,8 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 	if err != nil {
 		return domain.User{}, "", err
 	}
+	a.audit(ctx, u.ID, AuditSignedUp, "") // it exists, whatever follows
 	token, err := a.startSession(ctx, u.ID, "", clockOrNow(a.Clock))
-	if err == nil {
-		a.audit(ctx, u.ID, AuditSignedUp, "")
-	}
 	return u, token, err
 }
 
