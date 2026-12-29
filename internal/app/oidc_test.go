@@ -73,11 +73,11 @@ func TestOIDCFirstLoginCreatesAccountAndSession(t *testing.T) {
 		t.Errorf("second login = %+v, %v; want the same user", again, err)
 	}
 	// The account has no password: a password login must fail, and setting a
-	// first password needs no current one.
+	// first password is confirmed by the login just made, not by a password.
 	if _, _, err := a.Auth.LogInGuarded(context.Background(), u.Email, "", "", ""); !errors.Is(err, app.ErrInvalidCredentials) {
 		t.Errorf("password login to a password-less account = %v; want ErrInvalidCredentials", err)
 	}
-	if _, err := a.Auth.ChangePassword(context.Background(), u.ID, "", "a-first-password"); err != nil {
+	if _, err := a.Auth.ChangePassword(context.Background(), u.ID, app.Confirmation{SessionToken: token}, "a-first-password"); err != nil {
 		t.Errorf("setting a first password = %v", err)
 	}
 	if _, _, err := a.Auth.LogInGuarded(context.Background(), u.Email, "a-first-password", "", ""); err != nil {
@@ -153,10 +153,10 @@ func TestOIDCAutoSignupNeedsAVerifiedEmail(t *testing.T) {
 	}
 }
 
-// startLink runs OIDCStartLink for userID.
+// startLink runs OIDCStartLink for userID, whose password is "password123".
 func startLink(t *testing.T, a *app.App, userID string) app.OIDCState {
 	t.Helper()
-	u, st, err := a.Auth.OIDCStartLink("idp", userID, "https://app.example/cb")
+	u, st, err := a.Auth.OIDCStartLink(context.Background(), "idp", userID, app.Confirmation{Password: "password123"}, "https://app.example/cb")
 	if err != nil || u == "" || st.LinkUserID != userID || st.State == "" {
 		t.Fatalf("OIDCStartLink = %q, %+v, %v", u, st, err)
 	}
@@ -195,7 +195,7 @@ func TestOIDCLinkFromSession(t *testing.T) {
 	if err := a.Auth.OIDCFinishLink(ctx, login, login.State, "c", "r", me.ID); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("login attempt finished as a link = %v; want ErrOIDCState", err)
 	}
-	if _, _, err := a.Auth.OIDCStartLink("idp", "", "r"); !errors.Is(err, app.ErrOIDCState) {
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", "", app.Confirmation{Password: "password123"}, "r"); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("OIDCStartLink without a user = %v; want ErrOIDCState", err)
 	}
 
@@ -289,4 +289,216 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// newOIDCClockApp is an app with one provider ("idp") and a settable clock.
+func newOIDCClockApp(t *testing.T, idp *fakeIDP, cfg app.OIDCProviderConfig) (*app.App, *memory.Store, *fakeClock) {
+	t.Helper()
+	store := memory.NewStore(memory.Options{SessionTTL: 24 * time.Hour})
+	clock := newFakeClock()
+	cfg.ID, cfg.Name, cfg.Provider = "idp", "Example IdP", idp
+	return app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Attempts: store.Attempts, Hasher: crypto.Hasher{},
+		OIDC: []app.OIDCProviderConfig{cfg}, Clock: clock.Now,
+	}), store, clock
+}
+
+func TestLinkingALoginNeedsThePassword(t *testing.T) {
+	ctx := context.Background()
+	a, store, _ := newOIDCClockApp(t, &fakeIDP{}, app.OIDCProviderConfig{})
+	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The session, however fresh, is not the confirmation of an account that
+	// has a password.
+	for _, c := range []app.Confirmation{{}, {SessionToken: token}, {Password: "wrong-password", SessionToken: token}} {
+		if u, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, c, "r"); !errors.Is(err, app.ErrInvalidCredentials) || u != "" || st.State != "" {
+			t.Errorf("OIDCStartLink(%+v) = %q, %+v, %v; want ErrInvalidCredentials and no attempt", c, u, st, err)
+		}
+	}
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "nope", me.ID, app.Confirmation{Password: "password123"}, "r"); !errors.Is(err, app.ErrOIDCUnknownProvider) {
+		t.Errorf("unknown provider = %v; want ErrOIDCUnknownProvider", err)
+	}
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", "00000000-0000-4000-8000-000000000000", app.Confirmation{Password: "password123"}, "r"); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("unknown user = %v; want ErrOIDCState", err)
+	}
+	// Wrong passwords are counted: the link is no way to guess the password.
+	for range app.MaxReauthFailures {
+		_, _, _ = a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "wrong-password"}, "r")
+	}
+	var throttled *app.TooManyAttemptsError
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "password123"}, "r"); !errors.As(err, &throttled) {
+		t.Errorf("after %d wrong passwords = %v; want a TooManyAttemptsError", app.MaxReauthFailures, err)
+	}
+	if ids, _ := store.Users.Identities(ctx, me.ID); len(ids) != 0 {
+		t.Errorf("identities = %+v", ids)
+	}
+}
+
+// providerLogin logs in through the fake provider and returns the session.
+func providerLogin(t *testing.T, a *app.App) (userID, token string) {
+	t.Helper()
+	st := start(t, a)
+	u, token, err := a.Auth.OIDCFinish(context.Background(), st, st.State, "code", "https://app.example/cb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.ID, token
+}
+
+func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
+	ctx := context.Background()
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "sso@example.com", EmailVerified: true}}
+	a, store, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{AutoSignup: true})
+	uid, token := providerLogin(t, a)
+	_, otherToken, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Every sensitive change, tried with a given confirmation.
+	changes := map[string]func(c app.Confirmation) error{
+		"ChangePassword": func(c app.Confirmation) error {
+			_, err := a.Auth.ChangePassword(ctx, uid, c, "a-first-password")
+			return err
+		},
+		"DeleteAccount": func(c app.Confirmation) error { return a.Auth.DeleteAccount(ctx, uid, c) },
+		"OIDCStartLink": func(c app.Confirmation) error {
+			_, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, c, "r")
+			return err
+		},
+		"UnlinkLogin": func(c app.Confirmation) error {
+			_, err := a.Auth.UnlinkLogin(ctx, uid, c, "idp", "s1")
+			return err
+		},
+	}
+	refused := func(when string, c app.Confirmation) {
+		t.Helper()
+		for name, change := range changes {
+			if err := change(c); !errors.Is(err, app.ErrReauthRequired) {
+				t.Errorf("%s, %s = %v; want ErrReauthRequired", when, name, err)
+			}
+		}
+	}
+	// What does not prove a recent login of THIS account: no session, a
+	// made-up one, somebody else's (fresh) one, and any password at all.
+	refused("without a session", app.Confirmation{})
+	refused("with a password only", app.Confirmation{Password: "anything-at-all"})
+	refused("with an unknown session", app.Confirmation{SessionToken: "not-a-session"})
+	refused("with another account's session", app.Confirmation{SessionToken: otherToken})
+
+	// The window: still inside at its last instant, outside just after.
+	clock.Advance(app.ReauthWindow)
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, app.Confirmation{SessionToken: token}, "r"); err != nil {
+		t.Errorf("at the end of the window = %v; want it confirmed", err)
+	}
+	clock.Advance(time.Second)
+	refused("after the window", app.Confirmation{SessionToken: token})
+	if _, ok, _ := a.Auth.Authenticate(ctx, token); !ok {
+		t.Error("the session itself must outlive the window")
+	}
+	if u, ok, _ := store.Users.ByID(ctx, uid); !ok || u.PasswordHash != "" {
+		t.Fatalf("a refused change had an effect: %+v, %v", u, ok)
+	}
+
+	// A new login confirms; the account's only login still cannot be removed.
+	_, token = providerLogin(t, a)
+	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrLastLogin) {
+		t.Errorf("unlinking the only login = %v; want ErrLastLogin", err)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, token); !ok {
+		t.Error("a refused unlink ended the session")
+	}
+	token, err = a.Auth.ChangePassword(ctx, uid, app.Confirmation{SessionToken: token}, "a-first-password")
+	if err != nil {
+		t.Fatalf("first password after a fresh login: %v", err)
+	}
+	// With a password, the session's age confirms nothing any more.
+	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
+		t.Errorf("fresh session without the password = %v; want ErrInvalidCredentials", err)
+	}
+}
+
+func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
+	ctx := context.Background()
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@idp.example", EmailVerified: true}}
+	a, store, _ := newOIDCClockApp(t, idp, app.OIDCProviderConfig{})
+	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, otherToken, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := app.Confirmation{Password: "password123"}
+	st, err := func() (app.OIDCState, error) {
+		_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, confirm, "r")
+		return st, err
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", me.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Users.LinkIdentity(ctx, me.ID, "retired", "old", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Users.LinkIdentity(ctx, other.ID, "idp", "theirs", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := a.Auth.LinkedLogins(ctx, me.ID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("LinkedLogins = %+v, %v; want two", got, err)
+	}
+	if got[0].Provider != "idp" || got[0].ProviderName != "Example IdP" || got[0].Subject != "s1" || got[0].Email != "me@idp.example" {
+		t.Errorf("first login = %+v", got[0])
+	}
+	// A login at a provider that is no longer configured is still shown.
+	if got[1].Provider != "retired" || got[1].ProviderName != "" {
+		t.Errorf("second login = %+v; want the retired provider without a name", got[1])
+	}
+
+	// Somebody who logged in through the linked login holds a session.
+	_, viaProvider := providerLogin(t, a)
+
+	if _, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "theirs"); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("unlinking another account's login = %v; want ErrNotFound", err)
+	}
+	if _, err := a.Auth.UnlinkLogin(ctx, me.ID, app.Confirmation{Password: "wrong-password"}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
+		t.Errorf("wrong password = %v; want ErrInvalidCredentials", err)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, viaProvider); !ok {
+		t.Fatal("a refused unlink ended a session")
+	}
+
+	fresh, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, old := range map[string]string{"the provider's": viaProvider, "the caller's old": token} {
+		if _, ok, _ := a.Auth.Authenticate(ctx, old); ok {
+			t.Errorf("%s session survived the unlink", name)
+		}
+	}
+	if uid, ok, _ := a.Auth.Authenticate(ctx, fresh); !ok || uid != me.ID {
+		t.Errorf("the returned session = %q, %v; want the caller's", uid, ok)
+	}
+	if uid, ok, _ := a.Auth.Authenticate(ctx, otherToken); !ok || uid != other.ID {
+		t.Error("another account's session was revoked")
+	}
+	if _, ok, _ := store.Users.ByIdentity(ctx, "idp", "s1"); ok {
+		t.Error("the identity is still linked")
+	}
+	if u, ok, _ := store.Users.ByIdentity(ctx, "idp", "theirs"); !ok || u.ID != other.ID {
+		t.Error("another account's identity was removed")
+	}
+	// The provider no longer opens the account.
+	st2 := start(t, a)
+	if _, _, err := a.Auth.OIDCFinish(ctx, st2, st2.State, "c", "https://app.example/cb", ""); err == nil {
+		t.Error("the removed login still logs in")
+	}
 }

@@ -63,7 +63,7 @@ func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 	// blobs for a user who no longer exists. The refusal has no side effects.
 	queued := enqueue(t, a, u.ID)
 	_, tok, _ := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", "")
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.Is(err, app.ErrJobBusy) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.Is(err, app.ErrJobBusy) {
 		t.Fatalf("delete with a queued import err = %v, want ErrJobBusy", err)
 	}
 	if _, ok, _ := a.Auth.Authenticate(ctx, tok); !ok {
@@ -73,14 +73,14 @@ func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 
 	// A blob-store failure must leave the account intact and deletable.
 	blobs.failDelete = errors.New("object store down")
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err == nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err == nil {
 		t.Fatal("delete succeeded although the blobs could not be removed")
 	}
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", ""); err != nil {
 		t.Fatalf("account is gone after a failed deletion (not retryable): %v", err)
 	}
 	blobs.failDelete = nil
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err != nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 
@@ -510,15 +510,15 @@ func TestPasswordRechecksAreThrottled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < app.MaxReauthFailures; i++ {
-		if _, err := a.Auth.ChangePassword(ctx, u.ID, "wrong", "new-password-1"); !errors.Is(err, app.ErrInvalidCredentials) {
+		if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "wrong"}, "new-password-1"); !errors.Is(err, app.ErrInvalidCredentials) {
 			t.Fatalf("attempt %d = %v; want ErrInvalidCredentials", i, err)
 		}
 	}
 	var throttled *app.TooManyAttemptsError
-	if _, err := a.Auth.ChangePassword(ctx, u.ID, "password123", "new-password-1"); !errors.As(err, &throttled) || throttled.RetryAfter <= 0 {
+	if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, "new-password-1"); !errors.As(err, &throttled) || throttled.RetryAfter <= 0 {
 		t.Errorf("after %d wrong passwords, even the right one = %v; want TooManyAttemptsError", app.MaxReauthFailures, err)
 	}
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.As(err, &throttled) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.As(err, &throttled) {
 		t.Errorf("account deletion shares the throttle: %v", err)
 	}
 	// Logging in is a different budget.
@@ -540,11 +540,11 @@ func TestAccountDeletionWaitsForUploadsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.Is(err, app.ErrJobBusy) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.Is(err, app.ErrJobBusy) {
 		t.Errorf("deleting during an upload = %v; want ErrJobBusy", err)
 	}
 	release()
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err != nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err != nil {
 		t.Errorf("deleting after the upload ended = %v", err)
 	}
 }

@@ -61,7 +61,8 @@ The first matching rule applies:
 
 An account made with a password has no verified address. So a provider's login is not attached to it by itself, even if
 the address is the same. Otherwise somebody could register your address first and receive your login later. To connect the
-two, log in with the password, open **Account** and press **Link**.
+two, log in with the password, open **Account**, enter the password under **Linked logins** and press **Link**. The
+same section lists the logins that are linked and removes them.
 
 ![The account page with the section Linked logins and the button Link beside Example login](../images/account-linked-logins.webp)
 
@@ -77,7 +78,7 @@ The provider decides who can log in through it. Everything after that is up to A
 
 - A password that exists keeps working. Someone you block at the provider can still log in with it.
 - A session that exists goes on, up to 30 days. Blocking at the provider does not end it.
-- A link cannot be undone, neither by the user nor with a command.
+- A link stays until someone removes it: the user on the account page, or you with `admin unlink-logins`.
 - A deleted person who is still admitted by the provider gets a new, empty account at the next login, unless
   `…_AUTO_SIGNUP=0`.
 

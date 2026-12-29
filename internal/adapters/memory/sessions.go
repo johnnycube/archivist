@@ -22,6 +22,7 @@ type Sessions struct {
 
 type session struct {
 	userID   string
+	started  time.Time
 	expires  time.Time
 	lastSeen time.Time
 }
@@ -59,7 +60,7 @@ func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previou
 	if prev, ok := s.m[previousHash]; ok && prev.userID == userID {
 		delete(s.m, previousHash)
 	}
-	s.m[tokenHash] = session{userID: userID, expires: now.Add(s.ttl), lastSeen: now}
+	s.m[tokenHash] = session{userID: userID, started: now, expires: now.Add(s.ttl), lastSeen: now}
 	return nil
 }
 
@@ -75,6 +76,17 @@ func (s *Sessions) Lookup(_ context.Context, tokenHash string, now time.Time) (s
 		s.m[tokenHash] = sess
 	}
 	return sess.userID, true, nil
+}
+
+// StartedAt reports a live session's owner and creation time (see app.Sessions).
+func (s *Sessions) StartedAt(_ context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[tokenHash]
+	if !ok || !s.live(sess, now) {
+		return "", time.Time{}, false, nil
+	}
+	return sess.userID, sess.started, true, nil
 }
 
 func (s *Sessions) Revoke(_ context.Context, tokenHash string) error {

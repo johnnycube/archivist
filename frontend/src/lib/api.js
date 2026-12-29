@@ -7,7 +7,10 @@ async function req(path, opts = {}) {
     if (r.status === 401 && !path.startsWith('/api/auth/')) {
       window.location.reload();
     }
-    throw new Error(data.error || `HTTP ${r.status}`);
+    const err = new Error(data.error || `HTTP ${r.status}`);
+    // A machine-readable reason, where the server gives one ("reauth_required").
+    err.code = data.code || '';
+    throw err;
   }
   return data;
 }
@@ -34,11 +37,17 @@ export const api = {
   oidcProviders: () => req('/api/auth/oidc'),
   // What the login page offers: {signup: bool, providers: [{id, name}]}.
   authOptions: () => req('/api/auth/options'),
-  // Starts linking provider `id` to the signed-in account: answers {url}, the
-  // provider page to navigate to; it returns to /account?linked=<id> or
-  // /account?link_error=<code>.
-  linkProvider: (id) =>
-    req('/api/auth/oidc/' + encodeURIComponent(id) + '/link', { method: 'POST' }),
+  // Starts linking provider `id` to the signed-in account, confirmed with the
+  // account's password: answers {url}, the provider page to navigate to; it
+  // returns to /account?linked=<id> or /account?link_error=<code>.
+  linkProvider: (id, password) =>
+    jsonPost('/api/auth/oidc/' + encodeURIComponent(id) + '/link', { password }),
+  // The account's linked logins: {logins: [{provider, provider_name, subject,
+  // email, linked_at}]}.
+  logins: () => req('/api/auth/logins'),
+  // Removes one linked login; every other session of the account ends.
+  unlinkLogin: (provider, subject, password) =>
+    jsonPost('/api/auth/logins/unlink', { provider, subject, password }),
   signup: (email, password) => jsonPost('/api/auth/signup', { email, password }),
   login: (email, password) => jsonPost('/api/auth/login', { email, password }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/adapters/rest"
 	"github.com/johnnycube/archivist/internal/app"
@@ -173,11 +174,15 @@ func TestOIDCRedirectURLFollowsTrustedProxy(t *testing.T) {
 	}
 }
 
+// linkConfirm is the body that confirms a link or an unlink for the account
+// signup makes.
+const linkConfirm = `{"password":"password123"}`
+
 // startLink POSTs /link with the session and returns the attempt cookie and
 // the state the provider would echo back.
 func startLink(t *testing.T, h http.Handler, session *http.Cookie) (*http.Cookie, string) {
 	t.Helper()
-	rec := request(h, "POST", "/api/auth/oidc/idp/link", "", nil, session)
+	rec := request(h, "POST", "/api/auth/oidc/idp/link", linkConfirm, nil, session)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("link start = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -201,14 +206,25 @@ func TestOIDCLinkFromAccountPage(t *testing.T) {
 	h := oidcHandler(t, idp, false)
 	session := signup(t, h) // me@x.com, a password account
 
-	if rec := request(h, "POST", "/api/auth/oidc/idp/link", "", nil); rec.Code != http.StatusUnauthorized {
+	if rec := request(h, "POST", "/api/auth/oidc/idp/link", linkConfirm, nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("link start without a session = %d; want 401", rec.Code)
 	}
-	if rec := request(h, "POST", "/api/auth/oidc/idp/link", "", map[string]string{"Sec-Fetch-Site": "cross-site"}, session); rec.Code != http.StatusForbidden {
+	if rec := request(h, "POST", "/api/auth/oidc/idp/link", linkConfirm, map[string]string{"Sec-Fetch-Site": "cross-site"}, session); rec.Code != http.StatusForbidden {
 		t.Errorf("cross-site link start = %d; want 403", rec.Code)
 	}
-	if rec := request(h, "POST", "/api/auth/oidc/nope/link", "", nil, session); rec.Code != http.StatusNotFound {
+	if rec := request(h, "POST", "/api/auth/oidc/nope/link", linkConfirm, nil, session); rec.Code != http.StatusNotFound {
 		t.Errorf("link start with an unknown provider = %d; want 404", rec.Code)
+	}
+	// A session alone does not link a login: the password confirms it.
+	for _, body := range []string{`{}`, `{"password":""}`, `{"password":"not-the-password"}`} {
+		// (Another client address: the route's per-IP limit is not the subject.)
+		rec := request(h, "POST", "/api/auth/oidc/idp/link", body, map[string]string{"RemoteAddr": "192.0.2.50:1"}, session)
+		if rec.Code != http.StatusForbidden || cookieNamed(rec, "archivist_oidc") != nil {
+			t.Errorf("link start with body %s = %d, attempt cookie %v; want 403 and none", body, rec.Code, cookieNamed(rec, "archivist_oidc"))
+		}
+	}
+	if rec := request(h, "POST", "/api/auth/oidc/idp/link", "", map[string]string{"RemoteAddr": "192.0.2.50:1"}, session); rec.Code != http.StatusBadRequest {
+		t.Errorf("link start without a body = %d; want 400", rec.Code)
 	}
 
 	// Before linking, the provider login is refused: the password account's
@@ -279,6 +295,187 @@ func TestOIDCLinkRefusedByProvider(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Header().Get("Location") != "/account?link_error=denied" {
 		t.Errorf("refused link = %q; want link_error=denied", rec.Header().Get("Location"))
+	}
+}
+
+// linkIDP links the provider's identity to the session's account.
+func linkIDP(t *testing.T, h http.Handler, session *http.Cookie) {
+	t.Helper()
+	attempt, state := startLink(t, h, session)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "/api/auth/oidc/idp/callback?"+url.Values{"state": {state}, "code": {"good"}}.Encode(), nil)
+	req.AddCookie(attempt)
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Location") != "/account?linked=idp" {
+		t.Fatalf("link callback = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+type loginsBody struct {
+	Logins []struct {
+		Provider     string    `json:"provider"`
+		ProviderName string    `json:"provider_name"`
+		Subject      string    `json:"subject"`
+		Email        string    `json:"email"`
+		LinkedAt     time.Time `json:"linked_at"`
+	} `json:"logins"`
+}
+
+func logins(t *testing.T, h http.Handler, session *http.Cookie) loginsBody {
+	t.Helper()
+	rec := request(h, "GET", "/api/auth/logins", "", nil, session)
+	var body loginsBody
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Logins == nil {
+		t.Fatalf("logins = %d: %s", rec.Code, rec.Body.String())
+	}
+	return body
+}
+
+func TestLinkedLoginsAreListedAndRemoved(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@idp.example", EmailVerified: true}}
+	h := oidcHandler(t, idp, false)
+	session := signup(t, h) // me@x.com, password123
+
+	if rec := request(h, "GET", "/api/auth/logins", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("logins without a session = %d; want 401", rec.Code)
+	}
+	if got := logins(t, h, session); len(got.Logins) != 0 {
+		t.Errorf("logins before linking = %+v", got)
+	}
+	linkIDP(t, h, session)
+	got := logins(t, h, session)
+	if len(got.Logins) != 1 || got.Logins[0].Provider != "idp" || got.Logins[0].ProviderName != "Example IdP" ||
+		got.Logins[0].Subject != "s1" || got.Logins[0].Email != "me@idp.example" || got.Logins[0].LinkedAt.IsZero() {
+		t.Fatalf("logins after linking = %+v", got)
+	}
+	// The provider now opens the account: that session is the one to evict.
+	attempt, state := startLogin(t, h)
+	rec := callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode())
+	viaProvider := cookieNamed(rec, rest.CookieName)
+	if rec.Header().Get("Location") != "/" || viaProvider == nil || !signedIn(h, viaProvider) {
+		t.Fatalf("provider login = %q, cookie %v", rec.Header().Get("Location"), viaProvider)
+	}
+
+	const unlink = "/api/auth/logins/unlink"
+	if rec := request(h, "POST", unlink, `{"provider":"idp","subject":"s1","password":"password123"}`, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unlink without a session = %d; want 401", rec.Code)
+	}
+	if rec := request(h, "POST", unlink, `{"provider":"idp","subject":"s1","password":"password123"}`, map[string]string{"Sec-Fetch-Site": "cross-site"}, session); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site unlink = %d; want 403", rec.Code)
+	}
+	for _, body := range []string{`{"provider":"idp","subject":"s1"}`, `{"provider":"idp","subject":"s1","password":"wrong-password"}`} {
+		if rec := request(h, "POST", unlink, body, nil, session); rec.Code != http.StatusForbidden {
+			t.Errorf("unlink with body %s = %d; want 403", body, rec.Code)
+		}
+	}
+	if rec := request(h, "POST", unlink, `{"provider":"idp","subject":"nope","password":"password123"}`, nil, session); rec.Code != http.StatusNotFound {
+		t.Errorf("unlink of an unknown login = %d; want 404", rec.Code)
+	}
+	if len(logins(t, h, session).Logins) != 1 || !signedIn(h, viaProvider) {
+		t.Fatal("a refused unlink changed something")
+	}
+
+	rec = request(h, "POST", unlink, `{"provider":"idp","subject":"s1","password":"password123"}`, nil, session)
+	fresh := cookieNamed(rec, rest.CookieName)
+	if rec.Code != http.StatusOK || fresh == nil || fresh.Value == "" || fresh.Value == session.Value {
+		t.Fatalf("unlink = %d: %s (cookie %v)", rec.Code, rec.Body.String(), fresh)
+	}
+	if signedIn(h, viaProvider) || signedIn(h, session) {
+		t.Error("unlinking left an older session alive")
+	}
+	if !signedIn(h, fresh) {
+		t.Fatal("the session the unlink answered with is not live")
+	}
+	if got := logins(t, h, fresh); len(got.Logins) != 0 {
+		t.Errorf("logins after unlinking = %+v", got)
+	}
+	// The provider no longer opens the account.
+	attempt, state = startLogin(t, h)
+	if rec := callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()); rec.Header().Get("Location") == "/" || cookieNamed(rec, rest.CookieName) != nil {
+		t.Errorf("provider login after unlinking = %q, session cookie %v", rec.Header().Get("Location"), cookieNamed(rec, rest.CookieName))
+	}
+}
+
+func TestLinkedLoginsOfAnotherAccountAreOutOfReach(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "owner@x.com", EmailVerified: true}}
+	h := oidcHandler(t, idp, true)
+	attempt, state := startLogin(t, h) // owner@x.com, created by the provider
+	owner := cookieNamed(callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()), rest.CookieName)
+	if owner == nil {
+		t.Fatal("no owner session")
+	}
+	me := signup(t, h) // me@x.com
+	if got := logins(t, h, me); len(got.Logins) != 0 {
+		t.Errorf("another account's logins are listed: %+v", got)
+	}
+	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1","password":"password123"}`, nil, me); rec.Code != http.StatusNotFound {
+		t.Errorf("unlinking another account's login = %d; want 404", rec.Code)
+	}
+	if got := logins(t, h, owner); len(got.Logins) != 1 || !signedIn(h, owner) {
+		t.Errorf("the owner's login was touched: %+v", got)
+	}
+}
+
+func TestPasswordlessAccountConfirmsWithARecentLogin(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "sso@x.com", EmailVerified: true}}
+	deps := newDeps(t)
+	now := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+	deps.Clock = func() time.Time { return now }
+	deps.OIDC = []app.OIDCProviderConfig{{ID: "idp", Name: "Example IdP", Provider: idp, AutoSignup: true}}
+	h := rest.New(app.New(deps), false).Handler()
+
+	login := func() *http.Cookie {
+		t.Helper()
+		attempt, state := startLogin(t, h)
+		c := cookieNamed(callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()), rest.CookieName)
+		if c == nil {
+			t.Fatal("no session after the provider login")
+		}
+		return c
+	}
+	session := login()
+	now = now.Add(app.ReauthWindow + time.Second)
+
+	// The session is still good for reading, but too old to confirm anything.
+	if !signedIn(h, session) {
+		t.Fatal("the session ended")
+	}
+	for name, call := range map[string]struct{ path, body string }{
+		"set a password": {"/api/auth/password", `{"current":"","new":"a-first-password"}`},
+		"delete":         {"/api/auth/delete", `{"password":""}`},
+		"link":           {"/api/auth/oidc/idp/link", `{"password":""}`},
+		"unlink":         {"/api/auth/logins/unlink", `{"provider":"idp","subject":"s1","password":""}`},
+	} {
+		rec := request(h, "POST", call.path, call.body, nil, session)
+		var body struct{ Code string }
+		if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Code != "reauth_required" {
+			t.Errorf("%s with an old login = %d %s; want 403 reauth_required", name, rec.Code, rec.Body.String())
+		}
+	}
+	if !signedIn(h, session) || len(logins(t, h, session).Logins) != 1 {
+		t.Fatal("a refused change had an effect")
+	}
+
+	// Logging in again is the confirmation. The only login cannot be removed…
+	session = login()
+	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1"}`, nil, session); rec.Code != http.StatusConflict {
+		t.Errorf("unlinking the only login = %d; want 409", rec.Code)
+	}
+	// …until there is a password.
+	rec := request(h, "POST", "/api/auth/password", `{"new":"a-first-password"}`, nil, session)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setting the first password after a fresh login = %d: %s", rec.Code, rec.Body.String())
+	}
+	session = cookieNamed(rec, rest.CookieName)
+	// From here on the password confirms, not the login's age. (Another
+	// client address: the route's per-IP limit is not the subject.)
+	elsewhere := map[string]string{"RemoteAddr": "192.0.2.51:1"}
+	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1"}`, elsewhere, session); rec.Code != http.StatusForbidden {
+		t.Errorf("unlink without the new password = %d; want 403", rec.Code)
+	}
+	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1","password":"a-first-password"}`, elsewhere, session); rec.Code != http.StatusOK {
+		t.Errorf("unlink with the password = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

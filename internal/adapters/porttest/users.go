@@ -2,6 +2,7 @@ package porttest
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -81,6 +82,162 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 		for _, id := range []string{unknownID, malformedID, ""} {
 			if err := users.LinkIdentity(ctx, id, "idp", "sub-3", ""); !errors.Is(err, app.ErrNotFound) {
 				t.Errorf("LinkIdentity(user %q) = %v; want ErrNotFound", id, err)
+			}
+		}
+	})
+
+	t.Run("Identities lists the user's own, in order, with what was linked", func(t *testing.T) {
+		users := factory(t)
+		a, err := users.Create(ctx, "a@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := users.Create(ctx, "b@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := users.Identities(ctx, a.ID); err != nil || got == nil || len(got) != 0 {
+			t.Errorf("Identities(no links) = %#v,%v; want an empty, non-nil list", got, err)
+		}
+		for _, l := range []struct{ user, provider, subject, email string }{
+			{a.ID, "zitadel", "1", "a@zitadel.example"}, {a.ID, "gitea", "2", ""}, {b.ID, "gitea", "9", "b@example.com"},
+		} {
+			if err := users.LinkIdentity(ctx, l.user, l.provider, l.subject, l.email); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := users.Identities(ctx, a.ID)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("Identities(a) = %+v,%v; want two", got, err)
+		}
+		if got[0].Provider != "gitea" || got[0].Subject != "2" || got[0].Email != "" ||
+			got[1].Provider != "zitadel" || got[1].Subject != "1" || got[1].Email != "a@zitadel.example" {
+			t.Errorf("Identities(a) = %+v; want gitea/2 then zitadel/1 with its email", got)
+		}
+		for _, i := range got {
+			if i.LinkedAt.IsZero() {
+				t.Errorf("identity %s/%s has no LinkedAt", i.Provider, i.Subject)
+			}
+		}
+		for _, id := range []string{unknownID, malformedID, ""} {
+			if got, err := users.Identities(ctx, id); err != nil || got == nil || len(got) != 0 {
+				t.Errorf("Identities(%q) = %#v,%v; want an empty, non-nil list", id, got, err)
+			}
+		}
+	})
+
+	t.Run("UnlinkIdentity removes only the user's own identity", func(t *testing.T) {
+		users := factory(t)
+		a, err := users.Create(ctx, "a@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := users.Create(ctx, "b@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := users.LinkIdentity(ctx, a.ID, "idp", "sub-a", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.LinkIdentity(ctx, b.ID, "idp", "sub-b", ""); err != nil {
+			t.Fatal(err)
+		}
+		usable := []string{"idp"}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-b", usable); ok || err != nil {
+			t.Errorf("unlinking b's identity as a = %v,%v; want false,nil", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "sub-b"); !ok {
+			t.Fatal("a removed b's identity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "nope", usable); ok || err != nil {
+			t.Errorf("unlinking an unknown identity = %v,%v; want false,nil", ok, err)
+		}
+		for _, id := range []string{unknownID, malformedID, ""} {
+			if ok, err := users.UnlinkIdentity(ctx, id, "idp", "sub-a", usable); ok || err != nil {
+				t.Errorf("UnlinkIdentity(user %q) = %v,%v; want false,nil", id, ok, err)
+			}
+		}
+		// a has a password: its only identity may go.
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-a", usable); !ok || err != nil {
+			t.Fatalf("unlinking a's identity = %v,%v; want true,nil", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "sub-a"); ok {
+			t.Error("the identity still resolves after UnlinkIdentity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-a", usable); ok || err != nil {
+			t.Errorf("unlinking it again = %v,%v; want false,nil", ok, err)
+		}
+		// Free again: another user may link it.
+		if err := users.LinkIdentity(ctx, b.ID, "idp", "sub-a", ""); err != nil {
+			t.Errorf("linking a removed identity to another user = %v", err)
+		}
+	})
+
+	t.Run("UnlinkIdentity keeps a password-less user's last usable login", func(t *testing.T) {
+		users := factory(t)
+		u, err := users.Create(ctx, "sso@example.com", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []struct{ provider, subject string }{{"idp", "1"}, {"idp", "2"}, {"gone", "1"}} {
+			if err := users.LinkIdentity(ctx, u.ID, l.provider, l.subject, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		usable := []string{"idp"}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "1", usable); !ok || err != nil {
+			t.Fatalf("unlinking one of two usable logins = %v,%v; want true,nil", ok, err)
+		}
+		// What remains: idp/2 and gone/1, and "gone" cannot be logged in through.
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); ok || !errors.Is(err, app.ErrLastLogin) {
+			t.Errorf("unlinking the last usable login = %v,%v; want false,ErrLastLogin", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "2"); !ok {
+			t.Error("a refused UnlinkIdentity removed the identity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", nil); ok || !errors.Is(err, app.ErrLastLogin) {
+			t.Errorf("with no usable provider = %v,%v; want false,ErrLastLogin", ok, err)
+		}
+		// The unusable one is not what keeps the account open: it may go.
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "gone", "1", usable); !ok || err != nil {
+			t.Errorf("unlinking an unusable login = %v,%v; want true,nil", ok, err)
+		}
+		// With a password nothing has to remain.
+		if err := users.UpdatePassword(ctx, u.ID, "hash"); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); !ok || err != nil {
+			t.Errorf("unlinking the last login of a user with a password = %v,%v; want true,nil", ok, err)
+		}
+	})
+
+	t.Run("concurrent UnlinkIdentity never removes a password-less user's last login", func(t *testing.T) {
+		users := factory(t)
+		for round := range 20 {
+			u, err := users.Create(ctx, fmt.Sprintf("race-%d@example.com", round), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			subjects := []string{fmt.Sprintf("r%d-1", round), fmt.Sprintf("r%d-2", round)}
+			for _, sub := range subjects {
+				if err := users.LinkIdentity(ctx, u.ID, "idp", sub, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			results := make([]error, len(subjects))
+			for i, sub := range subjects {
+				wg.Go(func() {
+					_, results[i] = users.UnlinkIdentity(ctx, u.ID, "idp", sub, []string{"idp"})
+				})
+			}
+			wg.Wait()
+			left, err := users.Identities(ctx, u.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(left) != 1 {
+				t.Fatalf("round %d: %d identities left (%v); want exactly one", round, len(left), results)
 			}
 		}
 	})

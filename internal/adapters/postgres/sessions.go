@@ -88,6 +88,24 @@ func (s *Sessions) Lookup(ctx context.Context, tokenHash string, now time.Time) 
 	return userID, true, nil
 }
 
+// StartedAt reads the session's creation time under Lookup's liveness rule.
+func (s *Sessions) StartedAt(ctx context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+	var (
+		userID  string
+		started time.Time
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT user_id, created_at FROM sessions WHERE token_hash=$1 AND expires_at > $2 AND last_seen_at > $3`,
+		tokenHash, now.UTC(), s.idleCutoff(now)).Scan(&userID, &started)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return "", time.Time{}, false, err
+	}
+	return userID, started, true, nil
+}
+
 func (s *Sessions) Revoke(ctx context.Context, tokenHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=$1`, tokenHash)
 	return err

@@ -49,6 +49,57 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 		}
 	})
 
+	t.Run("StartedAt is when the session was created, while it is live", func(t *testing.T) {
+		s, env := newStore(t, ttl, 30*time.Minute)
+		alice, bob := env.NewUser(t), env.NewUser(t)
+		if err := s.Create(ctx, "hash-alice", alice, t0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateReplacing(ctx, "hash-bob", bob, "", t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		uid, started, ok, err := s.StartedAt(ctx, "hash-alice", t0.Add(10*time.Minute))
+		if err != nil || !ok || uid != alice || !started.Equal(t0) {
+			t.Errorf("StartedAt(alice's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, alice, t0)
+		}
+		uid, started, ok, err = s.StartedAt(ctx, "hash-bob", t0.Add(10*time.Minute))
+		if err != nil || !ok || uid != bob || !started.Equal(t0.Add(time.Minute)) {
+			t.Errorf("StartedAt(bob's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, bob, t0.Add(time.Minute))
+		}
+		// Use does not move the start.
+		if _, ok := lookup(t, s, "hash-alice", t0.Add(20*time.Minute)); !ok {
+			t.Fatal("alice's session ended early")
+		}
+		if _, started, ok, _ := s.StartedAt(ctx, "hash-alice", t0.Add(21*time.Minute)); !ok || !started.Equal(t0) {
+			t.Errorf("StartedAt after use = %v,%v; want %v,true", started, ok, t0)
+		}
+		// StartedAt is not use: bob's session, never looked up, idles out.
+		if _, _, ok, _ := s.StartedAt(ctx, "hash-bob", t0.Add(25*time.Minute)); !ok {
+			t.Fatal("bob's session ended before its idle timeout")
+		}
+		if _, _, ok, err := s.StartedAt(ctx, "hash-bob", t0.Add(32*time.Minute)); ok || err != nil {
+			t.Errorf("StartedAt of an idle session = %v,%v; want false,nil", ok, err)
+		}
+		if _, ok := lookup(t, s, "hash-bob", t0.Add(32*time.Minute)); ok {
+			t.Error("StartedAt kept an idle session alive")
+		}
+		// Dead for Lookup, dead for StartedAt.
+		for _, hash := range []string{"hash-nobody", ""} {
+			if _, _, ok, err := s.StartedAt(ctx, hash, t0); ok || err != nil {
+				t.Errorf("StartedAt(%q) = %v,%v; want false,nil", hash, ok, err)
+			}
+		}
+		if _, _, ok, err := s.StartedAt(ctx, "hash-alice", t0.Add(ttl)); ok || err != nil {
+			t.Errorf("StartedAt of an expired session = %v,%v; want false,nil", ok, err)
+		}
+		if err := s.Revoke(ctx, "hash-alice"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok, _ := s.StartedAt(ctx, "hash-alice", t0.Add(22*time.Minute)); ok {
+			t.Error("StartedAt of a revoked session reported it live")
+		}
+	})
+
 	t.Run("sessions expire after the TTL, by the caller's clock", func(t *testing.T) {
 		s, env := factory(t, ttl)
 		u := env.NewUser(t)

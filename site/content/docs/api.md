@@ -60,11 +60,17 @@ not send the cookie over HTTP.
 | `GET /api/auth/me` | who is logged in |
 | `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
+| `GET /api/auth/logins` | the logins of identity providers that are linked to your account |
+| `POST /api/auth/logins/unlink` | `{"provider", "subject", "password"}`, removes one of them and ends the other logins |
 | `GET /api/auth/options` | whether sign-up is open, and the identity providers; no login needed |
 | `GET /api/auth/oidc` | the identity providers; no login needed |
 | `GET /api/auth/oidc/{id}/start` | starts a login there, meant for the browser |
 | `GET /api/auth/oidc/{id}/callback` | where the provider sends the browser back; not for scripts |
-| `POST /api/auth/oidc/{id}/link` | returns the `url` that links the provider to your account |
+| `POST /api/auth/oidc/{id}/link` | `{"password"}`, returns the `url` that links the provider to your account |
+
+Changing the password, deleting the account, and linking or removing a login need the account's password. An account
+without a password must have logged in during the last 10 minutes instead. If the login is older, the answer is `403`
+with `"code": "reauth_required"`: log in through the provider again and repeat the request.
 
 ## Imports
 

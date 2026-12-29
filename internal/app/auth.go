@@ -121,6 +121,31 @@ const (
 	MaxReauthFailures = 10
 )
 
+// ErrReauthRequired is returned when a sensitive change needs a login more
+// recent than the session's (see Confirmation).
+var ErrReauthRequired = errors.New("log in again to confirm this change")
+
+// ReauthWindow is how recent the login of an account without a password must
+// be to confirm a sensitive change (see Confirmation).
+const ReauthWindow = 10 * time.Minute
+
+// Confirmation is what a signed-in user gives to confirm a sensitive change:
+// a new password, the account's deletion, linking or removing a login. A
+// session alone proves only that the request comes from a browser that was
+// logged in once, and a stolen session must not be enough for any of them.
+//
+//   - An account with a password confirms with Password.
+//   - An account without one (it logs in through an identity provider only)
+//     has no secret to ask for: it confirms by having logged in within
+//     ReauthWindow. SessionToken is the request's session; its age is the
+//     proof, because every login starts a new session. An older one is
+//     ErrReauthRequired — the person logs in through the provider again,
+//     which a thief of the session cookie cannot do.
+type Confirmation struct {
+	Password     string
+	SessionToken string
+}
+
 // ErrSignupDisabled is returned by SignUp when the operator closed registration.
 var ErrSignupDisabled = errors.New("signup is disabled on this server")
 
@@ -378,12 +403,11 @@ func (a AuthService) CurrentUser(ctx context.Context, token string) (domain.User
 	return a.Users.ByID(ctx, uid)
 }
 
-// ChangePassword verifies the current password, stores the new hash, revokes
-// every existing session (stolen tokens die with the old password), and
-// returns a fresh token so the caller's session continues. An account that
-// has no password yet (created by an OIDC login) sets its first one without a
-// current password: the session is the proof.
-func (a AuthService) ChangePassword(ctx context.Context, userID, current, next string) (string, error) {
+// ChangePassword confirms the change (the current password; see Confirmation
+// for an account that has none yet), stores the new hash, revokes every
+// existing session (stolen tokens die with the old password), and returns a
+// fresh token so the caller's session continues.
+func (a AuthService) ChangePassword(ctx context.Context, userID string, current Confirmation, next string) (string, error) {
 	if err := CheckPassword("", next); err != nil { // before any store access
 		return "", err
 	}
@@ -413,7 +437,7 @@ func (a AuthService) ChangePassword(ctx context.Context, userID, current, next s
 	return a.startSession(ctx, userID, "")
 }
 
-// DeleteAccount verifies the password, then removes the user and ALL their
+// DeleteAccount confirms the request (Confirmation), then removes the user and ALL their
 // data: staged uploads, blobs (preserved archives + media), and the user row
 // (events, accounts, jobs, sessions cascade in the store).
 //
@@ -433,7 +457,7 @@ func (a AuthService) ChangePassword(ctx context.Context, userID, current, next s
 //     user can log in again and retry, and the retry redoes the idempotent
 //     steps. Deleting the row first would strand undeletable private data on a
 //     blob-store failure.
-func (a AuthService) DeleteAccount(ctx context.Context, userID, password string) error {
+func (a AuthService) DeleteAccount(ctx context.Context, userID string, confirm Confirmation) error {
 	u, ok, err := a.Users.ByID(ctx, userID)
 	if err != nil {
 		return err
@@ -441,20 +465,27 @@ func (a AuthService) DeleteAccount(ctx context.Context, userID, password string)
 	if !ok {
 		return ErrInvalidCredentials
 	}
-	if err := a.reauthenticate(ctx, u, password); err != nil {
+	if err := a.reauthenticate(ctx, u, confirm); err != nil {
 		return err
 	}
 	return a.deleteUser(ctx, userID)
 }
 
-// reauthenticate checks the password a signed-in user gives to confirm a
-// sensitive change, under its own throttle (MaxReauthFailures per account
+// reauthenticate is THE check of a Confirmation for user u.
+//
+// A password is checked under its own throttle (MaxReauthFailures per account
 // in LoginAttemptWindow, in the shared store): the session proves who asks,
 // not that they know the password, and an unthrottled check would let a
 // stolen session guess it. ErrInvalidCredentials or a TooManyAttemptsError.
-func (a AuthService) reauthenticate(ctx context.Context, u domain.User, password string) error {
+//
+// An account without a password must have logged in within ReauthWindow:
+// ErrReauthRequired otherwise.
+func (a AuthService) reauthenticate(ctx context.Context, u domain.User, c Confirmation) error {
+	if u.PasswordHash == "" {
+		return a.recentLogin(ctx, u.ID, c.SessionToken)
+	}
 	if a.Attempts == nil {
-		if !a.passwordMatches(u, password) {
+		if !a.Hasher.Verify(u.PasswordHash, c.Password) {
 			return ErrInvalidCredentials
 		}
 		return nil
@@ -468,7 +499,7 @@ func (a AuthService) reauthenticate(ctx context.Context, u domain.User, password
 	if n >= MaxReauthFailures {
 		return &TooManyAttemptsError{RetryAfter: max(oldest.Add(LoginAttemptWindow).Sub(now), time.Second)}
 	}
-	if !a.passwordMatches(u, password) {
+	if !a.Hasher.Verify(u.PasswordHash, c.Password) {
 		if err := a.Attempts.RecordFailure(ctx, key, now); err != nil {
 			return err
 		}
@@ -476,6 +507,25 @@ func (a AuthService) reauthenticate(ctx context.Context, u domain.User, password
 	}
 	if err := a.Attempts.Reset(ctx, key); err != nil {
 		a.log().Warn("re-authentication throttle not reset", "err", err)
+	}
+	return nil
+}
+
+// recentLogin reports (nil) that sessionToken is a live session of userID's
+// that started within ReauthWindow, ErrReauthRequired otherwise — also for a
+// missing, unknown or foreign token, and for a session from the future (a
+// clock that was set back proves nothing).
+func (a AuthService) recentLogin(ctx context.Context, userID, sessionToken string) error {
+	if sessionToken == "" {
+		return ErrReauthRequired
+	}
+	now := clockOrNow(a.Clock)
+	owner, started, ok, err := a.Sessions.StartedAt(ctx, hashSessionToken(sessionToken), now)
+	if err != nil {
+		return err
+	}
+	if !ok || owner != userID || started.After(now) || now.Sub(started) > ReauthWindow {
+		return ErrReauthRequired
 	}
 	return nil
 }
@@ -502,13 +552,6 @@ func (a AuthService) deleteUser(ctx context.Context, userID string) error {
 		}
 	}
 	return a.Users.Delete(ctx, userID)
-}
-
-// passwordMatches reports whether password is the user's. An account without
-// a password (OIDC login only) has nothing to check against: the caller's
-// session stands in for it.
-func (a AuthService) passwordMatches(u domain.User, password string) bool {
-	return u.PasswordHash == "" || a.Hasher.Verify(u.PasswordHash, password)
 }
 
 func (a AuthService) refuseWhileImporting(ctx context.Context, userID string) error {

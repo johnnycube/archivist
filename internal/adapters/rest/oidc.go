@@ -19,9 +19,13 @@ import (
 //
 // Linking a provider to the signed-in account starts with POST
 // /api/auth/oidc/{id}/link (a session and the CSRF check, so no other site can
-// start a link in the victim's browser), which answers {"url": ...} for the
-// SPA to navigate to; the same callback finishes it for the session's user and
-// returns to /account?linked=<id> or /account?link_error=<code>.
+// start a link in the victim's browser; the body confirms it with the
+// account's password, see app.Confirmation), which answers {"url": ...} for
+// the SPA to navigate to; the same callback finishes it for the session's
+// user and returns to /account?linked=<id> or /account?link_error=<code>.
+//
+// GET /api/auth/logins lists the account's linked logins, POST
+// /api/auth/logins/unlink removes one.
 
 // oidcCookieName holds one login attempt; __Host- when Secure, like the
 // session cookie, so no subdomain can plant one.
@@ -140,14 +144,24 @@ func (s *Server) oidcLinkFail(w http.ResponseWriter, r *http.Request, code, deta
 	http.Redirect(w, r, "/account?link_error="+url.QueryEscape(code), http.StatusFound)
 }
 
-// handleOIDCLinkStart begins attaching provider id to the signed-in account:
-// it sets the attempt cookie and answers the provider URL to navigate to.
+// handleOIDCLinkStart begins attaching provider id to the signed-in account,
+// once the request is confirmed: it sets the attempt cookie and answers the
+// provider URL to navigate to.
 func (s *Server) handleOIDCLinkStart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.Context().Value(userKey).(string)
-	authURL, st, err := s.App.Auth.OIDCStartLink(id, uid, s.oidcRedirectURL(r, id))
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	authURL, st, err := s.App.Auth.OIDCStartLink(r.Context(), id, uid, s.confirmation(r, req.Password), s.oidcRedirectURL(r, id))
 	if errors.Is(err, app.ErrOIDCUnknownProvider) {
 		httpError(w, http.StatusNotFound, "unknown identity provider")
+		return
+	}
+	if s.unconfirmed(w, err, "password is wrong") {
 		return
 	}
 	if err != nil {
@@ -158,6 +172,67 @@ func (s *Server) handleOIDCLinkStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"url": authURL})
+}
+
+// linkedLoginDTO is one external login of the account. subject is the
+// provider's id for the person; with provider it names the login to
+// POST /api/auth/logins/unlink.
+type linkedLoginDTO struct {
+	Provider string `json:"provider"`
+	// ProviderName is "" when the provider is no longer configured.
+	ProviderName string    `json:"provider_name"`
+	Subject      string    `json:"subject"`
+	Email        string    `json:"email"`
+	LinkedAt     time.Time `json:"linked_at"`
+}
+
+func (s *Server) handleLogins(w http.ResponseWriter, r *http.Request) {
+	uid := r.Context().Value(userKey).(string)
+	logins, err := s.App.Auth.LinkedLogins(r.Context(), uid)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	out := make([]linkedLoginDTO, 0, len(logins))
+	for _, l := range logins {
+		out = append(out, linkedLoginDTO{
+			Provider: l.Provider, ProviderName: l.ProviderName, Subject: l.Subject,
+			Email: l.Email, LinkedAt: l.LinkedAt.UTC(),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"logins": out})
+}
+
+// handleLoginUnlink removes one linked login. Every session of the account
+// ends with it (whoever used that login may hold one); this browser gets a
+// fresh one.
+func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
+	uid := r.Context().Value(userKey).(string)
+	var req struct {
+		Provider string `json:"provider"`
+		Subject  string `json:"subject"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	token, err := s.App.Auth.UnlinkLogin(r.Context(), uid, s.confirmation(r, req.Password), req.Provider, req.Subject)
+	switch {
+	case s.unconfirmed(w, err, "password is wrong"):
+		return
+	case errors.Is(err, app.ErrLastLogin):
+		httpError(w, http.StatusConflict, "this is the only way to log in to the account; set a password or link another login first")
+		return
+	case errors.Is(err, app.ErrNotFound):
+		httpError(w, http.StatusNotFound, "no such linked login")
+		return
+	case err != nil:
+		s.serverError(w, r, err)
+		return
+	}
+	s.logger().Info("oidc identity unlinked", "provider", req.Provider, "user", uid)
+	s.setSession(w, token)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {

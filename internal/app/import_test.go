@@ -305,7 +305,7 @@ func TestSignupLoginUseCase(t *testing.T) {
 
 	// Password change revokes all sessions and returns a working new token.
 	_, tok2, _ := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", "")
-	tok3, err := a.Auth.ChangePassword(ctx, u.ID, "password123", "password456")
+	tok3, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, "password456")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,10 +320,10 @@ func TestSignupLoginUseCase(t *testing.T) {
 	}
 
 	// Account deletion removes the user and kills sessions.
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "wrong"); err == nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "wrong"}); err == nil {
 		t.Error("delete with wrong password accepted")
 	}
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password456"); err != nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password456"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@x.com", "password456", "", ""); err == nil {

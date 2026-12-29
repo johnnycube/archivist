@@ -25,3 +25,4 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0016](0016-reprocess-replaces-and-external-id-stability.md) | A reprocess replaces an import's events; ExternalIDs are stable per provider version |
 | [0017](0017-content-addressed-media.md) | Media is stored under its content's hash; each import maps its paths to it |
 | [0018](0018-per-user-search-index-with-optional-btree-gin.md) | Search reads one user's postings where btree_gin is available |
+| [0019](0019-sensitive-account-changes-are-confirmed.md) | Sensitive account changes are confirmed; linked logins can be listed and removed |

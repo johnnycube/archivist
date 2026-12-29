@@ -23,6 +23,7 @@ docker compose exec app /app/archivist admin list-users
 |---|---|---|
 | `create-user` | `-email`, `-password-stdin` | Creates an account and prints a password once. |
 | `reset-password` | `-email`, `-password-stdin` | Sets a new password and ends the account's sessions. |
+| `unlink-logins` | `-email` | Removes every linked login of an identity provider and ends the account's sessions. Refused for an account without a password. |
 | `list-users` | | Lists the accounts with their logins, waiting imports and the space they use. |
 | `list-imports` | `-email`, `-n` (20) | Lists the newest imports of an account with their ids. |
 | `cancel-import` | `-email`, `-id` | Cancels a waiting or running import. |
@@ -58,11 +59,16 @@ to do then is under [What the provider does not control](/docs/oidc/#what-the-pr
 ## What users do themselves
 
 On the **Account** page people change their password, which signs out all their other sessions, link a login of an
-identity provider, and delete their account with everything in it. Deleting asks for the password and for the sentence
-`delete my archive`.
+identity provider, remove a linked login, and delete their account with everything in it. Each of these asks for the
+password; deleting also asks for the sentence `delete my archive`.
 
-An account that was made through a provider has no password. There the page asks for none: whoever has the open session
-can delete the archive, or set a first password and log in with it later. Log out on computers you share.
+The section **Linked logins** shows every login that opens the account, with the address the provider reported and the
+day it was linked. Remove one you do not recognise: that also signs out all other sessions. The last login of an account
+without a password cannot be removed.
+
+An account that was made through a provider has no password. There the page asks for none, but the login must be no
+older than 10 minutes. After that the page asks you to log in through the provider again, and then to repeat the change.
+An open session alone is not enough to set a password, link a login or delete the archive.
 
 A login ends 30 days after it began or after 14 days without use. Both times are
 [settings](/docs/configuration/#logins).

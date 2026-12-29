@@ -137,13 +137,28 @@ func (a AuthService) OIDCStart(id, redirectURL string) (string, OIDCState, error
 }
 
 // OIDCStartLink begins attaching provider id to the signed-in user userID;
-// it is OIDCStart with the attempt bound to that user. The transport must
-// call it only from a request that proves the session and is not
-// cross-site (a POST under the CSRF check): otherwise another site could
-// start a link in the victim's browser.
-func (a AuthService) OIDCStartLink(id, userID, redirectURL string) (string, OIDCState, error) {
+// it is OIDCStart with the attempt bound to that user. A linked login is a
+// second key to the account, so the user confirms it (Confirmation): a
+// stolen session alone must not be able to add one. The transport must call
+// it only from a request that proves the session and is not cross-site (a
+// POST under the CSRF check): otherwise another site could start a link in
+// the victim's browser.
+func (a AuthService) OIDCStartLink(ctx context.Context, id, userID string, confirm Confirmation, redirectURL string) (string, OIDCState, error) {
 	if userID == "" {
 		return "", OIDCState{}, ErrOIDCState
+	}
+	if _, ok := a.oidcProvider(id); !ok {
+		return "", OIDCState{}, ErrOIDCUnknownProvider
+	}
+	u, ok, err := a.Users.ByID(ctx, userID)
+	if err != nil {
+		return "", OIDCState{}, err
+	}
+	if !ok {
+		return "", OIDCState{}, ErrOIDCState
+	}
+	if err := a.reauthenticate(ctx, u, confirm); err != nil {
+		return "", OIDCState{}, err
 	}
 	authURL, st, err := a.OIDCStart(id, redirectURL)
 	st.LinkUserID = userID
@@ -216,6 +231,71 @@ func (a AuthService) LinkedProviders(ctx context.Context, userID string) ([]stri
 		}
 	}
 	return out, nil
+}
+
+// LinkedLogin is one external login of an account, as its owner sees it.
+type LinkedLogin struct {
+	domain.Identity
+	// ProviderName is the configured provider's display name; "" when the
+	// provider is no longer configured (the login cannot be used then, but
+	// it is still listed, and can be removed).
+	ProviderName string
+}
+
+// LinkedLogins lists every external login linked to the user, including
+// several at one provider and those at providers no longer configured: the
+// owner must be able to see each key to the account.
+func (a AuthService) LinkedLogins(ctx context.Context, userID string) ([]LinkedLogin, error) {
+	ids, err := a.Users.Identities(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LinkedLogin, 0, len(ids))
+	for _, id := range ids {
+		p, _ := a.oidcProvider(id.Provider)
+		out = append(out, LinkedLogin{Identity: id, ProviderName: p.Name})
+	}
+	return out, nil
+}
+
+// UnlinkLogin removes the external login (provider, subject) from the user,
+// confirmed like every sensitive change (Confirmation). ErrNotFound when it
+// is not one of the user's; ErrLastLogin when it is the only way left to log
+// in (no password, no other login at a configured provider).
+//
+// Whoever logged in through the removed login may still hold a session, so
+// every session of the user is revoked; the returned token is a fresh one
+// for the caller, as after a password change.
+func (a AuthService) UnlinkLogin(ctx context.Context, userID string, confirm Confirmation, provider, subject string) (string, error) {
+	u, ok, err := a.Users.ByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ErrInvalidCredentials
+	}
+	if err := a.reauthenticate(ctx, u, confirm); err != nil {
+		return "", err
+	}
+	removed, err := a.Users.UnlinkIdentity(ctx, userID, provider, subject, a.oidcProviderIDs())
+	if err != nil {
+		return "", err
+	}
+	if !removed {
+		return "", ErrNotFound
+	}
+	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
+		return "", err
+	}
+	return a.startSession(ctx, userID, "")
+}
+
+func (a AuthService) oidcProviderIDs() []string {
+	out := make([]string, 0, len(a.OIDC))
+	for _, p := range a.OIDC {
+		out = append(out, p.ID)
+	}
+	return out
 }
 
 // oidcExchange checks that the callback belongs to the attempt st and
@@ -293,7 +373,8 @@ func (a AuthService) oidcSignup(ctx context.Context, p OIDCProviderConfig, c OID
 		return domain.User{}, ErrOIDCEmailUnverified
 	}
 	// No password: the account logs in through the provider until the person
-	// sets one (ChangePassword accepts an empty current password then).
+	// sets one (ChangePassword then asks for a recent login instead of the
+	// current password, see Confirmation).
 	u, err := a.Users.Create(ctx, email, "")
 	if errors.Is(err, ErrEmailTaken) {
 		return domain.User{}, ErrOIDCEmailInUse

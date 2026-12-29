@@ -20,6 +20,10 @@ var ErrEmailTaken = errors.New("email already registered")
 // linked to a different user.
 var ErrIdentityTaken = errors.New("identity already linked to another account")
 
+// ErrLastLogin is returned by Users.UnlinkIdentity when the identity is the
+// only way left to log in to the account.
+var ErrLastLogin = errors.New("this is the account's only login")
+
 // ErrNotFound is returned by use cases when the entity does not exist for that
 // user. Ports keep reporting absence as (…, false, nil); use cases translate.
 var ErrNotFound = errors.New("not found")
@@ -199,6 +203,17 @@ type Users interface {
 	// LinkedProviders lists the provider ids the user has an identity at,
 	// sorted, each once; never nil.
 	LinkedProviders(ctx context.Context, userID string) ([]string, error)
+	// Identities lists the user's external identities, ordered by provider,
+	// then by when they were linked, then by subject; never nil.
+	Identities(ctx context.Context, userID string) ([]domain.Identity, error)
+	// UnlinkIdentity removes (provider, subject) from the user and reports
+	// whether it was the user's: somebody else's identity, or none, is
+	// (false, nil) and nothing changes. A user must keep a way to log in, so
+	// the removal is refused with ErrLastLogin when the user has no password
+	// and no OTHER identity at one of the usable providers would remain. The
+	// check and the removal are one atomic step: of two concurrent removals
+	// of a password-less user's last two identities, one is refused.
+	UnlinkIdentity(ctx context.Context, userID, provider, subject string, usable []string) (bool, error)
 	// MarkEmailVerified records that an identity provider vouched for the
 	// user's email (domain.User.EmailVerified). Unknown ids are a no-op.
 	MarkEmailVerified(ctx context.Context, id string) error
@@ -246,10 +261,16 @@ type PasswordHasher interface {
 // previousHash — but only if that session belongs to userID. A previous hash
 // that is empty, unknown or somebody else's is left alone. It is what a login
 // from a browser that already holds a session uses.
+//
+// StartedAt is when a live session was created (the now its Create was given)
+// and whose it is; ok is false exactly when Lookup's would be. Every login
+// creates a session, so this is when its holder last proved who they are. It
+// does not count as use.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
 	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error
 	Lookup(ctx context.Context, tokenHash string, now time.Time) (userID string, ok bool, err error)
+	StartedAt(ctx context.Context, tokenHash string, now time.Time) (userID string, started time.Time, ok bool, err error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeUser(ctx context.Context, userID string) error
 }

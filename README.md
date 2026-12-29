@@ -213,9 +213,18 @@ POST   /api/auth/logout                        revoke the session
 GET    /api/auth/me                            current user
 POST   /api/auth/password   {current,new}      change password, revoke other sessions (auth)
 POST   /api/auth/delete     {password}         delete the account and all its data   (auth)
+GET    /api/auth/logins                        the account's linked logins           (auth)
+POST   /api/auth/logins/unlink {provider,subject,password}
+                                               remove one, revoke other sessions     (auth)
 GET    /api/auth/oidc                          configured identity providers
 GET    /api/auth/oidc/{id}/start               log in through a provider (browser navigation)
-POST   /api/auth/oidc/{id}/link                link a provider to this account → {url}  (auth)
+POST   /api/auth/oidc/{id}/link {password}     link a provider to this account → {url}  (auth)
+
+The password confirms a new password, the deletion, and linking or removing a
+login. An account without a password (made through a provider) confirms by a
+login no older than 10 minutes instead; otherwise the answer is 403 with
+"code": "reauth_required"
+([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)).
 
 GET    /api/sources                            sources + their event types
 POST   /api/import?source=<id>&account=<label> multipart; one 'archive' file field
@@ -357,6 +366,7 @@ on its database, so in Docker run them inside the app container:
 docker compose exec app /app/archivist admin create-user -email you@example.com
 docker compose exec app /app/archivist admin list-users
 docker compose exec app /app/archivist admin reset-password -email you@example.com
+docker compose exec app /app/archivist admin unlink-logins -email you@example.com
 docker compose exec app /app/archivist admin list-imports -email you@example.com
 docker compose exec app /app/archivist admin cancel-import -email you@example.com -id <job id>
 docker compose exec app /app/archivist admin delete-user -email you@example.com -yes
@@ -366,6 +376,8 @@ docker compose exec app /app/archivist admin delete-user -email you@example.com 
 one from standard input with `-password-stdin`; the password policy applies.
 `create-user` works while signup is closed — it is how the first account of a
 new instance is made. A password reset ends the account's sessions.
+`unlink-logins` removes every linked provider login of an account that has a
+password and ends its sessions — a password reset alone leaves the links.
 `delete-user` removes the account and all its data, as the account page does;
 it refuses while one of its imports is queued or running.
 

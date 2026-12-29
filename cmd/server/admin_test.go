@@ -93,3 +93,58 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminUnlinkLogins(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	a := app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Accounts: store.Accounts, Events: store.Events,
+		Jobs: store.Jobs, Hasher: crypto.Hasher{},
+	})
+	owner, token, err := a.Auth.SignUp(ctx, "owner@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sso, err := store.Users.Create(ctx, "sso@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []struct{ user, provider, subject string }{
+		{owner.ID, "idp", "1"}, {owner.ID, "idp", "2"}, {owner.ID, "retired", "1"}, {sso.ID, "idp", "3"},
+	} {
+		if err := store.Users.LinkIdentity(ctx, l.user, l.provider, l.subject, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if code, _, errOut := run(t, a.Admin, "", "unlink-logins"); code != 2 || !strings.Contains(errOut, "-email") {
+		t.Errorf("unlink-logins without -email = %d %q", code, errOut)
+	}
+	if code, _, errOut := run(t, a.Admin, "", "unlink-logins", "-email", "nobody@example.com"); code != 1 || !strings.Contains(errOut, "no account") {
+		t.Errorf("unlink-logins for an unknown account = %d %q", code, errOut)
+	}
+	// An account without a password would be locked out: refused, untouched.
+	if code, _, errOut := run(t, a.Admin, "", "unlink-logins", "-email", "sso@example.com"); code != 1 || !strings.Contains(errOut, "reset-password") {
+		t.Errorf("unlink-logins for a password-less account = %d %q", code, errOut)
+	}
+	if ids, _ := store.Users.Identities(ctx, sso.ID); len(ids) != 1 {
+		t.Errorf("the password-less account's logins = %+v", ids)
+	}
+
+	code, out, errOut := run(t, a.Admin, "", "unlink-logins", "-email", "owner@example.com")
+	if code != 0 || !strings.Contains(out, "removed 3 ") {
+		t.Fatalf("unlink-logins = %d %q %q", code, out, errOut)
+	}
+	if ids, _ := store.Users.Identities(ctx, owner.ID); len(ids) != 0 {
+		t.Errorf("logins left: %+v", ids)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, token); ok {
+		t.Error("unlink-logins left the account's session alive")
+	}
+	if ids, _ := store.Users.Identities(ctx, sso.ID); len(ids) != 1 {
+		t.Error("another account's login was removed")
+	}
+	if code, out, _ := run(t, a.Admin, "", "unlink-logins", "-email", "owner@example.com"); code != 0 || !strings.Contains(out, "removed 0 ") {
+		t.Errorf("unlink-logins with nothing linked = %d %q", code, out)
+	}
+}

@@ -65,6 +65,36 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	return s.Auth.Sessions.RevokeUser(ctx, u.ID)
 }
 
+// UnlinkLogins removes every external login of the account and ends all its
+// sessions: what the operator does when somebody else may have linked one.
+// It returns how many were removed. An account without a password would be
+// left with no way in, so it is refused with ErrLastLogin (reset the
+// password first).
+func (s AdminService) UnlinkLogins(ctx context.Context, email string) (int, error) {
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return 0, err
+	}
+	if u.PasswordHash == "" {
+		return 0, ErrLastLogin
+	}
+	ids, err := s.Auth.Users.Identities(ctx, u.ID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range ids {
+		removed, err := s.Auth.Users.UnlinkIdentity(ctx, u.ID, id.Provider, id.Subject, nil)
+		if err != nil {
+			return n, err
+		}
+		if removed {
+			n++
+		}
+	}
+	return n, s.Auth.Sessions.RevokeUser(ctx, u.ID)
+}
+
 // Users lists every account with what it holds.
 func (s AdminService) Users(ctx context.Context) ([]UserSummary, error) {
 	users, err := s.Auth.Users.List(ctx)
