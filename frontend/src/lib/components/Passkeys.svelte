@@ -56,9 +56,13 @@
 
   const add = () =>
     run(async () => {
+      // Before the device makes anything: a passkey the server then refuses
+      // for its name would stay on the device, known nowhere.
+      const label = name.trim() || describeClient(navigator.userAgent);
+      if (new TextEncoder().encode(label).length > 100)
+        throw new Error('That name is too long; use a shorter one.');
       const start = await api.passkeyRegisterOptions(password);
       const response = await createPasskey(start.options);
-      const label = name.trim() || describeClient(navigator.userAgent);
       await api.passkeyRegister(start.ceremony, label, response);
       password = '';
       name = '';

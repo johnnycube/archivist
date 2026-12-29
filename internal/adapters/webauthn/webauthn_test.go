@@ -216,6 +216,14 @@ func TestWhatDoesNotVerifyIsRejected(t *testing.T) {
 	_, err = v.FinishLogin(otherState, []byte(virtualwebauthn.CreateAssertionResponse(rp, good.auth, good.cred, *parsed)), finder(p))
 	rejected("an answer to another challenge", err)
 
+	// What goes to the log is bounded, whatever the client claims.
+	long := newDevice(virtualwebauthn.AuthenticatorOptions{})
+	_, err = register(t, v, long, virtualwebauthn.RelyingParty{ID: rp.ID, Origin: "https://" + strings.Repeat("a", 20000) + ".example"})
+	rejected("a registration from a very long origin", err)
+	if err != nil && len(err.Error()) > 400 {
+		t.Errorf("the rejection's text is %d bytes long", len(err.Error()))
+	}
+
 	for _, garbage := range []string{"", "{}", "null", `{"id":"x"}`, strings.Repeat("[", 5000)} {
 		_, _, state, _ := beginBoth(t, v)
 		_, err := v.FinishLogin(state, []byte(garbage), finder(p))

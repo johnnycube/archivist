@@ -80,13 +80,22 @@ func (u user) WebAuthnName() string                 { return u.name }
 func (u user) WebAuthnDisplayName() string          { return u.name }
 func (u user) WebAuthnCredentials() []wa.Credential { return u.creds }
 
+// rejected wraps a verification failure for the log. The reason quotes what
+// the client sent (the origin it claims, for one), so it is cut short: a
+// log line is not the client's to fill.
 func rejected(err error) error {
+	reason := err.Error()
 	var pe *protocol.Error
 	if errors.As(err, &pe) && pe.DevInfo != "" {
-		return fmt.Errorf("%w: %s (%s)", app.ErrPasskeyRejected, pe.Details, pe.DevInfo)
+		reason = pe.Details + " (" + pe.DevInfo + ")"
 	}
-	return fmt.Errorf("%w: %w", app.ErrPasskeyRejected, err)
+	if len(reason) > maxReasonBytes {
+		reason = strings.ToValidUTF8(reason[:maxReasonBytes], "") + "…"
+	}
+	return fmt.Errorf("%w: %s", app.ErrPasskeyRejected, reason)
 }
+
+const maxReasonBytes = 300
 
 // credentials decodes the records of passkeys; one that does not decode is
 // an error — it is this package that wrote it.
@@ -202,7 +211,9 @@ func (v *Verifier) FinishLogin(state, response []byte, find func(credentialID []
 	if err != nil {
 		return app.PasskeyAssertion{}, rejected(err)
 	}
-	if !cred.Flags.UserVerified {
+	// The library refuses an assertion without user verification (the session
+	// asks for it); this reads the assertion's own flag, not the stored one.
+	if !parsed.Response.AuthenticatorData.Flags.UserVerified() {
 		return app.PasskeyAssertion{}, rejected(errors.New("the authenticator did not verify its user"))
 	}
 	record, err := json.Marshal(cred)

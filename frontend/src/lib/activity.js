@@ -35,6 +35,8 @@ export function describeActivity(entry, providers = []) {
   if (!Object.hasOwn(ACTIONS, action)) return action || 'Unknown activity';
   const label = ACTIONS[action];
   const detail = typeof entry.detail === 'string' ? entry.detail : '';
+  // A passkey's detail is the name its owner gave it, never a provider.
+  if (action.includes('passkey')) return label(detail);
   const provider = providers.find((p) => p.id === detail);
   return label(provider ? provider.name : detail || 'an identity provider');
 }

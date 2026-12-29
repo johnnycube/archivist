@@ -382,3 +382,54 @@ func TestWithoutAVerifierThereAreNoPasskeys(t *testing.T) {
 		}
 	}
 }
+
+// vanishingPasskeys removes a passkey right after its use was recorded: what
+// the operator's remove-passkeys does when it lands in the middle of a login.
+type vanishingPasskeys struct {
+	app.Passkeys
+	armed bool
+}
+
+func (v *vanishingPasskeys) Used(ctx context.Context, userID, id string, record []byte, at time.Time) (bool, error) {
+	ok, err := v.Passkeys.Used(ctx, userID, id, record, at)
+	if v.armed && ok && err == nil {
+		_, err = v.RemoveAll(ctx, userID)
+	}
+	return ok, err
+}
+
+func TestAPasskeyRemovedDuringItsLoginLogsNobodyIn(t *testing.T) {
+	verifier, err := webauthn.New(pkOrigin, "Archivist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	keys := &vanishingPasskeys{Passkeys: store.Passkeys}
+	f := &passkeyApp{store: store, now: time.Now().UTC().Truncate(time.Second)}
+	f.App = app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Hasher: cryptoHasher{}, Audit: store.Audit,
+		Passkeys: keys, PasskeyVerifier: verifier, Clock: func() time.Time { return f.now },
+	})
+	alice := f.signUp(t, "alice@example.com")
+	d := webauthntest.NewDevice(pkOrigin)
+	f.add(t, alice, d, "key")
+	before, err := f.Auth.ListSessions(pkCtx, alice, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keys.armed = true
+	if uid, session, err := f.login(t, d); !errors.Is(err, app.ErrInvalidCredentials) || uid != "" || session != "" {
+		t.Fatalf("login = %q, %q, %v; want ErrInvalidCredentials", uid, session, err)
+	}
+	after, err := f.Auth.ListSessions(pkCtx, alice, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Errorf("the login left a session behind: %d sessions, %d before", len(after), len(before))
+	}
+	if got := auditActions(t, f.App, alice); slices.Contains(got, app.AuditLoggedInPasskey) {
+		t.Errorf("activity records a login that did not happen: %v", got)
+	}
+}
