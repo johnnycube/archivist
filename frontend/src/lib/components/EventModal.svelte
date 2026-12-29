@@ -65,6 +65,17 @@
     }
   }
 
+  // Closing with a note that was typed and not saved asks first.
+  function close() {
+    if (
+      dirty &&
+      (event?.note || '') !== note.trim() &&
+      !confirm('Discard the note you have not saved?')
+    )
+      return;
+    dispatch('close');
+  }
+
   $: cat = event?.category || 'other';
   $: p = platform(event?.source_id);
   let imgBroken = false;
@@ -84,10 +95,10 @@
       : 'undated';
 </script>
 
-<svelte:window on:keydown={(e) => e.key === 'Escape' && event && dispatch('close')} />
+<svelte:window on:keydown={(e) => e.key === 'Escape' && event && close()} />
 
 {#if event}
-  <div class="backdrop" on:click|self={() => dispatch('close')} role="presentation">
+  <div class="backdrop" on:click|self={() => close()} role="presentation">
     <div class="card modal" style="--src:{p.color}">
       <div class="row" style="gap:8px">
         <span class="chip">{p.label}</span>
@@ -176,7 +187,7 @@
       </div>
       <pre>{JSON.stringify(meta, null, 2)}</pre>
       <div class="row" style="justify-content:flex-end">
-        <button on:click={() => dispatch('close')}>Close</button>
+        <button on:click={() => close()}>Close</button>
       </div>
     </div>
   </div>

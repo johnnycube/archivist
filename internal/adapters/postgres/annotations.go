@@ -44,7 +44,9 @@ ON CONFLICT (event_id) DO UPDATE
   SET favourite = COALESCE($3::boolean, event_annotations.favourite),
       note = COALESCE($4::text, event_annotations.note), updated_at = $5
 RETURNING favourite, note, updated_at`, userID, eventID, fav, note, now.UTC()).Scan(&a.Favourite, &a.Note, &a.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	var pqErr *pq.Error
+	if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &pqErr) && pqErr.Code == "23503") {
+		// No such event of this user — or it was deleted this instant.
 		return domain.Annotation{}, false, nil
 	}
 	if err != nil {
