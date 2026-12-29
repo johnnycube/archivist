@@ -76,5 +76,13 @@ pictures, audio and video that were in the export, and the fields Archivist kept
 it belongs to, the link, and whatever else the source provides. Other attachments, a PDF from a chat for example, are
 offered as a download.
 
+**Favourite** at the top right marks the event with a star. Under the text you can write a **note**, up to 4096 bytes.
+Both show on the card in the timeline. **Favourites only** in the sidebar narrows the timeline to the events with a star,
+together with every other filter.
+
+Stars and notes are yours, not part of the imported data: importing a newer export keeps them, and if you delete an
+import and upload the export again to the same connection, they are back on their events. The search does not look into
+notes.
+
 A picture is shown only if its file was in the export. Archivist never loads pictures from the original service; where an
 export contains a web address instead of the file, you get a link.

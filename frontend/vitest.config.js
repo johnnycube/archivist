@@ -24,6 +24,7 @@ export default mergeConfig(
           'src/lib/connections.js',
           'src/lib/passkeys.js',
           'src/lib/passwordreset.js',
+          'src/lib/annotations.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

@@ -72,6 +72,8 @@ type Query struct {
 	Categories []string
 	Types      []string
 	Search     string
+	// Favourites narrows to the events the user marked as favourite.
+	Favourites bool
 	From       time.Time
 	To         time.Time
 	Limit      int
@@ -819,6 +821,25 @@ type Mail struct {
 // is the adapter's configuration.
 type Mailer interface {
 	Send(ctx context.Context, m Mail) error
+}
+
+// Annotations is the port to what users add to their events (ADR 0025).
+// Both methods are scoped by userID: an event of another user is unknown.
+//
+//   - Annotate stores a for the event with that id and reports false when
+//     the user has no such event. An empty annotation (Annotation.Empty)
+//     removes what was stored. It is keyed by the event's upsert key
+//     (account, source, external id), not by its id: when the event is
+//     deleted and imported again, the annotation is on it again.
+//   - Annotations returns the annotations of those of eventIDs that have
+//     one, by event id; ids that are unknown, malformed or another user's
+//     are left out. The map is never nil.
+//
+// Query.Favourites is the same data seen from the EventRepository; a store
+// implements both ports on one type.
+type Annotations interface {
+	Annotate(ctx context.Context, userID, eventID string, a domain.Annotation) (bool, error)
+	Annotations(ctx context.Context, userID string, eventIDs []string) (map[string]domain.Annotation, error)
 }
 
 // ErrPasskeyExists and ErrTooManyPasskeys are Passkeys.Add's refusals.

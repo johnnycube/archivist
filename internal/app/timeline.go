@@ -32,6 +32,11 @@ func timedOut(ctx context.Context, err error) error {
 // TimelineService is the use case for reading the archive.
 type TimelineService struct {
 	Events EventRepository
+	// Annotations is what users add to their events (optional; nil = no
+	// favourites, no notes).
+	Annotations Annotations
+	// Clock is the time source (nil = time.Now).
+	Clock func() time.Time
 	// Accounts lists the user's connections (optional; nil = none).
 	Accounts Accounts
 	Catalog  ProviderCatalog
@@ -69,6 +74,9 @@ func (s TimelineService) Query(ctx context.Context, q Query) (Page, error) {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	page, err := s.Events.Timeline(ctx, q)
+	if err == nil {
+		err = s.annotateEvents(ctx, q.UserID, page.Events)
+	}
 	return page, timedOut(ctx, err)
 }
 
@@ -108,6 +116,9 @@ func (s TimelineService) exportPage(ctx context.Context, q Query) (Page, error) 
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	page, err := s.Events.Timeline(ctx, q)
+	if err == nil {
+		err = s.annotateEvents(ctx, q.UserID, page.Events)
+	}
 	return page, timedOut(ctx, err)
 }
 
@@ -131,6 +142,15 @@ func (s TimelineService) QueryCollapsed(ctx context.Context, q Query, rule Colla
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	page, err := s.Events.Collapsed(ctx, q, rule)
+	if err == nil {
+		var shown []*domain.StoredEvent
+		for _, it := range page.Items {
+			if it.Event != nil {
+				shown = append(shown, it.Event)
+			}
+		}
+		err = s.annotate(ctx, q.UserID, shown)
+	}
 	return page, timedOut(ctx, err)
 }
 
@@ -169,7 +189,11 @@ func (s TimelineService) Event(ctx context.Context, userID, id string) (domain.S
 	if err != nil {
 		return domain.StoredEvent{}, err
 	}
-	return ev, nil
+	one := []domain.StoredEvent{ev}
+	if err := s.annotateEvents(ctx, userID, one); err != nil {
+		return domain.StoredEvent{}, err
+	}
+	return one[0], nil
 }
 
 // Sources lists the available source descriptors.

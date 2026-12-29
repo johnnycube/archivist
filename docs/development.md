@@ -153,7 +153,11 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   an import from before that (flagged by 0025) releases its path-keyed copies
   (`Jobs.ReleaseLegacyMedia`). `Accounts.List` + `Query.Accounts` are the connection filter
   (`GET /api/connections`, `?connection=<account id>`; a non-id is a 400; the event DTO still
-  carries no account id; `frontend/src/lib/connections.js`). Timeline pages are keyset-paginated `(occurred_at desc, id desc)`,
+  carries no account id; `frontend/src/lib/connections.js`). **Annotations** (ADR 0025): `app.Annotations`
+  (`event_annotations`, 0031, keyed by the events' upsert key, not the event id — they outlive
+  a re-import), implemented by the same store types as `EventRepository`; `TimelineService`
+  attaches them (`StoredEvent.Annotation`), repositories do not; `Query.Favourites`,
+  `?favourite=1`, `POST /api/events/{id}/annotation`. Timeline pages are keyset-paginated `(occurred_at desc, id desc)`,
   undated last; cursors are encoded in `app/query.go`, not by the stores.
 - **Time zones**: instants are stored in UTC, but a *day* is the viewer's.
   `app.Query.Loc` carries the zone inward (`?tz=`); `app.LocalDay` is the one

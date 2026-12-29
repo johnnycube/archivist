@@ -3,8 +3,49 @@
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
+  import { api } from '#lib/api.js';
+  import { applyAnnotation, changed, noteProblem } from '#lib/annotations.js';
   export let event;
   const dispatch = createEventDispatcher();
+
+  // What the user adds: a star and a note. The form starts from the event
+  // each time another one is opened.
+  let favourite = false;
+  let note = '';
+  let saving = false;
+  let noteError = '';
+  // The form follows the event that is open, not every update of it:
+  // typing must survive a re-render of the page behind.
+  const shown = { id: '' };
+  function sync(ev) {
+    const id = ev ? ev.id : '';
+    if (id === shown.id) return;
+    shown.id = id;
+    favourite = !!ev?.favourite;
+    note = ev?.note || '';
+    noteError = '';
+  }
+  $: sync(event);
+  $: dirty = changed(event, favourite, note);
+
+  // The star saves at once, with the note as it stands in the form.
+  async function save(nextFavourite = favourite) {
+    noteError = noteProblem(note);
+    if (noteError) return;
+    saving = true;
+    try {
+      const a = await api.annotate(event.id, nextFavourite, note);
+      applyAnnotation(event, a);
+      favourite = !!a.favourite;
+      note = a.note || '';
+      event = event;
+      dispatch('annotated', event);
+    } catch (e) {
+      noteError = e.message;
+    } finally {
+      saving = false;
+    }
+  }
 
   $: cat = event?.category || 'other';
   $: p = platform(event?.source_id);
@@ -34,6 +75,17 @@
         <span class="chip">{p.label}</span>
         <span class="badge cat-{cat}">{cat}</span>
         <span class="type">{event.type}</span>
+        <span style="flex:1"></span>
+        <button
+          class="starbtn"
+          class:on={favourite}
+          disabled={saving}
+          aria-pressed={favourite}
+          title={favourite ? 'Remove from your favourites' : 'Mark as a favourite'}
+          on:click={() => save(!favourite)}
+        >
+          {favourite ? '★' : '☆'} Favourite
+        </button>
       </div>
       <h2>{event.title || '(no title)'}</h2>
       <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
@@ -89,6 +141,20 @@
           {/if}
         </div>
       {/if}
+      <div class="mynote">
+        <label for="ev-note">Your note</label>
+        <textarea
+          id="ev-note"
+          rows="3"
+          bind:value={note}
+          placeholder="Only you see this. It is not part of the imported data."></textarea>
+        <div class="row" style="gap:8px">
+          <button class="primary" disabled={saving || !dirty} on:click={() => save()}>
+            Save the note
+          </button>
+          {#if noteError}<span class="err" style="margin:0">{noteError}</span>{/if}
+        </div>
+      </div>
       <pre>{JSON.stringify(meta, null, 2)}</pre>
       <div class="row" style="justify-content:flex-end">
         <button on:click={() => dispatch('close')}>Close</button>
@@ -98,6 +164,30 @@
 {/if}
 
 <style>
+  .starbtn {
+    font-size: 12px;
+    padding: 3px 10px;
+  }
+  .starbtn.on {
+    color: #f5c451;
+    border-color: #f5c451;
+  }
+  .mynote {
+    margin: 14px 0 10px;
+  }
+  .mynote label {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .mynote textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    font: inherit;
+    margin-bottom: 6px;
+  }
   .backdrop {
     position: fixed;
     inset: 0;
