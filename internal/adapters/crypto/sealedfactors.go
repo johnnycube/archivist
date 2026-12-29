@@ -11,7 +11,8 @@ import (
 
 // SealedSecondFactors is an app.SecondFactors that keeps the TOTP secret
 // sealed in the store behind it (ADR 0023): the use cases see the secret,
-// the database holds "sealed:v1:…". The seal is bound to the user id.
+// the database holds "sealed:v1:…". The seal is bound to the purpose and the
+// user id.
 //
 // A secret that is stored unsealed (from before there was a key), or sealed
 // with a previous key, is read as it is and sealed with the current key on
@@ -27,9 +28,14 @@ type SealedSecondFactors struct {
 
 var _ app.SecondFactors = SealedSecondFactors{}
 
+// bound is what a TOTP secret's seal is bound to: its purpose and its user,
+// so that it opens neither in another user's row nor as another kind of
+// secret of the same user.
+func bound(userID string) string { return "totp:" + userID }
+
 // Begin seals the pending secret.
 func (s SealedSecondFactors) Begin(ctx context.Context, userID, secret string, now time.Time) (bool, error) {
-	sealed, err := s.Sealer.Seal(secret, userID)
+	sealed, err := s.Sealer.Seal(secret, bound(userID))
 	if err != nil {
 		return false, err
 	}
@@ -42,7 +48,7 @@ func (s SealedSecondFactors) stored(ctx context.Context, userID, secret string) 
 	if err != nil || !ok {
 		return "", false, err
 	}
-	plain, _, err := s.Sealer.Open(st.Secret, userID)
+	plain, _, err := s.Sealer.Open(st.Secret, bound(userID))
 	if err != nil {
 		return "", false, err
 	}
@@ -52,11 +58,19 @@ func (s SealedSecondFactors) stored(ctx context.Context, userID, secret string) 
 // Confirm confirms the pending secret while it is secret. The store compares
 // what it holds, so of two confirmations one wins there as before.
 func (s SealedSecondFactors) Confirm(ctx context.Context, userID, secret string, step int64, recoveryHashes []string, now time.Time) (bool, error) {
-	held, same, err := s.stored(ctx, userID, secret)
-	if err != nil || !same {
-		return false, err
+	// Twice at most: a read in between may have sealed the pending secret
+	// with the current key, which changes what the store holds and not what
+	// it is.
+	for range 2 {
+		held, same, err := s.stored(ctx, userID, secret)
+		if err != nil || !same {
+			return false, err
+		}
+		if ok, err := s.Inner.Confirm(ctx, userID, held, step, recoveryHashes, now); ok || err != nil {
+			return ok, err
+		}
 	}
-	return s.Inner.Confirm(ctx, userID, held, step, recoveryHashes, now)
+	return false, nil
 }
 
 // Get returns the state with the secret opened, and seals it with the
@@ -66,7 +80,7 @@ func (s SealedSecondFactors) Get(ctx context.Context, userID string) (app.TOTPSt
 	if err != nil || !ok {
 		return app.TOTPState{}, false, err
 	}
-	plain, current, err := s.Sealer.Open(st.Secret, userID)
+	plain, current, err := s.Sealer.Open(st.Secret, bound(userID))
 	if err != nil {
 		return app.TOTPState{}, false, err
 	}
@@ -81,7 +95,7 @@ func (s SealedSecondFactors) Get(ctx context.Context, userID string) (app.TOTPSt
 // is an improvement, not a condition: a failure is logged and the next read
 // tries again.
 func (s SealedSecondFactors) reseal(ctx context.Context, userID, held, plain string) {
-	sealed, err := s.Sealer.Seal(plain, userID)
+	sealed, err := s.Sealer.Seal(plain, bound(userID))
 	if err == nil {
 		_, err = s.Inner.Reseal(ctx, userID, held, sealed)
 	}
@@ -96,7 +110,7 @@ func (s SealedSecondFactors) Reseal(ctx context.Context, userID, from, to string
 	if err != nil || !same {
 		return false, err
 	}
-	sealed, err := s.Sealer.Seal(to, userID)
+	sealed, err := s.Sealer.Seal(to, bound(userID))
 	if err != nil {
 		return false, err
 	}

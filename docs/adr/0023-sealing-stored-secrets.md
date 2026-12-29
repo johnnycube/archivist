@@ -19,8 +19,9 @@ secrets" as not implemented.
   base64). With it, the TOTP secret is stored as
   `sealed:v1:<key id>:<base64url(nonce ‖ ciphertext)>`: AES-256-GCM from the
   standard library, a random nonce per value.
-- **Bound to the user.** The user id is the additional authenticated data,
-  so a sealed secret copied into another user's row does not open there.
+- **Bound to its purpose and its user.** `totp:<user id>` is the additional
+  authenticated data, so a sealed secret copied into another user's row does
+  not open there, and would not open as another kind of secret either.
 - **In an adapter, not in the use cases.** `crypto.SealedSecondFactors`
   wraps whichever `app.SecondFactors` store is wired and passes the same
   contract suite; the use cases still see a secret. The port gained one

@@ -130,3 +130,7 @@ If it did, the old server cannot use the new database. Go back to the [backup](/
    store of the Compose file, the volume `miniodata` with the bucket. Be sure that the backup contains all you need.
 2. Check out the old tag, and set `ARCHIVIST_IMAGE` in `.env` back to the old version.
 3. [Restore](/docs/backup/#restore) the database, `/data` and the bucket.
+
+If you set [`SECRETS_KEY`](/docs/configuration/), a server from before that setting cannot read the two-factor secrets
+that were encrypted since. On such a server, the accounts concerned cannot log in with their password until you run
+`disable-2fa` for them.

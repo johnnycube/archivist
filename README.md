@@ -371,7 +371,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `API_RATE_LIMIT` | `1200` | Requests to `/api/` one client (IP; IPv6 /64) may make per minute, over all routes, after a burst of as many; `0` = no limit. Login and the other credential routes have stricter limits of their own |
 | `TRUSTED_ORIGINS` | unset | Extra origins the CSRF check accepts (comma-separated) |
 | `METRICS_TOKEN` | unset | Bearer token for `/metrics` (at least 16 chars); unset = open |
-| `SECRETS_KEY` | unset | Encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Unset = stored as they are. Existing secrets are encrypted at their account's next login. Without the key they cannot be read: those accounts' password logins fail until it is back or `admin disable-2fa` switched the second factor off. It protects a database copy without the key, not the host and not a backup that holds `.env` beside the dump |
+| `SECRETS_KEY` | unset | Encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Unset = stored as they are. Existing secrets are encrypted at their account's next password login. Without the key they cannot be read: those accounts' password logins fail until it is back or `admin disable-2fa` switched the second factor off. It protects a database copy without the key, not the host and not a backup that holds `.env` beside the dump |
 | `SECRETS_KEY_PREVIOUS` | unset | The key used before, while `SECRETS_KEY` is being replaced |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `SEED_DEMO` | unset | `1` seeds the demo account `demo` / `demo` (in-memory only; ignored with `DATABASE_URL`); `force` also seeds PostgreSQL |

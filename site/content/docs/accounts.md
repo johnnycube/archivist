@@ -91,7 +91,8 @@ echo "SECRETS_KEY=$(openssl rand -base64 32)" >> .env
 docker compose up -d
 ```
 
-Secrets that are already there are encrypted the next time their account logs in.
+Secrets that are already there are encrypted the next time their account logs in with its password or opens its
+**Account** page.
 
 This protects a copy of the database that comes without the key: a dump, a database backup, a read through a hole in
 the application. It does not protect against someone who has the host, and not a backup that holds both: `deploy/backup.sh`
@@ -102,14 +103,16 @@ Do not lose the key. Without it, the accounts with a two-factor login cannot log
 back, or switch the second factor off for them with `disable-2fa`.
 
 To replace the key, move the old value to `SECRETS_KEY_PREVIOUS` and set a new `SECRETS_KEY`. Each secret is encrypted
-with the new key the next time its account logs in, so accounts that do not log in keep the old one. The server logs the
+with the new key the next time its account logs in with its password or opens its **Account** page, so accounts that
+do neither keep the old one. The server logs the
 id of the current key at start (`key_id`); this counts the secrets that still need the previous key or none:
 
 ```sh
 docker compose exec db psql -U archivist -c "SELECT count(*) FROM user_totp WHERE secret NOT LIKE 'sealed:v1:<key_id>:%'"
 ```
 
-Remove `SECRETS_KEY_PREVIOUS` when it says 0.
+Remove `SECRETS_KEY_PREVIOUS` when it says 0. If it does not get there because some accounts are never used, you can
+remove it anyway: those accounts then cannot log in with their password until you run `disable-2fa` for them.
 
 ## Passkeys
 
