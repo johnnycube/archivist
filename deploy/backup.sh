@@ -71,6 +71,7 @@ done
 keep="${BACKUP_KEEP:-}"
 if [ -n "$keep" ]; then
   case "$keep" in *[!0-9]*) echo "backup: BACKUP_KEEP=$keep: want a whole number" >&2; exit 1 ;; esac
+  [ "${#keep}" -le 6 ] || { echo "backup: BACKUP_KEEP=$keep: too large" >&2; exit 1; }
   keep=$((10#$keep))
   [ "$keep" -ge 1 ] || { echo "backup: BACKUP_KEEP=0 would delete the backup just made; leave it unset to keep all" >&2; exit 1; }
 fi
@@ -82,11 +83,17 @@ if [ -z "${COMPOSE_FILE:-}" ]; then
   read -r -a overlays <<<"${ARCHIVIST_COMPOSE_OVERLAYS:-}"
   for f in "${overlays[@]}"; do compose+=(-f "$f"); done
 fi
+# dc and eng run compose and the engine WITHOUT the lock's descriptor (9, see
+# below): podman's container monitor would inherit it from a `start` and hold
+# the lock for as long as the server runs.
+dc() { "${compose[@]}" "$@" 9>&-; }
+eng() { "$engine" "$@" 9>&-; }
+
 # The object store of deploy/compose.s3.yml is part of the installation when
 # the compose files know a service s3 (checked against what the app really
 # uses further down).
 s3=0
-if "${compose[@]}" config --services 2>/dev/null | grep -qx s3; then s3=1; fi
+if dc config --services 2>/dev/null | grep -qx s3; then s3=1; fi
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
@@ -95,8 +102,8 @@ log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 # Empty when there is none (or it cannot be told: the callers refuse then).
 service_id() {
   local id
-  for id in $("${compose[@]}" ps -aq "$1"); do
-    if [ "$("$engine" inspect --format '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$id")" = False ]; then
+  for id in $(dc ps -aq "$1"); do
+    if [ "$(eng inspect --format '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$id")" = False ]; then
       printf '%s\n' "$id"
       return 0
     fi
@@ -108,7 +115,7 @@ service_id() {
 # ends the run: guessing "stopped" would archive a volume in use.
 active() {
   local state
-  state="$("$engine" inspect --format '{{.State.Status}}' "$1")" || state=""
+  state="$(eng inspect --format '{{.State.Status}}' "$1")" || state=""
   case "$state" in
     created | exited | dead) return 1 ;;
     '') echo "backup: cannot read the state of container $1" >&2; exit 1 ;;
@@ -120,13 +127,13 @@ active() {
 # check that the archive reads to its end. The helper reads the volume as
 # root, so it gets it read-only and no network.
 archive_volume() {
-  "$engine" run --rm --user 0 --network none --volumes-from "$1:ro" --entrypoint tar "$app_image" czf - -C /data . >"$2"
+  eng run --rm --user 0 --network none --volumes-from "$1:ro" --entrypoint tar "$app_image" czf - -C /data . >"$2"
   tar tzf "$2" >/dev/null
 }
 
 app_id="$(service_id app)"
 [ -n "$app_id" ] || { echo "backup: the app service has no container; start the installation first (docker compose up -d)" >&2; exit 1; }
-app_image="$("$engine" inspect --format '{{.Image}}' "$app_id")"
+app_image="$(eng inspect --format '{{.Image}}' "$app_id")"
 db_id="$(service_id db)"
 s3_id=""
 if [ "$s3" = 1 ]; then
@@ -137,7 +144,7 @@ fi
 # Where the app keeps its files. In the compose project's own store: that
 # volume must be in the backup, so the compose files have to know the service.
 # In a bucket elsewhere: this script cannot reach it.
-s3_endpoint="$("$engine" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_id" | sed -n 's/^BLOB_S3_ENDPOINT=//p' | head -1)"
+s3_endpoint="$(eng inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_id" | sed -n 's/^BLOB_S3_ENDPOINT=//p' | head -1)"
 external_bucket=0
 case "$s3_endpoint" in
   '') ;;
@@ -152,7 +159,7 @@ case "$s3_endpoint" in
   *) external_bucket=1 ;;
 esac
 
-if [ -z "$db_id" ] || [ "$("$engine" inspect --format '{{.State.Status}}' "$db_id")" != running ]; then
+if [ -z "$db_id" ] || [ "$(eng inspect --format '{{.State.Status}}' "$db_id")" != running ]; then
   echo "backup: the db service is not running; start the installation first (docker compose up -d)" >&2
   exit 1
 fi
@@ -162,6 +169,7 @@ mkdir -p "$target"
 target="$(cd "$target" && pwd -P)" # the directory itself, should the path be a link to it
 # One backup at a time per target: a second run would find the server stopped,
 # leave it so, and have it started under its archive by the first one's end.
+command -v flock >/dev/null || { echo "backup: flock (util-linux) is needed" >&2; exit 1; }
 exec 9>"$target/.lock"
 flock -n 9 || { echo "backup: another backup into $target is running" >&2; exit 1; }
 dir="$target/$stamp"
@@ -175,11 +183,11 @@ done_ok=0
 finish() {
   status=$?
   # A server that stays down is a failure of the run, whatever the backup became.
-  if [ "$s3_was_running" = 1 ] && ! "${compose[@]}" start s3 >/dev/null; then
+  if [ "$s3_was_running" = 1 ] && ! dc start s3 >/dev/null; then
     echo "backup: could NOT start s3 again" >&2
     [ "$status" != 0 ] || status=1
   fi
-  if [ "$app_was_running" = 1 ] && ! "${compose[@]}" start app >/dev/null; then
+  if [ "$app_was_running" = 1 ] && ! dc start app >/dev/null; then
     echo "backup: could NOT start the server (app) again" >&2
     [ "$status" != 0 ] || status=1
   fi
@@ -194,14 +202,14 @@ trap finish EXIT
 if active "$app_id"; then
   app_was_running=1
   log "stopping the server"
-  "${compose[@]}" stop app >/dev/null
+  dc stop app >/dev/null
 fi
 
 log "dumping the database"
-"${compose[@]}" exec -T db pg_dump -U archivist -Fc archivist >"$dir/db.dump"
+dc exec -T db pg_dump -U archivist -Fc archivist >"$dir/db.dump"
 # The dump is whole if pg_restore can read all of it (as SQL, to nowhere; in
 # the db container: the host needs no PostgreSQL tools).
-"${compose[@]}" exec -T db pg_restore -f /dev/null <"$dir/db.dump"
+dc exec -T db pg_restore -f /dev/null <"$dir/db.dump"
 
 log "archiving the data volume"
 archive_volume "$app_id" "$dir/data.tgz"
@@ -210,7 +218,7 @@ if [ "$s3" = 1 ]; then
   log "archiving the object store's volume"
   if active "$s3_id"; then
     s3_was_running=1
-    "${compose[@]}" stop s3 >/dev/null
+    dc stop s3 >/dev/null
   fi
   archive_volume "$s3_id" "$dir/s3.tgz"
 fi
