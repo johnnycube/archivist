@@ -73,7 +73,7 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
 |---|---|---|
 | `MAX_UPLOAD_MB` | `8192` | Size of one upload, all parts together. The proxy needs at least the same. |
 | `MAX_ACTIVE_IMPORTS` | `3` | Imports per user that are uploading, waiting or running. |
-| `MAX_USER_ARCHIVE_GB` | `50` | Space per user, in GiB: stored ZIPs, media from them, and uploads that are arriving. |
+| `MAX_USER_ARCHIVE_GB` | `50` | Space per user, in GiB: stored ZIPs, media from them, and uploads that are arriving. An import whose media would go over it stops. |
 | `IMPORT_TIMEOUT` | `12h` | An import that runs longer is stopped. At least `1m`; `0` means no limit. |
 | `MAX_IMPORT_EVENTS` | `25000000` | An import with more events is stopped there. |
 | `STAGING_MAX_AGE` | `24h` | Age at which the rest of a broken upload is deleted, checked at the start and every 6 hours. At least `1h`. |

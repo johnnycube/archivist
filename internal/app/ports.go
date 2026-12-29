@@ -37,7 +37,8 @@ var ErrJobFinished = errors.New("import has already finished")
 var ErrJobBusy = errors.New("import is queued or running")
 
 // ErrInsufficientStorage is returned by Staging.CheckSpace when the staging
-// area cannot take an upload of the declared size.
+// area cannot take an upload of the declared size, and by a Blobs adapter
+// whose disk is (nearly) full.
 var ErrInsufficientStorage = errors.New("not enough free disk space for this upload")
 
 // Query describes a timeline request. Filters are ANDed; empty filters match
@@ -318,7 +319,9 @@ type AttemptLimiter interface {
 
 // Blobs stores ingested binary artifacts (original archives, extracted media),
 // namespaced per user. The store is WRITE-ONCE: a Put to an existing key is a
-// no-op — ingested artifacts are immutable and are never rewritten. Open on a
+// no-op — ingested artifacts are immutable and are never rewritten — and does
+// not read r: what a Put reads is what it means to write, which the import
+// worker holds against the user's storage limit. Open on a
 // missing key returns an error satisfying errors.Is(err, fs.ErrNotExist).
 // Delete is the one way an artifact goes away — an explicit user request to
 // remove an import — and is a no-op for a missing key. DeleteUser removes
@@ -445,7 +448,7 @@ type JobStats struct {
 
 // ImportObserver is told how each run of the import worker ended — what a
 // metrics adapter counts. Outcomes: done, cancelled, timeout,
-// too_many_events, archive_error, server_fault.
+// too_many_events, storage_quota, archive_error, server_fault.
 type ImportObserver interface {
 	ImportFinished(source, outcome string, duration time.Duration, events int)
 }

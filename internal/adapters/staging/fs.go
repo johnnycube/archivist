@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/johnnycube/archivist/internal/app"
+	"github.com/johnnycube/archivist/internal/diskfree"
 )
 
 // DefaultMinFree is the free space CheckSpace insists on keeping beyond the
@@ -95,7 +96,7 @@ func (s *FS) CheckSpace(ctx context.Context, size int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	free, ok := freeBytes(s.dir)
+	free, ok := diskfree.Bytes(s.dir)
 	if !ok {
 		return nil
 	}

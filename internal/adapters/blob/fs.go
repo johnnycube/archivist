@@ -14,13 +14,66 @@ import (
 	"path/filepath"
 
 	"github.com/johnnycube/archivist/internal/app"
+	"github.com/johnnycube/archivist/internal/diskfree"
 )
 
-// FS is a filesystem-backed app.Blobs rooted at Dir.
-type FS struct{ Dir string }
+// DefaultMinFree is the free space Put insists on keeping on the store's
+// filesystem.
+const DefaultMinFree = 1 << 30
 
-// NewFS returns a blob store rooted at dir (created on demand).
-func NewFS(dir string) *FS { return &FS{Dir: dir} }
+// FS is a filesystem-backed app.Blobs rooted at Dir.
+type FS struct {
+	Dir string
+	// MinFree is the free space Put keeps on the filesystem, in bytes: a
+	// write that would go below it fails with app.ErrInsufficientStorage
+	// (0 = no check). An import must not fill the disk the database and
+	// every other user's imports live on. Platforms that cannot tell the
+	// free space skip the check.
+	MinFree int64
+
+	free func(dir string) (uint64, bool) // nil = diskfree.Bytes (tests)
+}
+
+// NewFS returns a blob store rooted at dir (created on demand) that keeps
+// DefaultMinFree.
+func NewFS(dir string) *FS { return &FS{Dir: dir, MinFree: DefaultMinFree} }
+
+// spaceCheckEvery is how many bytes Put writes between two looks at the free
+// space.
+const spaceCheckEvery = 32 << 20
+
+// checkSpace reports app.ErrInsufficientStorage when less than MinFree is
+// free on the filesystem holding dir.
+func (f *FS) checkSpace(dir string) error {
+	if f.MinFree <= 0 {
+		return nil
+	}
+	measure := f.free
+	if measure == nil {
+		measure = diskfree.Bytes
+	}
+	if free, ok := measure(dir); ok && free < uint64(f.MinFree) {
+		return fmt.Errorf("blob store: %w (%d MiB free, %d MiB kept)", app.ErrInsufficientStorage, free>>20, f.MinFree>>20)
+	}
+	return nil
+}
+
+// spaceWriter looks at the free space every spaceCheckEvery bytes written.
+type spaceWriter struct {
+	w     io.Writer
+	check func() error
+	since int
+}
+
+func (s *spaceWriter) Write(p []byte) (int, error) {
+	if s.since += len(p); s.since >= spaceCheckEvery {
+		s.since = 0
+		if err := s.check(); err != nil {
+			return 0, err
+		}
+	}
+	return s.w.Write(p)
+}
 
 var _ app.Blobs = (*FS)(nil)
 
@@ -68,12 +121,16 @@ func (f *FS) Put(ctx context.Context, userID, key string, r io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
+	check := func() error { return f.checkSpace(filepath.Dir(dst)) }
+	if err := check(); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".blob-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, r); err != nil {
+	if _, err := io.Copy(&spaceWriter{w: tmp, check: check}, r); err != nil {
 		tmp.Close()
 		return fmt.Errorf("write blob: %w", err)
 	}

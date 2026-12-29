@@ -387,9 +387,14 @@ func TestS3WriteOnce(t *testing.T) {
 	if err := s3.Put(ctx, "user-1", "media/photo.jpg", strings.NewReader("original")); err != nil {
 		t.Fatal(err)
 	}
-	// Same key again with different content: must be a no-op.
-	if err := s3.Put(ctx, "user-1", "media/photo.jpg", strings.NewReader("MUTATED")); err != nil {
+	// Same key again with different content: must be a no-op that does not
+	// read (the import worker counts what a Put reads as written).
+	again := strings.NewReader("MUTATED")
+	if err := s3.Put(ctx, "user-1", "media/photo.jpg", again); err != nil {
 		t.Fatal(err)
+	}
+	if again.Len() != len("MUTATED") {
+		t.Errorf("Put to an existing key read %d bytes", len("MUTATED")-again.Len())
 	}
 	if puts, multiparts, _ := fake.snapshot(); puts != 1 || multiparts != 0 {
 		t.Errorf("puts = %d (multipart %d), want 1 single PUT (write-once)", puts, multiparts)

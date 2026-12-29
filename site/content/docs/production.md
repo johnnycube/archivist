@@ -77,7 +77,8 @@ bodies, and give uploads enough time.
 ## Make room
 
 Archivist keeps every uploaded ZIP and additionally the pictures, audio and video in it. Plan up to twice the size of
-the exports, and 1 GiB that has to stay free during an upload. Each user may occupy 50 GiB, see `MAX_USER_ARCHIVE_GB`
+the exports, and 1 GiB that has to stay free: an upload is refused and a running import fails rather than fill the disk
+below that. Each user may occupy 50 GiB, see `MAX_USER_ARCHIVE_GB`
 in the [configuration](/docs/configuration/#limits), and [Storage](/docs/storage/) for where the files are.
 
 The Compose file sets `GOMEMLIMIT=1GiB`, a soft limit for the memory of the Go runtime. If you give the container a hard
@@ -97,7 +98,7 @@ curl -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:8080/metrics
 | Metric | Meaning |
 |---|---|
 | `archivist_http_requests_total`, `archivist_http_request_duration_seconds`, `archivist_http_in_flight_requests` | requests by route |
-| `archivist_imports_total` | finished imports by source and outcome: `done`, `cancelled`, `timeout`, `too_many_events`, `archive_error`, `server_fault` |
+| `archivist_imports_total` | finished imports by source and outcome: `done`, `cancelled`, `timeout`, `too_many_events`, `storage_quota`, `archive_error`, `server_fault` |
 | `archivist_import_duration_seconds`, `archivist_import_events_total` | duration and events by source |
 | `archivist_imports_queued`, `archivist_imports_running` | the queue |
 | `archivist_build_info` | the version, as a label |

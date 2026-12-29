@@ -598,3 +598,108 @@ func TestCompletedRunDeletesMediaStoredByPath(t *testing.T) {
 	jobs.release[again.ID] = []string{"whatsapp/IMG-20220415-WA0002.jpg"}
 	runJob(t, a, "u1", again.ID) // done, although the copy stays
 }
+
+// The storage limit holds for what a run extracts too: admission knows the
+// archive's size, not what it unpacks to.
+func TestExtractedMediaIsHeldAgainstTheStorageLimit(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	photoA, photoB := strings.Repeat("A", 4000), strings.Repeat("B", 4000)
+	stored := func(content string) bool {
+		sum := sha256.Sum256([]byte(content))
+		_, err := blobs.Open(ctx, "u1", app.MediaKey("reddit", hex.EncodeToString(sum[:])))
+		return err == nil
+	}
+	process := func(job domain.ImportJob) domain.ImportJob {
+		t.Helper()
+		if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+			t.Fatalf("ProcessNext did=%v err=%v", did, err)
+		}
+		got, err := a.Import.GetJob(ctx, "u1", job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	enqueue := func(files map[string]string) domain.ImportJob {
+		t.Helper()
+		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, files))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+
+	// Room for the archive and one photo, not for two. (The archive is a few
+	// hundred bytes: the photos compress to nearly nothing.)
+	job := enqueue(map[string]string{"a.jpg": photoA, "b.jpg": photoB})
+	if job.ArchiveBytes >= 2000 {
+		t.Fatalf("archive is %d bytes; the test assumes it is small", job.ArchiveBytes)
+	}
+	a.Worker.StorageLimit = job.ArchiveBytes + 6000
+	got := process(job)
+	if got.Status != domain.JobError || !strings.Contains(got.Error, "MAX_USER_ARCHIVE_GB") {
+		t.Fatalf("job = %s %q; want it stopped at the storage limit", got.Status, got.Error)
+	}
+	if stored(photoA) == stored(photoB) {
+		t.Errorf("stored: a %v, b %v; want exactly the one that fitted", stored(photoA), stored(photoB))
+	}
+	use, err := a.Import.Jobs.Usage(ctx, "u1")
+	if err != nil || use.Stored() > a.Worker.StorageLimit || use.BlobBytes != 4000 {
+		t.Errorf("usage = %+v, %v; want the one photo recorded and the limit kept (%d)", use, err, a.Worker.StorageLimit)
+	}
+
+	// With room for both, the same import completes,
+	a.Worker.StorageLimit = job.ArchiveBytes + 8000
+	if _, err := a.Import.ReprocessJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := process(job); got.Status != domain.JobDone || !stored(photoA) || !stored(photoB) {
+		t.Fatalf("with room: job = %s %q, a %v, b %v", got.Status, got.Error, stored(photoA), stored(photoB))
+	}
+	// and at the limit it can still be reprocessed: what is stored already
+	// is not written again, so it needs no room.
+	a.Worker.StorageLimit = 1
+	if _, err := a.Import.ReprocessJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := process(job); got.Status != domain.JobDone {
+		t.Errorf("reprocess over the limit = %s %q; want done", got.Status, got.Error)
+	}
+	// An empty file needs none either; one new byte does.
+	a.Worker.StorageLimit = job.ArchiveBytes + 8000
+	a.Import.Limits.MaxArchiveBytes = 0 // admission is not what is tested here
+	if got := process(enqueue(map[string]string{"a.jpg": photoA, "empty.jpg": ""})); got.Status != domain.JobDone {
+		t.Errorf("import of stored and empty files at the limit = %s %q; want done", got.Status, got.Error)
+	}
+	if got := process(enqueue(map[string]string{"c.jpg": "C"})); got.Status != domain.JobError || !strings.Contains(got.Error, "MAX_USER_ARCHIVE_GB") {
+		t.Errorf("one new byte over the limit = %s %q; want it stopped", got.Status, got.Error)
+	}
+	if stored("C") {
+		t.Error("a file over the limit was stored")
+	}
+	// Another user's limit is their own.
+	other, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u2", Source: "reddit", Parts: stageZips(t, a, "u2", buildZipOf(t, map[string]string{"c.jpg": "C"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+		t.Fatal(did, err)
+	}
+	if got, _ := a.Import.GetJob(ctx, "u2", other.ID); got.Status != domain.JobDone {
+		t.Errorf("another user's import = %s %q; want done", got.Status, got.Error)
+	}
+}
+
+// Without a limit nothing is counted or asked.
+func TestExtractedMediaWithoutAStorageLimit(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, map[string]string{"a.jpg": strings.Repeat("A", 4000)}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runJob(t, a, "u1", job.ID)
+}

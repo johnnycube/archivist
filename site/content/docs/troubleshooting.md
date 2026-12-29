@@ -113,6 +113,12 @@ Raise `MAX_UPLOAD_MB` in `.env` and run `docker compose up -d`. The proxy needs 
 
 Your stored exports and media fill the quota. Delete an import you do not need, or raise `MAX_USER_ARCHIVE_GB`.
 
+### Stopped: the files in this archive would take what you store over this server's limit
+
+The ZIP itself fitted, the pictures, audio and video in it did not. What the import saved until then is kept. Delete an
+import you do not need (or this one), or raise `MAX_USER_ARCHIVE_GB`, then use Reprocess: files that are stored already
+are not stored again.
+
 ### the server does not have enough free disk space for this upload
 
 The disk under `/data` needs room for the upload and 1 GiB more.

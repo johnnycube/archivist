@@ -403,6 +403,87 @@ const (
 // ledgerBatch is how many stored blobs the worker records per round trip.
 const ledgerBatch = 1000
 
+// mediaQuota holds the media a run stores against the user's storage limit.
+// used is what the user's imports occupy (JobUsage.Stored) as far as the run
+// knows: read from the store, plus the bytes the run has written since. That
+// is an estimate — the ledger counts a key once, other imports of the user
+// run and are deleted meanwhile — so it is read again when it matters: when
+// it says the room is used up, and something changed or time has passed.
+type mediaQuota struct {
+	limit  int64 // 0 = unlimited
+	jobs   Jobs
+	userID string
+	clock  func() time.Time
+
+	known bool // used was read at least once
+	stale bool // written or recorded since used was read
+	used  int64
+	read  time.Time
+}
+
+// mediaQuotaRefresh is how old the usage read from the store may be before a
+// run that is out of room asks again (another import of the user may have
+// been deleted meanwhile).
+const mediaQuotaRefresh = 10 * time.Second
+
+// room is how many more bytes the user may store. When the estimate says
+// none, the run's ledger is recorded (record) and the usage read afresh
+// before that is believed.
+func (q *mediaQuota) room(ctx context.Context, record func(context.Context) error) (int64, error) {
+	if q.limit <= 0 {
+		return 0, nil
+	}
+	now := clockOrNow(q.clock)
+	if !q.known || q.used >= q.limit && (q.stale || now.Sub(q.read) >= mediaQuotaRefresh) {
+		if err := record(ctx); err != nil {
+			return 0, err
+		}
+		usage, err := q.jobs.Usage(ctx, q.userID)
+		if err != nil {
+			return 0, serverFault{fmt.Errorf("read storage usage: %w", err)}
+		}
+		q.used, q.read, q.known, q.stale = usage.Stored(), now, true, false
+	}
+	return max(q.limit-q.used, 0), nil
+}
+
+// add notes n bytes written to the store.
+func (q *mediaQuota) add(n int64) {
+	if n > 0 {
+		q.used += n
+		q.stale = true
+	}
+}
+
+// quotaReader fails the read that takes more than left bytes through it.
+type quotaReader struct {
+	r         io.Reader
+	left      int64
+	unlimited bool
+	exceeded  bool
+}
+
+func (q *quotaReader) Read(p []byte) (int, error) {
+	n, err := q.r.Read(p)
+	if q.unlimited {
+		return n, err
+	}
+	q.left -= int64(n)
+	if q.left < 0 {
+		q.exceeded = true
+		return 0, ErrStorageQuota
+	}
+	return n, err
+}
+
+// humanBytes renders a limit for a job message: whole GiB, else MiB.
+func humanBytes(n int64) string {
+	if n >= 1<<30 && n%(1<<30) == 0 {
+		return fmt.Sprintf("%d GB", n>>30)
+	}
+	return fmt.Sprintf("%d MB", n>>20)
+}
+
 // countingReader counts the bytes read through it and remembers the first
 // read error other than EOF.
 type countingReader struct {
@@ -504,6 +585,12 @@ type Worker struct {
 	Budget ImportBudget
 	// Observer is told how each run ended (nil = nobody).
 	Observer ImportObserver
+	// StorageLimit is Limits.MaxArchiveBytes: what a user's imports may
+	// occupy in the blob store (0 = unlimited). Admission holds an upload
+	// against it by the archive's size; the worker holds the media a run
+	// extracts against it (mediaQuota), which admission cannot know — a ZIP
+	// of a few MiB can unpack to gigabytes.
+	StorageLimit int64
 }
 
 func (w Worker) log() *slog.Logger {
@@ -618,6 +705,8 @@ func outcome(err error) string {
 		return "timeout"
 	case errors.Is(err, ErrImportTooManyEvents):
 		return "too_many_events"
+	case errors.Is(err, ErrStorageQuota):
+		return "storage_quota"
 	case errors.As(err, new(serverFault)):
 		return "server_fault"
 	}
@@ -636,6 +725,9 @@ func (w Worker) budgetMessage(err error) string {
 	case errors.Is(err, ErrImportTooManyEvents):
 		return fmt.Sprintf("Stopped after %d events: the archive holds more than this server allows (MAX_IMPORT_EVENTS). "+
 			"Events saved so far are kept; delete the import to remove them.", w.Budget.MaxEvents)
+	case errors.Is(err, ErrStorageQuota):
+		return fmt.Sprintf("Stopped: the files in this archive would take what you store over this server's limit of %s "+
+			"(MAX_USER_ARCHIVE_GB). What was saved so far is kept; delete an import to free space.", humanBytes(w.StorageLimit))
 	case errors.As(err, new(serverFault)):
 		return serverFaultMessage
 	}
@@ -773,12 +865,14 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 	// which the storage quota counts and DeleteJob cleans up after; recorded
 	// in batches as the run goes, so a crash loses at most one batch.
 	var ledger []JobBlob
+	quota := &mediaQuota{limit: w.StorageLimit, jobs: w.Jobs, userID: job.UserID, clock: w.Clock}
 	recordLedger := func(ctx context.Context) error {
 		if len(ledger) == 0 {
 			return nil
 		}
 		orphaned, err := w.Jobs.RecordBlobs(ctx, job.UserID, job.ID, ledger)
 		ledger = ledger[:0]
+		quota.stale = true // the ledger is what Usage counts
 		if err != nil {
 			return serverFault{err}
 		}
@@ -800,12 +894,24 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		putBlob = func(path, sum string, r io.Reader) error {
 			key := MediaKey(job.Source, sum)
 			cr := &countingReader{r: r}
-			if err := w.Blobs.Put(ctx, job.UserID, key, cr); err != nil {
-				if cr.err != nil {
+			// The store reads only what it writes (write-once: a blob that is
+			// there already is not read), so what passes through qr is new,
+			// and qr stops it at the room the user has left.
+			room, err := quota.room(ctx, recordLedger)
+			if err != nil {
+				return err
+			}
+			qr := &quotaReader{r: cr, left: room, unlimited: quota.limit <= 0}
+			if err := w.Blobs.Put(ctx, job.UserID, key, qr); err != nil {
+				switch {
+				case qr.exceeded:
+					return ErrStorageQuota
+				case cr.err != nil:
 					return err // the member could not be read: the archive's fault
 				}
 				return serverFault{fmt.Errorf("store media: %w", err)}
 			}
+			quota.add(cr.n)
 			// A blob that already existed was not read (write-once): read the
 			// member through to learn its size for the ledger.
 			if _, err := io.Copy(io.Discard, cr); err != nil {
