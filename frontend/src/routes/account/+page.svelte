@@ -23,6 +23,7 @@
   let linkBusy = '';
 
   let sessions = [];
+  let sessFailed = false;
   let sessMsg = '';
   let sessErr = '';
   let sessBusy = '';
@@ -84,8 +85,10 @@
   async function loadSessions() {
     try {
       sessions = (await api.sessions()).sessions || [];
+      sessFailed = false;
     } catch {
       sessions = [];
+      sessFailed = true;
     }
   }
 
@@ -353,9 +356,10 @@
             </button>
           {/if}
         </div>
-      {:else}
-        <p class="muted note">The sessions could not be loaded.</p>
       {/each}
+      {#if sessFailed}
+        <p class="muted note">The sessions could not be loaded.</p>
+      {/if}
       {#if sessions.length > 1}
         <button disabled={!!sessBusy} on:click={revokeOtherSessions}>
           {sessBusy === 'others' ? 'Signing out…' : 'Sign out all other sessions'}

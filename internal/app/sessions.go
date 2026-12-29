@@ -73,9 +73,10 @@ func (a AuthService) RevokeSession(ctx context.Context, userID, id, currentToken
 }
 
 // RevokeOtherSessions ends every session of userID except the one that asks
-// and reports how many. If the asking session is no longer the user's (ended
-// by a concurrent request), nothing is revoked: two sessions asking at once
-// cannot end each other.
+// and reports how many. If the asking session is no longer the user's (it
+// was ended before this ran), nothing is revoked. Two sessions asking at the
+// very same moment may still end each other; the account is then signed out
+// everywhere, which is the safe direction.
 func (a AuthService) RevokeOtherSessions(ctx context.Context, userID, currentToken string) (int, error) {
 	if currentToken == "" {
 		return 0, ErrInvalidCredentials

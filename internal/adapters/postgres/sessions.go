@@ -197,8 +197,9 @@ func (s *Sessions) RevokeOwned(ctx context.Context, userID, tokenHash string) (b
 	return n == 1, err
 }
 
-// RevokeOthers deletes the user's sessions except keepHash — in one
-// statement, and only while keepHash is a session of that user.
+// RevokeOthers deletes the user's sessions except keepHash, and only while
+// keepHash is a session of that user as this statement sees it (two of them
+// running concurrently do not see each other's deletions).
 func (s *Sessions) RevokeOthers(ctx context.Context, userID, keepHash string) (int, error) {
 	if !isUUID(userID) {
 		return 0, nil
