@@ -19,8 +19,8 @@
 # env holds the installation's secrets. They are readable by you alone
 # (umask 077); encrypt them before they leave the machine.
 #
-# Restoring is docs/site "Back up and restore": the files are the ones its
-# commands read.
+# Restoring is site/content/docs/backup.md ("Back up and restore" in the
+# documentation): the files are the ones its commands read.
 #
 # The volumes are read through the containers that exist, with the image the
 # app runs: nothing is built or pulled, whichever way the installation was
@@ -33,9 +33,16 @@
 #                      as for deploy/deploy.sh (deploy/compose.s3.yml adds s3.tgz)
 #   BACKUP_KEEP        keep only the newest N backups in the target directory
 #                      (default: keep all)
-#   COMPOSE            default "docker compose"
+#   COMPOSE            default "docker compose"; "podman compose" works too.
+#                      Its first word is also the engine that inspects and
+#                      runs containers, so a stand-alone docker-compose does not
 set -euo pipefail
 umask 077
+
+# The target is the caller's path: make it absolute before leaving their
+# directory, or a relative one would land inside the checkout.
+target="${1:-$HOME/archivist-backup}"
+case "$target" in /*) ;; *) target="$PWD/$target" ;; esac
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(dirname "$here")"
@@ -51,12 +58,12 @@ if [ -f .env ]; then
   set +a
 fi
 
-target="${1:-$HOME/archivist-backup}"
 keep="${BACKUP_KEEP:-}"
-case "$keep" in
-  '' | *[!0-9]*) [ -z "$keep" ] || { echo "backup: BACKUP_KEEP=$keep: want a whole number" >&2; exit 1; } ;;
-  0) echo "backup: BACKUP_KEEP=0 would delete the backup just made; leave it unset to keep all" >&2; exit 1 ;;
-esac
+if [ -n "$keep" ]; then
+  case "$keep" in *[!0-9]*) echo "backup: BACKUP_KEEP=$keep: want a whole number" >&2; exit 1 ;; esac
+  keep=$((10#$keep))
+  [ "$keep" -ge 1 ] || { echo "backup: BACKUP_KEEP=0 would delete the backup just made; leave it unset to keep all" >&2; exit 1; }
+fi
 
 read -r -a compose <<<"${COMPOSE:-docker compose}"
 engine="${compose[0]}"
@@ -66,13 +73,24 @@ if [ -z "${COMPOSE_FILE:-}" ]; then
   for f in "${overlays[@]}"; do compose+=(-f "$f"); done
 fi
 # The object store of deploy/compose.s3.yml is part of the installation when
-# the compose files know a service s3.
+# the compose files know a service s3 (checked against what the app really
+# uses further down).
 s3=0
 if "${compose[@]}" config --services 2>/dev/null | grep -qx s3; then s3=1; fi
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 running() { [ -n "$("${compose[@]}" ps -q --status running "$1" 2>/dev/null)" ]; }
+
+# active SERVICE: its container is doing or may do something (running,
+# restarting, paused) — anything but created, exited or dead.
+active() {
+  local id state
+  id="$("${compose[@]}" ps -aq "$1" 2>/dev/null | head -1)"
+  [ -n "$id" ] || return 1
+  state="$("$engine" inspect --format '{{.State.Status}}' "$id")"
+  case "$state" in created | exited | dead) return 1 ;; esac
+}
 
 # archive_volume SERVICE FILE: tar the /data of SERVICE's container (stopped,
 # or it would change underneath) into FILE, with the app's image — the object
@@ -89,11 +107,29 @@ app_id="$("${compose[@]}" ps -aq app | head -1)"
 [ -n "$app_id" ] || { echo "backup: the app service has no container; start the installation first (docker compose up -d)" >&2; exit 1; }
 app_image="$("$engine" inspect --format '{{.Image}}' "$app_id")"
 
+# Where the app keeps its files. In the compose project's own store: that
+# volume must be in the backup, so the compose files have to know the service.
+# In a bucket elsewhere: this script cannot reach it.
+s3_endpoint="$("$engine" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_id" | sed -n 's/^BLOB_S3_ENDPOINT=//p' | head -1)"
+external_bucket=0
+if [ -n "$s3_endpoint" ] && [ "$s3" = 0 ]; then
+  case "$s3_endpoint" in
+    http://s3:* | http://s3 | http://s3/*)
+      echo "backup: the server stores its files in the compose project's object store (BLOB_S3_ENDPOINT=$s3_endpoint)," >&2
+      echo "        but the compose files this script was given have no service s3. Set COMPOSE_FILE or" >&2
+      echo "        ARCHIVIST_COMPOSE_OVERLAYS=deploy/compose.s3.yml in .env, as the installation was started." >&2
+      exit 1
+      ;;
+    *) external_bucket=1 ;;
+  esac
+fi
+
 running db || { echo "backup: the db service is not running; start the installation first (docker compose up -d)" >&2; exit 1; }
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-dir="$target/$stamp"
 mkdir -p "$target"
+target="$(cd "$target" && pwd -P)" # the directory itself, should the path be a link to it
+dir="$target/$stamp"
 mkdir "$dir" # fails if it exists: never write into an earlier backup
 
 # What was running is started again, also when a step fails; a backup that
@@ -113,7 +149,7 @@ finish() {
 }
 trap finish EXIT
 
-if running app; then
+if active app; then
   app_was_running=1
   log "stopping the server"
   "${compose[@]}" stop app >/dev/null
@@ -121,16 +157,16 @@ fi
 
 log "dumping the database"
 "${compose[@]}" exec -T db pg_dump -U archivist -Fc archivist >"$dir/db.dump"
-# The dump is complete if pg_restore can list it (run in the db container:
-# the host needs no PostgreSQL tools).
-"${compose[@]}" exec -T db pg_restore --list <"$dir/db.dump" >/dev/null
+# The dump is whole if pg_restore can read all of it (as SQL, to nowhere; in
+# the db container: the host needs no PostgreSQL tools).
+"${compose[@]}" exec -T db pg_restore -f /dev/null <"$dir/db.dump"
 
 log "archiving the data volume"
 archive_volume app "$dir/data.tgz"
 
 if [ "$s3" = 1 ]; then
   log "archiving the object store's volume"
-  if running s3; then
+  if active s3; then
     s3_was_running=1
     "${compose[@]}" stop s3 >/dev/null
   fi
@@ -142,6 +178,9 @@ if [ -f .env ]; then cp .env "$dir/env"; fi
 (cd "$dir" && sha256sum -- * >SHA256SUMS)
 done_ok=1
 log "backup written to $dir ($(du -sh "$dir" | cut -f1))"
+if [ "$external_bucket" = 1 ]; then
+  log "NOT in this backup: the files in the bucket at $s3_endpoint; back it up with that store's tools"
+fi
 
 if [ -n "$keep" ]; then
   # Only directories this script names (a UTC timestamp), oldest first.
