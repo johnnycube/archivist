@@ -33,9 +33,12 @@ identity across imports is `(user, account, source, external id)` (ADR
   implemented by the same store types as `EventRepository`, which sees the
   same data as `Query.Favourites`. `TimelineService` attaches annotations to
   the events it returns; repositories do not.
-- **The client sends the state it wants**, not a change:
-  `POST /api/events/{id}/annotation {"favourite", "note"}`. Nothing marked
-  and no note removes the row.
+- **The mark and the note change independently.**
+  `POST /api/events/{id}/annotation` takes `favourite`, `note` or both; a
+  part that is absent stays as it is, merged in the store in one statement.
+  A browser tab that shows an old state can therefore not wipe a note by
+  setting a star, or the other way round. Nothing marked and no note
+  removes the row. The answer is the whole annotation.
 - **On the wire** the event carries `favourite` and `note` only when set, so
   the shape of every other event is unchanged. `?favourite=1` filters every
   read that takes filters; the NDJSON export carries both fields.

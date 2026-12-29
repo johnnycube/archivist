@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -9,20 +10,28 @@ import (
 
 var _ app.Annotations = (*Events)(nil)
 
-// Annotate stores a for the user's event; an empty one removes what is there.
-func (m *Events) Annotate(_ context.Context, userID, eventID string, a domain.Annotation) (bool, error) {
+// Annotate merges change into the event's annotation; an annotation with
+// nothing left is removed.
+func (m *Events) Annotate(_ context.Context, userID, eventID string, change app.AnnotationChange, now time.Time) (domain.Annotation, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.byUser[userID][eventID]; !ok {
-		return false, nil
+		return domain.Annotation{}, false, nil
+	}
+	a := m.notes[eventID]
+	if change.Favourite != nil {
+		a.Favourite = *change.Favourite
+	}
+	if change.Note != nil {
+		a.Note = *change.Note
 	}
 	if a.Empty() {
 		delete(m.notes, eventID)
-		return true, nil
+		return domain.Annotation{}, true, nil
 	}
-	a.UpdatedAt = a.UpdatedAt.UTC()
+	a.UpdatedAt = now.UTC()
 	m.notes[eventID] = a
-	return true, nil
+	return a, true, nil
 }
 
 // Annotations returns the annotations of those of the user's events.

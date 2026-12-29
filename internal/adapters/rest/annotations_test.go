@@ -88,6 +88,22 @@ func TestAnnotationsOverHTTP(t *testing.T) {
 		}
 	}
 
+	// A part that is not sent stays: the star does not touch the note.
+	if rec := request(h, "POST", url(first), `{"favourite":false}`, nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), "trains") {
+		t.Errorf("the mark alone = %d %s; want the note kept", rec.Code, rec.Body.String())
+	}
+	if rec := request(h, "POST", url(first), `{"note":"the one about <b>trains</b>"}`, nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"favourite": false`) {
+		t.Errorf("the note alone = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(h, "POST", url(first), `{"favourite":true}`, nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), "trains") {
+		t.Errorf("the mark again = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, empty := range []string{`{}`, `{"favourite":null,"note":null}`} {
+		if rec := request(h, "POST", url(first), empty, nil, c); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d; want 400", empty, rec.Code)
+		}
+	}
+
 	// Refusals.
 	for name, tc := range map[string]struct {
 		url, body string

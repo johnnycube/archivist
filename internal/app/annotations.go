@@ -20,25 +20,34 @@ var ErrBadNote = errors.New("a note is at most 4096 bytes of text")
 // (Deps.Annotations nil and Deps.Events is not one).
 var ErrAnnotationsUnavailable = errors.New("annotations are not available on this server")
 
-// Annotate sets what the user adds to one of their events — both parts at
-// once: the caller sends the state it wants, not a change. A note is kept as
-// written but for surrounding white space; nothing marked and no note
-// removes the annotation. ErrNotFound for an event the user does not have.
-func (s TimelineService) Annotate(ctx context.Context, userID, eventID string, favourite bool, note string) (domain.Annotation, error) {
+// ErrNoAnnotationChange is a change that names neither the mark nor the
+// note.
+var ErrNoAnnotationChange = errors.New("nothing to change: give favourite, note or both")
+
+// Annotate changes what the user added to one of their events and returns
+// what the event has afterwards. favourite and note are changed
+// independently: nil leaves that part as it is, so that marking an event
+// never touches its note (and the other way round), whatever the caller
+// last saw. A note is kept as written but for surrounding white space; ""
+// removes it. ErrNotFound for an event the user does not have.
+func (s TimelineService) Annotate(ctx context.Context, userID, eventID string, favourite *bool, note *string) (domain.Annotation, error) {
 	if s.Annotations == nil {
 		return domain.Annotation{}, ErrAnnotationsUnavailable
 	}
-	note = strings.TrimSpace(note)
-	if len(note) > MaxNoteBytes || !utf8.ValidString(note) || strings.ContainsRune(note, 0) {
-		return domain.Annotation{}, ErrBadNote
+	if favourite == nil && note == nil {
+		return domain.Annotation{}, ErrNoAnnotationChange
 	}
-	a := domain.Annotation{Favourite: favourite, Note: note}
-	if !a.Empty() {
-		a.UpdatedAt = clockOrNow(s.Clock).UTC()
+	change := AnnotationChange{Favourite: favourite}
+	if note != nil {
+		text := strings.TrimSpace(*note)
+		if len(text) > MaxNoteBytes || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+			return domain.Annotation{}, ErrBadNote
+		}
+		change.Note = &text
 	}
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
-	ok, err := s.Annotations.Annotate(ctx, userID, eventID, a)
+	a, ok, err := s.Annotations.Annotate(ctx, userID, eventID, change, clockOrNow(s.Clock).UTC())
 	if err != nil {
 		return domain.Annotation{}, timedOut(ctx, err)
 	}

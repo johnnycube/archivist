@@ -28,12 +28,13 @@
   $: sync(event);
   $: dirty = changed(event, favourite, note);
 
-  // send(ev, fav, text) saves and puts the answer on ev — the event that was
-  // open when it started, whatever is open when the answer comes.
-  async function send(ev, fav, text) {
+  // send(ev, change) saves one part and puts the server's answer — the whole
+  // annotation, also what another tab changed meanwhile — on ev: the event
+  // that was open when it started, whatever is open when the answer comes.
+  async function send(ev, change) {
     saving = true;
     try {
-      const a = await api.annotate(ev.id, fav, text);
+      const a = await api.annotate(ev.id, change);
       applyAnnotation(ev, a);
       dispatch('annotated', ev);
       return a;
@@ -45,11 +46,11 @@
     }
   }
 
-  // The star saves at once and leaves the note alone: the saved one stays
-  // saved, what is being typed stays in the form.
+  // The star sends the star and nothing else: the note on the server and
+  // the one being typed are not its business.
   async function toggleStar() {
     const ev = event;
-    const a = await send(ev, !favourite, ev.note || '');
+    const a = await send(ev, { favourite: !favourite });
     if (a && shown.id === ev.id) favourite = !!a.favourite;
   }
 
@@ -57,8 +58,11 @@
     noteError = noteProblem(note);
     if (noteError) return;
     const ev = event;
-    const a = await send(ev, !!ev.favourite, note);
-    if (a && shown.id === ev.id) note = a.note || '';
+    const a = await send(ev, { note });
+    if (a && shown.id === ev.id) {
+      note = a.note || '';
+      favourite = !!a.favourite;
+    }
   }
 
   $: cat = event?.category || 'other';
@@ -161,6 +165,7 @@
           id="ev-note"
           rows="3"
           bind:value={note}
+          disabled={saving}
           placeholder="Only you see this. It is not part of the imported data."></textarea>
         <div class="row" style="gap:8px">
           <button class="primary" disabled={saving || !dirty} on:click={saveNote}>

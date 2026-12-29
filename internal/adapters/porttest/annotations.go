@@ -3,6 +3,7 @@ package porttest
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,10 +15,22 @@ import (
 // (Query.Favourites) against one store, whose Events implements both ports.
 func RunAnnotations(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("an annotation is stored, replaced and removed", func(t *testing.T) { annotationsStored(t, newStore) })
+	t.Run("the mark and the note change independently", func(t *testing.T) { annotationsMerge(t, newStore) })
 	t.Run("only the user's own events can be annotated or read", func(t *testing.T) { annotationsScoped(t, newStore) })
 	t.Run("every read narrows to favourites", func(t *testing.T) { annotationsFilter(t, newStore) })
 	t.Run("an annotation stays with its event and is deleted with it", func(t *testing.T) { annotationsFollowEvents(t, newStore) })
 	t.Run("a deleted user's annotations are gone", func(t *testing.T) { annotationsDeletedWithUser(t, newStore) })
+}
+
+// setAnnotation makes a the whole annotation of the event (both parts
+// given), at a.UpdatedAt or t0.
+func setAnnotation(notes app.Annotations, userID, eventID string, a domain.Annotation) (bool, error) {
+	at := a.UpdatedAt
+	if at.IsZero() {
+		at = t0
+	}
+	_, ok, err := notes.Annotate(ctx, userID, eventID, app.AnnotationChange{Favourite: &a.Favourite, Note: &a.Note}, at)
+	return ok, err
 }
 
 // annotationFixture is alice with the reddit events e1…e4 (one a day) on one
@@ -65,7 +78,7 @@ func (f *annotationFixture) save(t *testing.T, user, account, id string, day int
 
 func (f *annotationFixture) annotate(t *testing.T, user, id string, a domain.Annotation) {
 	t.Helper()
-	ok, err := f.notes.Annotate(ctx, user, f.ids[id], a)
+	ok, err := setAnnotation(f.notes, user, f.ids[id], a)
 	must(t, ok, err, "Annotate("+id+")")
 }
 
@@ -126,6 +139,56 @@ func annotationsStored(t *testing.T, newStore func(t *testing.T) Store) {
 	}
 }
 
+func annotationsMerge(t *testing.T, newStore func(t *testing.T) Store) {
+	f := newAnnotationFixture(t, newStore)
+	id := f.ids["e1"]
+	yes, no, text, none := true, false, "a note", ""
+	later := t0.Add(time.Hour)
+	step := func(name string, change app.AnnotationChange, at time.Time, want domain.Annotation) {
+		t.Helper()
+		got, ok, err := f.notes.Annotate(ctx, f.alice, id, change, at)
+		must(t, ok, err, name)
+		if got.Favourite != want.Favourite || got.Note != want.Note || !got.UpdatedAt.Equal(want.UpdatedAt) {
+			t.Errorf("%s = %+v; want %+v", name, got, want)
+		}
+		stored, _ := f.notes.Annotations(ctx, f.alice, []string{id})
+		if a, has := stored[id]; has != !want.Empty() || a.Favourite != want.Favourite || a.Note != want.Note {
+			t.Errorf("%s: stored %+v (present %v); want %+v", name, a, has, want)
+		}
+	}
+	step("the mark alone", app.AnnotationChange{Favourite: &yes}, t0, domain.Annotation{Favourite: true, UpdatedAt: t0})
+	step("the note alone keeps the mark", app.AnnotationChange{Note: &text}, later, domain.Annotation{Favourite: true, Note: text, UpdatedAt: later})
+	step("the mark off keeps the note", app.AnnotationChange{Favourite: &no}, t0, domain.Annotation{Note: text, UpdatedAt: t0})
+	step("no change at all", app.AnnotationChange{}, later, domain.Annotation{Note: text, UpdatedAt: later})
+	step("the note removed: nothing is left", app.AnnotationChange{Note: &none}, later, domain.Annotation{})
+	step("removing from nothing", app.AnnotationChange{Favourite: &no}, later, domain.Annotation{})
+	step("a note on nothing", app.AnnotationChange{Note: &text}, t0, domain.Annotation{Note: text, UpdatedAt: t0})
+
+	// Two changes at once lose nothing of each other.
+	const n = 8
+	errs := make(chan error, 2*n)
+	for i := range n {
+		go func() {
+			_, _, err := f.notes.Annotate(ctx, f.alice, id, app.AnnotationChange{Favourite: &yes}, later)
+			errs <- err
+		}()
+		go func() {
+			note := fmt.Sprintf("note %d", i)
+			_, _, err := f.notes.Annotate(ctx, f.alice, id, app.AnnotationChange{Note: &note}, later)
+			errs <- err
+		}()
+	}
+	for range 2 * n {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, _ := f.notes.Annotations(ctx, f.alice, []string{id})
+	if a := stored[id]; !a.Favourite || !strings.HasPrefix(a.Note, "note ") {
+		t.Errorf("after concurrent changes: %+v; want the mark and one of the notes", a)
+	}
+}
+
 func annotationsScoped(t *testing.T, newStore func(t *testing.T) Store) {
 	f := newAnnotationFixture(t, newStore)
 	f.annotate(t, f.alice, "e1", domain.Annotation{Favourite: true, UpdatedAt: t0})
@@ -142,7 +205,7 @@ func annotationsScoped(t *testing.T, newStore func(t *testing.T) Store) {
 		if name == "removing another's" {
 			a = domain.Annotation{}
 		}
-		ok, err := f.notes.Annotate(ctx, c[0], c[1], a)
+		ok, err := setAnnotation(f.notes, c[0], c[1], a)
 		mustNot(t, ok, err, "Annotate("+name+")")
 	}
 	if got := f.read(t, f.alice); got != "[e1=★]" {
@@ -258,7 +321,7 @@ func (f *annotationFixture) kept(t *testing.T, id string) bool {
 func annotationsFollowEvents(t *testing.T, newStore func(t *testing.T) Store) {
 	f := newAnnotationFixture(t, newStore)
 	job, first := f.importOnce(t, f.main, "", "run-1")
-	ok, err := f.notes.Annotate(ctx, f.alice, first, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
+	ok, err := setAnnotation(f.notes, f.alice, first, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
 	must(t, ok, err, "Annotate")
 
 	// The same export again: the event is updated in place and keeps it.
@@ -282,7 +345,7 @@ func annotationsFollowEvents(t *testing.T, newStore func(t *testing.T) Store) {
 		t.Error("an annotation came back with a new import of a deleted event")
 	}
 	// A run that no longer contains the event sweeps the annotation with it.
-	ok, err = f.notes.Annotate(ctx, f.alice, again, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
+	ok, err = setAnnotation(f.notes, f.alice, again, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
 	must(t, ok, err, "Annotate")
 	if _, err := f.s.Events.SweepImport(ctx, f.alice, app.ImportRun{JobID: job, RunID: "run-4"}); err != nil {
 		t.Fatal(err)
@@ -299,7 +362,7 @@ func annotationsDeletedWithUser(t *testing.T, newStore func(t *testing.T) Store)
 	if err := f.s.Users.Delete(ctx, f.alice); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := f.notes.Annotate(ctx, f.alice, f.ids["e1"], domain.Annotation{Favourite: true, UpdatedAt: t0})
+	ok, err := setAnnotation(f.notes, f.alice, f.ids["e1"], domain.Annotation{Favourite: true, UpdatedAt: t0})
 	mustNot(t, ok, err, "Annotate(for a deleted user)")
 	if got := f.read(t, f.alice); got != "[]" {
 		t.Errorf("a deleted user's annotations: %s", got)

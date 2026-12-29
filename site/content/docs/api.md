@@ -113,7 +113,7 @@ login answers `200` also when the login was not linked to your account.
 | `GET /api/events` | a page of events, newest first |
 | `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
 | `GET /api/events/{id}` | one event |
-| `POST /api/events/{id}/annotation` | `{"favourite", "note"}` sets your star and your note on an event, both at once; `false` and an empty note remove them. The note is text of at most 4096 bytes. Answers `favourite`, `note` and `updated_at`. An event then carries `favourite` and `note` wherever it is read, also in the export |
+| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}` or both: changes your star or your note on an event. What you leave out stays as it is; `false` and an empty note remove them. The note is text of at most 4096 bytes. Answers what the event has then: `favourite`, `note` and `updated_at`. An event then carries `favourite` and `note` wherever it is read, also in the export |
 | `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
 | `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
 

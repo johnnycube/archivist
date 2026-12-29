@@ -80,9 +80,10 @@ offered as a download.
 Both show on the card in the timeline. **Favourites only** in the sidebar narrows the timeline to the events with a star,
 together with every other filter.
 
-Stars and notes are yours, not part of the imported data: importing a newer export or reprocessing one keeps them.
-They are deleted together with their event, so [deleting an import](/docs/import/#delete-an-import) deletes them too. The
-search does not look into notes.
+Stars and notes are yours, not part of the imported data, and they belong to their event. Importing a newer export keeps
+them. They are deleted together with the event: when you [delete its import](/docs/import/#delete-an-import), and when a
+[reprocess](/docs/import/#reprocess-after-an-upgrade) no longer finds the event in the export. Download the
+[export of your events](/docs/api/) first if you want a copy; it contains them. The search does not look into notes.
 
 A picture is shown only if its file was in the export. Archivist never loads pictures from the original service; where an
 export contains a web address instead of the file, you get a link.

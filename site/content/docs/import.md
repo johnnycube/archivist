@@ -65,7 +65,8 @@ and [Spotify](/docs/sources/spotify/#good-to-know) have the details.
 
 **Reprocess** reads the stored ZIP again with the importers of the running version. Use it after an upgrade that
 improved an importer. Events the new version no longer produces are removed at the end, and the report counts them as
-superseded.
+superseded. Your stars and notes stay on every event the run still produces; those on a superseded event are
+removed with it.
 
 If you have several exports of one account, reprocess them from the oldest to the newest. Each run writes its own version
 of an event over the one that is there, so reprocessing an older export last brings back its older text.

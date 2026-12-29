@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -16,27 +19,46 @@ var _ app.Annotations = (*Events)(nil)
 const favouriteFilter = ` AND EXISTS (SELECT 1 FROM event_annotations a
   WHERE a.event_id = events.id AND a.user_id = events.user_id AND a.favourite)`
 
-// Annotate stores a for the user's event, or removes what is stored when a
-// is empty. One statement each: the event is looked up — as the user's — and
-// annotated together.
-func (s *Events) Annotate(ctx context.Context, userID, eventID string, a domain.Annotation) (bool, error) {
+// Annotate merges change into the event's annotation in one statement —
+// the event is looked up as the user's and the stored parts are read and
+// written together — and removes the row when nothing is left of it.
+func (s *Events) Annotate(ctx context.Context, userID, eventID string, change app.AnnotationChange, now time.Time) (domain.Annotation, bool, error) {
 	if !isUUID(userID) || !isUUID(eventID) {
-		return false, nil
+		return domain.Annotation{}, false, nil
 	}
-	if a.Empty() {
-		var found int
-		err := s.db.QueryRowContext(ctx, `
-WITH ev AS (SELECT id FROM events WHERE user_id = $1 AND id = $2),
-gone AS (DELETE FROM event_annotations a USING ev WHERE a.event_id = ev.id AND a.user_id = $1)
-SELECT count(*) FROM ev`, userID, eventID).Scan(&found)
-		return found == 1, err
+	var (
+		fav  sql.NullBool
+		note sql.NullString
+		a    domain.Annotation
+	)
+	if change.Favourite != nil {
+		fav = sql.NullBool{Bool: *change.Favourite, Valid: true}
 	}
-	return affectedOne(s.db.ExecContext(ctx, `
+	if change.Note != nil {
+		note = sql.NullString{String: clean(*change.Note), Valid: true}
+	}
+	err := s.db.QueryRowContext(ctx, `
 INSERT INTO event_annotations (event_id, user_id, favourite, note, updated_at)
-SELECT id, user_id, $3, $4, $5 FROM events WHERE user_id = $1 AND id = $2
+SELECT id, user_id, COALESCE($3::boolean, false), COALESCE($4::text, ''), $5 FROM events WHERE user_id = $1 AND id = $2
 ON CONFLICT (event_id) DO UPDATE
-  SET favourite = EXCLUDED.favourite, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at`,
-		userID, eventID, a.Favourite, clean(a.Note), a.UpdatedAt.UTC()))
+  SET favourite = COALESCE($3::boolean, event_annotations.favourite),
+      note = COALESCE($4::text, event_annotations.note), updated_at = $5
+RETURNING favourite, note, updated_at`, userID, eventID, fav, note, now.UTC()).Scan(&a.Favourite, &a.Note, &a.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Annotation{}, false, nil
+	}
+	if err != nil {
+		return domain.Annotation{}, false, err
+	}
+	if !a.Empty() {
+		a.UpdatedAt = a.UpdatedAt.UTC()
+		return a, true, nil
+	}
+	// Nothing left: no row. Only while it is still empty — a change that
+	// came in between keeps its row.
+	_, err = s.db.ExecContext(ctx,
+		`DELETE FROM event_annotations WHERE event_id = $1 AND user_id = $2 AND NOT favourite AND note = ''`, eventID, userID)
+	return domain.Annotation{}, true, err
 }
 
 // Annotations returns the annotations of those of the user's events.
