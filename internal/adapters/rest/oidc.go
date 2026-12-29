@@ -114,6 +114,13 @@ func (s *Server) setOIDCAttempt(w http.ResponseWriter, r *http.Request, st app.O
 func (s *Server) finishOIDCLink(w http.ResponseWriter, r *http.Request, st app.OIDCState) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
+		// The confirmation is used up all the same.
+		if st.State != "" && q.Get("state") == st.State {
+			if err := s.App.Auth.OIDCAbandonLink(r.Context(), st.State, s.sessionToken(r)); err != nil {
+				s.serverError(w, r, err)
+				return
+			}
+		}
 		s.oidcLinkFail(w, r, "denied", e+": "+q.Get("error_description"))
 		return
 	}
@@ -158,6 +165,10 @@ func (s *Server) handleOIDCLinkStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.unconfirmed(w, err, "password is wrong") {
+		return
+	}
+	if errors.Is(err, app.ErrOIDCState) { // the session ended while this ran
+		httpError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}
 	if err != nil {

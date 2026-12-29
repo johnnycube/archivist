@@ -342,6 +342,70 @@ func TestOIDCLinkNeedsTheAttemptTheServerRecorded(t *testing.T) {
 	if linked() != 1 {
 		t.Errorf("identities = %d; want the one confirmed link", linked())
 	}
+
+	// Cancelled at the provider: the confirmation is used up all the same.
+	st = startLink(t, a, me.ID, token)
+	if err := a.Auth.OIDCAbandonLink(ctx, "another-state", token); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Auth.OIDCAbandonLink(ctx, st.State, otherToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Auth.OIDCAbandonLink(ctx, st.State, ""); err != nil {
+		t.Fatal(err)
+	}
+	// (None of those was this attempt of this session: it is still there.)
+	if err := a.Auth.OIDCAbandonLink(ctx, st.State, token); err != nil {
+		t.Fatal(err)
+	}
+	idp.claims.Subject = "after-cancelling"
+	if err := finish(st, token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("an abandoned attempt = %v; want ErrOIDCState", err)
+	}
+	if linked() != 1 {
+		t.Errorf("identities = %d; an abandoned attempt linked one", linked())
+	}
+}
+
+// revokingIDP is a provider during whose code exchange the user's sessions
+// are revoked: a password reset or an unlink while a link attempt is out.
+type revokingIDP struct {
+	*fakeIDP
+	revoke func()
+}
+
+func (r *revokingIDP) Exchange(ctx context.Context, code, verifier, nonce, redirectURL string) (app.OIDCClaims, error) {
+	r.revoke()
+	return r.fakeIDP.Exchange(ctx, code, verifier, nonce, redirectURL)
+}
+
+func TestOIDCLinkDoesNotSurviveASessionRevokedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	idp := &revokingIDP{fakeIDP: &fakeIDP{claims: app.OIDCClaims{Subject: "intruder", Email: "x@example.com", EmailVerified: true}}}
+	a := app.New(app.Deps{
+		Users: store.Users, Sessions: store.Sessions, Hasher: crypto.Hasher{},
+		OIDC: []app.OIDCProviderConfig{{ID: "idp", Name: "IdP", Provider: idp}},
+	})
+	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp.revoke = func() {
+		if err := a.Admin.ResetPassword(ctx, "me@example.com", "a-new-password-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, app.Confirmation{Password: "password123", SessionToken: token}, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Auth.OIDCFinishLink(ctx, st, st.State, "c", "r", token); !errors.Is(err, app.ErrOIDCState) {
+		t.Errorf("link finished after the session was revoked = %v; want ErrOIDCState", err)
+	}
+	if ids, _ := store.Users.Identities(ctx, me.ID); len(ids) != 0 {
+		t.Errorf("the link survived the password reset: %+v", ids)
+	}
 }
 
 func TestOIDCRefusals(t *testing.T) {

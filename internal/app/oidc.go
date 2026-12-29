@@ -227,14 +227,14 @@ func (a AuthService) OIDCStartLink(ctx context.Context, id, userID string, confi
 	if err := a.reauthenticate(ctx, u, confirm); err != nil {
 		return "", OIDCState{}, err
 	}
+	if confirm.SessionToken == "" { // nowhere to record the attempt
+		return "", OIDCState{}, ErrOIDCState
+	}
 	authURL, st, err := a.OIDCStart(id, redirectURL, false)
 	if err != nil {
 		return "", OIDCState{}, err
 	}
 	now := clockOrNow(a.Clock)
-	if confirm.SessionToken == "" {
-		return "", OIDCState{}, ErrOIDCState
-	}
 	pending, err := a.Sessions.SetPendingLink(ctx, hashSessionToken(confirm.SessionToken), userID,
 		hashSessionToken(st.State), now, now.Add(OIDCLinkAttemptTTL))
 	if err != nil {
@@ -315,12 +315,48 @@ func (a AuthService) OIDCFinishLink(ctx context.Context, st OIDCState, state, co
 	if !confirmed {
 		return "", ErrOIDCState
 	}
-	return sessionUserID, a.linkAsserted(ctx, st, state, code, redirectURL, sessionUserID)
+	return sessionUserID, a.linkAsserted(ctx, st, state, code, redirectURL, sessionUserID, sessionToken)
+}
+
+// OIDCAbandonLink ends the link attempt of state that sessionToken's holder
+// confirmed, without linking: what the transport calls when the provider
+// answers with an error (the person cancelled there). The confirmation must
+// not stay usable for the rest of its time by whoever opens the provider's
+// page again. Nothing to end is no error.
+func (a AuthService) OIDCAbandonLink(ctx context.Context, state, sessionToken string) error {
+	userID, ok, err := a.Authenticate(ctx, sessionToken)
+	if err != nil || !ok || state == "" {
+		return err
+	}
+	_, err = a.Sessions.TakePendingLink(ctx, hashSessionToken(sessionToken), userID, hashSessionToken(state), clockOrNow(a.Clock))
+	return err
+}
+
+// undoLinkUnlessLive is the last step of a link. The round trip to the
+// provider took time: if the session was revoked meanwhile — a password
+// change or reset, a removed login, the operator's unlink-logins: somebody
+// cleaning up after an intruder — the link must not survive that cleanup. It
+// is removed again (unless it was there before, keep) and the attempt
+// answers ErrOIDCState.
+func (a AuthService) undoLinkUnlessLive(ctx context.Context, sessionToken, userID, provider, subject string, keep bool) error {
+	_, live, err := a.Authenticate(ctx, sessionToken)
+	if err == nil && live {
+		return nil
+	}
+	if !keep {
+		if _, uerr := a.Users.UnlinkIdentity(ctx, userID, provider, subject, a.oidcProviderIDs()); uerr != nil && !errors.Is(uerr, ErrLastLogin) {
+			return uerr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return ErrOIDCState
 }
 
 // linkAsserted redeems the code of a confirmed link attempt and links the
 // identity it asserts to sessionUserID.
-func (a AuthService) linkAsserted(ctx context.Context, st OIDCState, state, code, redirectURL, sessionUserID string) error {
+func (a AuthService) linkAsserted(ctx context.Context, st OIDCState, state, code, redirectURL, sessionUserID, sessionToken string) error {
 	p, claims, err := a.oidcExchange(ctx, st, state, code, redirectURL)
 	if err != nil {
 		return err
@@ -333,7 +369,15 @@ func (a AuthService) linkAsserted(ctx context.Context, st OIDCState, state, code
 		return ErrOIDCState
 	}
 	email := domain.NormalizeEmail(claims.Email)
+	before, had, err := a.Users.ByIdentity(ctx, p.ID, claims.Subject)
+	if err != nil {
+		return err
+	}
+	had = had && before.ID == u.ID // linked already: nothing below may remove it
 	if err := a.Users.LinkIdentity(ctx, u.ID, p.ID, claims.Subject, email); err != nil {
+		return err
+	}
+	if err := a.undoLinkUnlessLive(ctx, sessionToken, u.ID, p.ID, claims.Subject, had); err != nil {
 		return err
 	}
 	if claims.EmailVerified && email != "" && email == u.Email && !u.EmailVerified {

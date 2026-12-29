@@ -374,6 +374,32 @@ func TestOIDCLinkRefusedByProvider(t *testing.T) {
 	}
 }
 
+// Cancelling at the provider uses the confirmation up: the attempt cannot be
+// finished afterwards by going to the provider once more.
+func TestOIDCLinkCancelledAtTheProviderCannotBeFinishedLater(t *testing.T) {
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@x.com", EmailVerified: true}}
+	h := oidcHandler(t, idp, false)
+	session := signup(t, h)
+	attempt, state := startLink(t, h, session)
+	call := func(query url.Values) string {
+		req := httptest.NewRequestWithContext(context.Background(), "GET", "/api/auth/oidc/idp/callback?"+query.Encode(), nil)
+		req.AddCookie(attempt)
+		req.AddCookie(session)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get("Location")
+	}
+	if loc := call(url.Values{"state": {state}, "error": {"access_denied"}}); loc != "/account?link_error=denied" {
+		t.Fatalf("cancelled link = %q", loc)
+	}
+	if loc := call(url.Values{"state": {state}, "code": {"good"}}); loc != "/account?link_error=expired" {
+		t.Errorf("the cancelled attempt, finished later = %q; want link_error=expired", loc)
+	}
+	if got := logins(t, h, session); len(got.Logins) != 0 {
+		t.Errorf("logins = %+v; want none", got)
+	}
+}
+
 // linkIDP links the provider's identity to the session's account.
 func linkIDP(t *testing.T, h http.Handler, session *http.Cookie) {
 	t.Helper()

@@ -68,8 +68,8 @@ without a password cannot be removed.
 
 An account that was made through a provider has no password. There the page asks for none, but you must have
 authenticated at the provider during the last 10 minutes. Otherwise the page asks you to log in through the provider
-again, and then to repeat the change. A stolen session that is older than those 10 minutes is not enough to set a
-password, link a login or delete the archive. How well this protects a browser you left open depends on the provider, see
+again, and then to repeat the change. A stolen session is not enough to set a password, link a login or delete the archive, once the authentication at the
+provider is older than 10 minutes. How well this protects a browser you left open depends on the provider, see
 [Confirming changes without a password](/docs/oidc/#confirming-changes-without-a-password).
 
 A login ends 30 days after it began or after 14 days without use. Both times are
