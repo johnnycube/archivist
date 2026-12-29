@@ -21,7 +21,7 @@ S3_TEST_ENV = BLOB_S3_TEST_ENDPOINT="$(BLOB_S3_ENDPOINT)" BLOB_S3_TEST_ACCESS_KE
 # Override with `make dev-db CONTAINER=docker`.
 CONTAINER ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
 # Keep in step with docker-compose.yml and deploy/compose.s3.yml.
-PG_IMAGE ?= docker.io/library/postgres:16.15-alpine
+PG_IMAGE ?= docker.io/library/postgres:16.16-alpine
 # SILO, the maintained MinIO fork (MinIO's community images ended in 2025).
 S3_IMAGE ?= docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
 
