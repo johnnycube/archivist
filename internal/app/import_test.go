@@ -832,3 +832,54 @@ func TestMediaQuotaDoesNotAskTheStorePerFile(t *testing.T) {
 		t.Errorf("the usage was read %d times for %d files within one second; want it read once", asked, len(files))
 	}
 }
+
+// failingRecorder fails the first RecordBlobs, as a cancelled run's does.
+type failingRecorder struct {
+	app.Jobs
+	failed *bool
+}
+
+func (f failingRecorder) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
+	if !*f.failed {
+		*f.failed = true
+		return nil, context.Canceled
+	}
+	return f.Jobs.RecordBlobs(ctx, userID, jobID, blobs)
+}
+
+// What a run stored is recorded although a record in the middle of it
+// failed: a blob in no ledger is counted nowhere and deleted with nothing.
+func TestStoredMediaIsRecordedAlthoughARecordFailedMidRun(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, map[string]string{
+		"a.jpg": strings.Repeat("A", 1000), "b.jpg": strings.Repeat("B", 1000),
+	}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Worker.StorageLimit = 1 << 30
+	// Time flies: the usage is read again (and the ledger recorded) per file.
+	now := time.Now()
+	a.Worker.Clock = func() time.Time { now = now.Add(time.Minute); return now }
+	failed := false
+	a.Worker.Jobs = failingRecorder{Jobs: a.Worker.Jobs, failed: &failed}
+	if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+		t.Fatal(did, err)
+	}
+	got, err := a.Import.GetJob(ctx, "u1", job.ID)
+	if err != nil || got.Status != domain.JobError || !failed {
+		t.Fatalf("job = %s %q, %v (record failed: %v); want the run failed by the record", got.Status, got.Error, err, failed)
+	}
+	use, err := a.Import.Jobs.Usage(ctx, "u1")
+	if err != nil || use.BlobBytes != 1000 {
+		t.Errorf("BlobBytes = %d, %v; want the file stored before the failure recorded", use.BlobBytes, err)
+	}
+	if _, err := a.Import.DeleteJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	for k := range blobs.m {
+		t.Errorf("blob %q survived the deletion of its import", k)
+	}
+}

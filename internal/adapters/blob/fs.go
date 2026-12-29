@@ -25,8 +25,9 @@ const DefaultMinFree = 1 << 30
 type FS struct {
 	Dir string
 	// MinFree is the free space Put keeps on the filesystem, in bytes: a
-	// write that would go below it fails with app.ErrInsufficientStorage
-	// (0 = no check). An import must not fill the disk the database and
+	// write fails with app.ErrInsufficientStorage once less is free (0 =
+	// no check). It is looked at before a write and every spaceCheckEvery
+	// bytes, so a write can go that much below. An import must not fill the disk the database and
 	// every other user's imports live on. Platforms that cannot tell the
 	// free space skip the check.
 	MinFree int64

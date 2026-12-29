@@ -877,10 +877,13 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 			return nil
 		}
 		orphaned, err := w.Jobs.RecordBlobs(ctx, job.UserID, job.ID, ledger)
-		ledger = ledger[:0]
 		if err != nil {
+			// The entries stay: the record after the run (which a
+			// cancellation does not stop) tries again. A blob in no ledger
+			// would be counted nowhere and deleted with nothing.
 			return serverFault{err}
 		}
+		ledger = ledger[:0]
 		// Media this job had recorded under another key (its path, before
 		// content addressing) that nothing refers to any more.
 		for _, key := range orphaned {
@@ -897,6 +900,9 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		// decide what every later one shows. The ledger maps the path events
 		// use to the key.
 		putBlob = func(path, sum string, size int64, r io.Reader) error {
+			if err := ctx.Err(); err != nil {
+				return err // cancelled while the member was hashed
+			}
 			key := MediaKey(job.Source, sum)
 			cr := &countingReader{r: r}
 			// The store reads only what it writes (write-once: a blob that is
@@ -987,9 +993,10 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 	switch {
 	case err == nil:
 		err = flush()
-	case errors.Is(err, ErrImportTooManyEvents):
+	case errors.Is(err, ErrImportTooManyEvents), errors.Is(err, ErrStorageQuota):
 		// Keep exactly MaxEvents: the events before the cap are as good as
-		// any import's, and the message says how many there are.
+		// any import's, and the message says how many there are. Likewise
+		// what came before the storage limit.
 		if ferr := flush(); ferr != nil {
 			err = ferr
 		}

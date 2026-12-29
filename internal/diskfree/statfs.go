@@ -16,5 +16,9 @@ func Bytes(dir string) (uint64, bool) {
 	if st.Bsize <= 0 {
 		return 0, false
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), true
+	avail := uint64(st.Bavail)
+	if avail > 1<<62 { // FreeBSD: negative inside the root reserve
+		avail = 0
+	}
+	return avail * uint64(st.Bsize), true
 }
