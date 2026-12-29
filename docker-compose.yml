@@ -12,13 +12,24 @@ services:
     # image wants another mount path: it needs a dump, a restore and upgrade notes
     # (renovate.json leaves major versions out for that reason).
     # Keep in step with PG_IMAGE in the Makefile.
-    image: postgres:16.16-alpine
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     # Deliberately no `ports:` — the database is reachable only from the
     # compose network. For a local psql use `docker compose exec db psql -U archivist`.
+    # The password is "archivist" unless POSTGRES_PASSWORD is set in .env. It
+    # guards a database nobody outside the compose network reaches; set one of
+    # your own all the same if other containers share that network or the
+    # host. PostgreSQL takes it when the volume is first created: for an
+    # existing one change it in the database too
+    # (docker compose exec db psql -U archivist -c "ALTER USER archivist PASSWORD '...'").
+    # Letters and digits only: it also goes into DATABASE_URL below, as it is.
     environment:
       POSTGRES_USER: archivist
-      POSTGRES_PASSWORD: archivist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archivist}
       POSTGRES_DB: archivist
+    # (The entrypoint starts as root to prepare the data directory and needs
+    # its capabilities for that; it cannot gain more.)
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -38,11 +49,13 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgres://archivist:archivist@db:5432/archivist?sslmode=disable
+      DATABASE_URL: postgres://archivist:${POSTGRES_PASSWORD:-archivist}@db:5432/archivist?sslmode=disable
       MIGRATE: "1"
       ADDR: ":8080"
       DATA_DIR: /data
-      # deploy/deploy.sh reads these from .env too; the app has no use for them.
+      # deploy/deploy.sh and the db service read these from .env too; the app
+      # has no use for them (the database password reaches it in DATABASE_URL).
+      POSTGRES_PASSWORD: ""
       REGISTRY_TOKEN: ""
       DOCKER_REGISTRY_GITEA_TOKEN: ""
       # Blob store: the filesystem under /data/blobs (this volume). For an S3
@@ -67,6 +80,16 @@ services:
       GOMEMLIMIT: 1GiB
     volumes:
       - appdata:/data          # staged uploads, and the blobs unless S3 is used
+    # The process runs as an unprivileged user and writes to /data only: the
+    # rest of the filesystem is read-only (/tmp is an empty tmpfs, for the
+    # runtime's sake), it holds no capability and cannot gain one.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       # Loopback only: put an HTTPS reverse proxy in front for anything else.
       # Published on all interfaces, the plain-HTTP port would bypass the

@@ -120,4 +120,7 @@ These are read by the Compose files or by `deploy/deploy.sh`, not by the server:
 |---|---|---|
 | `COMPOSE_FILE` | `docker-compose.yml` | Compose files to combine, separated by colons. |
 | `ARCHIVIST_IMAGE` | `ghcr.io/johnnycube/archivist:latest` | Image that `deploy/compose.registry.yml` starts. It is pulled at every `up`. |
+| `POSTGRES_PASSWORD` | `archivist` | Password of the database in `docker-compose.yml`. PostgreSQL takes it when the volume is first created; for an existing database change it there as well (`ALTER USER archivist PASSWORD '…'`). Letters and digits only. |
+| `VERIFY_SIGNATURE` | `auto` | `deploy/deploy.sh`: `auto` verifies the image's signature if cosign is installed and the signer is known, `1` refuses to deploy what cannot be verified, `0` does not verify. |
+| `COSIGN_IDENTITY_REGEXP`, `COSIGN_OIDC_ISSUER` | the release workflow | Who must have signed the image. Needed only for an image you built and signed yourself, without a key; write the pattern in single quotes. |
 | `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | none | Credentials of the object store in `deploy/compose.s3.yml`, at least 8 characters for the password. |
