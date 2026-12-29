@@ -8,7 +8,28 @@ weight: 85
 A backup of Archivist consists of the PostgreSQL dump, the stored exports with their media, and your `.env`. Dump and
 files refer to each other, so make both at the same time, with the server stopped.
 
-## Back up
+## Back up with the script
+
+`deploy/backup.sh` does the steps of the next two sections and checks the result:
+
+```console
+$ deploy/backup.sh ~/archivist-backup
+21:09:32 stopping the server
+21:09:33 dumping the database
+21:09:33 archiving the data volume
+21:09:35 backup written to /home/you/archivist-backup/20261229T200932Z (48K)
+```
+
+Each run writes a directory of its own, named after the time in UTC, with `db.dump`, `data.tgz`, `env` (your `.env`),
+`s3.tgz` if the [store of the Compose file](/docs/storage/#start-an-object-store-with-compose) is in use, and
+`SHA256SUMS`. The script reads the dump and the archives back before it reports success, starts the server again
+whatever happens, and removes a backup that did not complete. The server is stopped for as long as the copying takes.
+
+`BACKUP_KEEP=7` in `.env` or in the environment keeps the newest seven backups in the directory and removes older ones.
+The script does not encrypt, does not copy anything off the machine and does not back up a bucket that is elsewhere.
+To run it every night, call it from cron or a systemd timer as the user who runs Compose.
+
+## Back up by hand
 
 Run this in the directory with `docker-compose.yml`. The files go to a directory outside of it, and `umask 077` makes
 them readable for you alone:
@@ -47,7 +68,8 @@ with the tools of that store, also while the app is stopped.
 
 ## Restore
 
-On an empty installation, after `git clone` and with your `.env`, but before the first start of the server:
+On an empty installation, after `git clone` and with your `.env`, but before the first start of the server. With a
+backup of the script, use the files of one of its directories (`env` is the `.env`):
 
 ```sh
 docker compose up -d --wait db
