@@ -100,7 +100,7 @@ func TestAttachmentMatcherStoresNonMediaMembers(t *testing.T) {
 		stored := map[string]string{}
 		im := NewImporter(p)
 		if store {
-			im.PutBlob = func(key, _ string, r io.Reader) error {
+			im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 				b, err := io.ReadAll(r)
 				stored[key] = string(b)
 				return err

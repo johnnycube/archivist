@@ -61,10 +61,11 @@ type Importer struct {
 	// PutBlob, if set, receives unmatched members that are media by extension
 	// (images, video, audio) or that the provider declares attachments
 	// (provider.AttachmentMatcher), with their archive path and the SHA-256
-	// of their content (hex), instead of capturing them as generic events.
+	// of their content (hex) and its size, instead of capturing them as
+	// generic events.
 	// Both count as Coverage.MediaStored. The content is read twice — once to
 	// hash it, once for r — so a store can key it by its content.
-	PutBlob func(path, sha256 string, r io.Reader) error
+	PutBlob func(path, sha256 string, size int64, r io.Reader) error
 	// Progress, if set, is called as the import advances with the uncompressed
 	// bytes consumed so far and the archive total. It fires per record, so
 	// callers should throttle.
@@ -223,7 +224,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 		if ex == nil && im.PutBlob != nil && (isMediaMember(f.Name) || attachments != nil && attachments.IsAttachment(f.Name)) {
 			// Media and attachments survive as stored blobs, not generic
 			// "unknown" events.
-			sum, err := im.hashMember(f, cov)
+			sum, size, err := im.hashMember(f, cov)
 			if err != nil {
 				return cov, fmt.Errorf("read media %q: %w", f.Name, err)
 			}
@@ -232,7 +233,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 				return cov, fmt.Errorf("open member %q: %w", f.Name, err)
 			}
 			lr := im.memberReader(rc, cov, 0)
-			err = im.PutBlob(f.Name, sum, lr)
+			err = im.PutBlob(f.Name, sum, size, lr)
 			cov.Bytes += lr.read
 			cov.MediaStored++
 			rc.Close()
@@ -298,17 +299,18 @@ func (im *Importer) report(cov *domain.Coverage) {
 // hashMember reads a member once, under the same bounds as any other read of
 // it, and returns the SHA-256 of its content (hex). It counts nothing: the
 // read that follows does.
-func (im *Importer) hashMember(f member, cov *domain.Coverage) (string, error) {
+func (im *Importer) hashMember(f member, cov *domain.Coverage) (sum string, size int64, err error) {
 	rc, err := f.Open()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer func() { _ = rc.Close() }() // read-only: a close error changes nothing
 	h := sha256.New()
-	if _, err := io.Copy(h, im.memberReader(rc, cov, 0)); err != nil {
-		return "", err
+	size, err = io.Copy(h, im.memberReader(rc, cov, 0))
+	if err != nil {
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
 // memberReader bounds a member to MaxMemberBytes and to what is left of

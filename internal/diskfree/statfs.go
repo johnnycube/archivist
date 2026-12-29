@@ -1,4 +1,4 @@
-//go:build linux || darwin || freebsd || openbsd || dragonfly
+//go:build linux || darwin || freebsd || dragonfly
 
 // Package diskfree reports the free space of a filesystem, where the
 // platform can tell.

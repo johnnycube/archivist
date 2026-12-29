@@ -39,7 +39,7 @@ var ErrJobBusy = errors.New("import is queued or running")
 // ErrInsufficientStorage is returned by Staging.CheckSpace when the staging
 // area cannot take an upload of the declared size, and by a Blobs adapter
 // whose disk is (nearly) full.
-var ErrInsufficientStorage = errors.New("not enough free disk space for this upload")
+var ErrInsufficientStorage = errors.New("not enough free disk space")
 
 // Query describes a timeline request. Filters are ANDed; empty filters match
 // everything. Pagination is keyset via Cursor (see Cursor / DecodeCursor).
@@ -403,7 +403,7 @@ type ArchiveInput struct {
 	// PutBlob (optional) receives media members so attachments survive the
 	// import: the member's archive path, the SHA-256 of its content (hex) and
 	// the content.
-	PutBlob func(path, sha256 string, r io.Reader) error
+	PutBlob func(path, sha256 string, size int64, r io.Reader) error
 	// Progress (optional) reports uncompressed bytes consumed / in total. It
 	// fires often; the receiver throttles.
 	Progress func(doneBytes, totalBytes int64)

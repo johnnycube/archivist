@@ -82,7 +82,7 @@ func TestImportZipsMultiPart(t *testing.T) {
 
 	im := NewImporter(lineProvider{})
 	var media []string
-	im.PutBlob = func(key, _ string, r io.Reader) error {
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 		media = append(media, key)
 		_, err := io.Copy(io.Discard, r)
 		return err

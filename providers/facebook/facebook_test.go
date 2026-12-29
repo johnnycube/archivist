@@ -238,7 +238,7 @@ func TestMessageAttachmentsAreStored(t *testing.T) {
 	}
 	stored := map[string]bool{}
 	im := bundle.NewImporter(New())
-	im.PutBlob = func(key, _ string, r io.Reader) error {
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 		stored[key] = true
 		_, err := io.Copy(io.Discard, r)
 		return err

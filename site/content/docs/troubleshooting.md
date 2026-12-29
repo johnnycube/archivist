@@ -123,6 +123,9 @@ are not stored again.
 
 The disk under `/data` needs room for the upload and 1 GiB more.
 
+An import that fails with a server error although the upload went through can have the same cause: the filesystem blob
+store refuses to write when less than 1 GiB would stay free. The log names it ("not enough free disk space").
+
 ### upload could not be read (interrupted or malformed)
 
 The connection broke, or stood still for two minutes. Look for a time limit in the proxy.

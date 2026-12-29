@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -702,4 +703,82 @@ func TestExtractedMediaWithoutAStorageLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	runJob(t, a, "u1", job.ID)
+}
+
+// hookBlobs runs onPut before every Put of media (not of archives).
+type hookBlobs struct {
+	*memBlobs
+	onPut func() error
+}
+
+func (h hookBlobs) Put(ctx context.Context, userID, key string, r io.Reader) error {
+	if !strings.HasPrefix(key, "archives/") {
+		if err := h.onPut(); err != nil {
+			return err
+		}
+	}
+	return h.memBlobs.Put(ctx, userID, key, r)
+}
+
+// The worker's idea of the usage is an estimate: before it refuses a file,
+// it asks the store, where room may have been made meanwhile.
+func TestMediaQuotaAsksAgainBeforeItRefuses(t *testing.T) {
+	ctx := context.Background()
+	puts := 0
+	var during func()
+	blobs := hookBlobs{memBlobs: newMemBlobs(), onPut: func() error {
+		if puts++; during != nil {
+			during()
+		}
+		return nil
+	}}
+	a := newImportApp(t, blobs)
+	enqueue := func(files map[string]string) domain.ImportJob {
+		t.Helper()
+		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, files))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	first := runJob(t, a, "u1", enqueue(map[string]string{"x.jpg": strings.Repeat("X", 4000)}).ID)
+	second := enqueue(map[string]string{"a.jpg": strings.Repeat("A", 3000), "b.jpg": strings.Repeat("B", 3000)})
+	// Room for one of the two files — until the first import is deleted,
+	// while the first file is being stored.
+	a.Worker.StorageLimit = first.ArchiveBytes + second.ArchiveBytes + 4000 + 4500
+	puts = 0
+	during = func() {
+		if puts == 1 {
+			if _, err := a.Import.DeleteJob(ctx, "u1", first.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if got := runJob(t, a, "u1", second.ID); got.Status != domain.JobDone {
+		t.Errorf("job = %s %q; want done: room was made while it ran", got.Status, got.Error)
+	}
+	if use, _ := a.Import.Jobs.Usage(ctx, "u1"); use.BlobBytes != 6000 {
+		t.Errorf("BlobBytes = %d; want both files", use.BlobBytes)
+	}
+}
+
+// A blob store without room (the disk is full) is the server's trouble: the
+// job says so in general words, the log has the cause.
+func TestImportOnAFullBlobStoreIsAServerFault(t *testing.T) {
+	ctx := context.Background()
+	blobs := hookBlobs{memBlobs: newMemBlobs(), onPut: func() error {
+		return fmt.Errorf("blob store: %w (3 MiB free)", app.ErrInsufficientStorage)
+	}}
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZipOf(t, map[string]string{"a.jpg": "A"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+		t.Fatal(did, err)
+	}
+	got, err := a.Import.GetJob(ctx, "u1", job.ID)
+	if err != nil || got.Status != domain.JobError || strings.Contains(got.Error, "MiB") || strings.Contains(got.Error, "MAX_USER_ARCHIVE_GB") {
+		t.Errorf("job = %s %q, %v; want a server error in general words", got.Status, got.Error, err)
+	}
 }

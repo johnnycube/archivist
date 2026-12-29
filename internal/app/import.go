@@ -406,9 +406,10 @@ const ledgerBatch = 1000
 // mediaQuota holds the media a run stores against the user's storage limit.
 // used is what the user's imports occupy (JobUsage.Stored) as far as the run
 // knows: read from the store, plus the bytes the run has written since. That
-// is an estimate — the ledger counts a key once, other imports of the user
-// run and are deleted meanwhile — so it is read again when it matters: when
-// it says the room is used up, and something changed or time has passed.
+// is an estimate — other uploads of the user are admitted and imports
+// deleted meanwhile — so it is read again, unless it was read a moment ago
+// and nothing was written since: every mediaQuotaRefresh, and before a file
+// that would not fit by the estimate is refused.
 type mediaQuota struct {
 	limit  int64 // 0 = unlimited
 	jobs   Jobs
@@ -421,20 +422,19 @@ type mediaQuota struct {
 	read  time.Time
 }
 
-// mediaQuotaRefresh is how old the usage read from the store may be before a
-// run that is out of room asks again (another import of the user may have
-// been deleted meanwhile).
+// mediaQuotaRefresh is how old the usage read from the store may get.
 const mediaQuotaRefresh = 10 * time.Second
 
-// room is how many more bytes the user may store. When the estimate says
-// none, the run's ledger is recorded (record) and the usage read afresh
-// before that is believed.
-func (q *mediaQuota) room(ctx context.Context, record func(context.Context) error) (int64, error) {
+// room is how many more bytes the user may store, asked for a file of size
+// bytes. To read the usage afresh, the run's ledger is recorded first
+// (record): the ledger is what the usage counts.
+func (q *mediaQuota) room(ctx context.Context, size int64, record func(context.Context) error) (int64, error) {
 	if q.limit <= 0 {
 		return 0, nil
 	}
 	now := clockOrNow(q.clock)
-	if !q.known || q.used >= q.limit && (q.stale || now.Sub(q.read) >= mediaQuotaRefresh) {
+	old := now.Sub(q.read) >= mediaQuotaRefresh
+	if !q.known || old || q.stale && size > q.limit-q.used {
 		if err := record(ctx); err != nil {
 			return 0, err
 		}
@@ -885,19 +885,19 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 		return nil
 	}
-	var putBlob func(path, sha256 string, r io.Reader) error
+	var putBlob func(path, sha256 string, size int64, r io.Reader) error
 	if w.Blobs != nil {
 		// Media is stored under its content (MediaKey): blobs are write-once,
 		// so under its path the first export with a file of that name would
 		// decide what every later one shows. The ledger maps the path events
 		// use to the key.
-		putBlob = func(path, sum string, r io.Reader) error {
+		putBlob = func(path, sum string, size int64, r io.Reader) error {
 			key := MediaKey(job.Source, sum)
 			cr := &countingReader{r: r}
 			// The store reads only what it writes (write-once: a blob that is
 			// there already is not read), so what passes through qr is new,
 			// and qr stops it at the room the user has left.
-			room, err := quota.room(ctx, recordLedger)
+			room, err := quota.room(ctx, size, recordLedger)
 			if err != nil {
 				return err
 			}
