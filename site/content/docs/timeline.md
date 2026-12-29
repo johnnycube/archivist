@@ -41,6 +41,10 @@ Two kinds of events do not sit where you would look for them:
 
 ## Filter by source, category and type
 
+If you imported two accounts of one service under different connection labels, a list **Connection** appears below the
+others. It narrows the timeline to one of these accounts. The numbers in it count all events of the account, not what
+the other filters leave.
+
 The lists on the left count what the current filters leave. Several entries of one list are added together, the lists
 among each other narrow the result. Every event has a type named after its source, such as `reddit.comment`, and one of
 nine categories:

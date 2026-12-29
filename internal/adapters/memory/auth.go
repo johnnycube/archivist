@@ -265,12 +265,20 @@ func (m *Users) MarkEmailVerified(_ context.Context, id string) error {
 // Accounts is an in-memory app.Accounts.
 type Accounts struct {
 	mu sync.Mutex
-	m  map[accountKey]string
+	m  map[accountKey]account
+	// events counts the events of an account (set by NewStore; nil = 0).
+	events func(userID, accountID string) int
+}
+
+type account struct {
+	id      string
+	created time.Time
 }
 
 type accountKey struct{ userID, source, label string }
 
-func NewAccounts() *Accounts { return &Accounts{m: map[accountKey]string{}} }
+// NewAccounts returns an empty account store.
+func NewAccounts() *Accounts { return &Accounts{m: map[accountKey]account{}} }
 
 var _ app.Accounts = (*Accounts)(nil)
 
@@ -281,12 +289,33 @@ func (a *Accounts) Ensure(_ context.Context, userID, source, label string) (stri
 	key := accountKey{userID, source, label}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if id, ok := a.m[key]; ok {
-		return id, nil
+	if acc, ok := a.m[key]; ok {
+		return acc.id, nil
 	}
 	id := newID()
-	a.m[key] = id
+	a.m[key] = account{id: id, created: time.Now().UTC()}
 	return id, nil
+}
+
+// List returns the user's connections by source, then label.
+func (a *Accounts) List(_ context.Context, userID string) ([]app.SourceAccount, error) {
+	a.mu.Lock()
+	var out []app.SourceAccount
+	for k, acc := range a.m {
+		if k.userID == userID {
+			out = append(out, app.SourceAccount{ID: acc.id, Source: k.source, Label: k.label, CreatedAt: acc.created})
+		}
+	}
+	a.mu.Unlock() // not held while counting: the events have their own lock
+	slices.SortFunc(out, func(x, y app.SourceAccount) int {
+		return cmp.Or(cmp.Compare(x.Source, y.Source), cmp.Compare(x.Label, y.Label))
+	})
+	if a.events != nil {
+		for i := range out {
+			out[i].Events = a.events(userID, out[i].ID)
+		}
+	}
+	return out, nil
 }
 
 func (a *Accounts) deleteUser(userID string) {

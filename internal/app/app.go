@@ -92,7 +92,7 @@ func New(d Deps) *App {
 		Auth:     auth,
 		Import:   imports,
 		Admin:    AdminService{Auth: auth, Import: imports},
-		Timeline: TimelineService{Events: d.Events, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs},
+		Timeline: TimelineService{Events: d.Events, Accounts: d.Accounts, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs},
 		Worker: Worker{
 			Jobs: d.Jobs, Catalog: d.Catalog, Engine: d.Engine,
 			Events: d.Events, Accounts: d.Accounts, Blobs: d.Blobs,

@@ -31,9 +31,11 @@ func timedOut(ctx context.Context, err error) error {
 
 // TimelineService is the use case for reading the archive.
 type TimelineService struct {
-	Events  EventRepository
-	Catalog ProviderCatalog
-	Blobs   Blobs
+	Events EventRepository
+	// Accounts lists the user's connections (optional; nil = none).
+	Accounts Accounts
+	Catalog  ProviderCatalog
+	Blobs    Blobs
 	// Jobs resolves media paths to their blobs (the import ledgers); nil =
 	// media is looked up under its path.
 	Jobs Jobs
@@ -211,4 +213,17 @@ func (s TimelineService) Media(ctx context.Context, userID, eventID string, idx 
 		return nil, "", err
 	}
 	return rc, path, nil
+}
+
+// Connections returns the user's connections — the accounts at the sources
+// their imports went into — for the timeline's connection filter
+// (Query.Accounts).
+func (s TimelineService) Connections(ctx context.Context, userID string) ([]SourceAccount, error) {
+	if s.Accounts == nil {
+		return nil, nil
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	list, err := s.Accounts.List(ctx, userID)
+	return list, timedOut(ctx, err)
 }

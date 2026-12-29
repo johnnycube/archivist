@@ -78,6 +78,13 @@ func TestSecondFactorsContract(t *testing.T) {
 	})
 }
 
+func TestConnectionsContract(t *testing.T) {
+	porttest.RunConnections(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	porttest.RunAuditLog(t, func(*testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
 		s := memory.NewStore(memory.Options{})

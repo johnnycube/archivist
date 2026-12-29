@@ -276,6 +276,9 @@ func (m *Events) Collapsed(ctx context.Context, q app.Query, rule app.CollapseRu
 // --- filtering / facets ---
 
 func matches(se domain.StoredEvent, q app.Query) bool {
+	if len(q.Accounts) > 0 && !contains(q.Accounts, se.AccountID) {
+		return false
+	}
 	if len(q.Sources) > 0 && !contains(q.Sources, se.SourceID) {
 		return false
 	}
@@ -384,4 +387,17 @@ func (m *Events) deleteUser(userID string) {
 		delete(m.runs, id)
 	}
 	delete(m.byUser, userID)
+}
+
+// countAccount is how many events of the user the account holds.
+func (m *Events) countAccount(userID, accountID string) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := 0
+	for _, se := range m.byUser[userID] {
+		if se.AccountID == accountID {
+			n++
+		}
+	}
+	return n
 }

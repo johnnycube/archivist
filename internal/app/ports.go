@@ -63,8 +63,12 @@ var ErrInsufficientStorage = errors.New("not enough free disk space")
 // "Europe/Berlin", or time.UTC): a store may hand its name to a database, which
 // only knows the IANA zones. A time.FixedZone is not portable across stores.
 type Query struct {
-	UserID     string
-	Sources    []string
+	UserID  string
+	Sources []string
+	// Accounts narrows to the events of these connections (ids as
+	// Accounts.List gives them). Only the user's own ever match; an id that
+	// is nobody's, or not an id at all, matches nothing.
+	Accounts   []string
 	Categories []string
 	Types      []string
 	Search     string
@@ -257,8 +261,23 @@ type Users interface {
 // exactly one account per (user, source, label) — an empty label means
 // "default" — also when many callers Ensure the same one concurrently: all of
 // them get the same id.
+//
+// List returns userID's connections, ordered by source, then label, each
+// with the number of events it holds right now; never another user's.
 type Accounts interface {
 	Ensure(ctx context.Context, userID, source, label string) (accountID string, err error)
+	List(ctx context.Context, userID string) ([]SourceAccount, error)
+}
+
+// SourceAccount is one connection of a user: the account at a source whose
+// exports were imported under one label.
+type SourceAccount struct {
+	ID        string
+	Source    string
+	Label     string
+	CreatedAt time.Time
+	// Events is how many events the connection holds.
+	Events int
 }
 
 // PasswordHasher hashes and verifies passwords. NeedsRehash reports whether a

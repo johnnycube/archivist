@@ -735,6 +735,21 @@ func buildFilter(q app.Query) (string, []any, int) {
 		}
 	}
 	in("source_id", q.Sources)
+	if len(q.Accounts) > 0 {
+		// Only ids: anything else is nobody's connection, and the column
+		// would refuse the comparison.
+		ids := make([]string, 0, len(q.Accounts))
+		for _, id := range q.Accounts {
+			if isUUID(id) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			where += " AND false"
+		} else {
+			add(" AND account_id = ANY($%d::uuid[])", pq.Array(ids))
+		}
+	}
 	in("category", q.Categories)
 	in("type", q.Types)
 	// Date bounds in the timeline order's own expression, so they bound the

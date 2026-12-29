@@ -255,7 +255,8 @@ POST   /api/imports/{id}/reprocess             requeue a finished import → 202
 POST   /api/imports/{id}/cancel                cancel a queued or running import     (auth)
 DELETE /api/imports/{id}                       delete import, events, archive        (auth)
 
-GET    /api/events?source=&category=&type=&q=&from=&to=&tz=&limit=&cursor=           (auth)
+GET    /api/connections                        the accounts at the sources you imported, with ids (auth)
+GET    /api/events?source=&connection=&category=&type=&q=&from=&to=&tz=&limit=&cursor= (auth)
        &collapse=1[&collapse_gap=30m]         items: events + cluster summaries      (auth)
 GET    /api/events/histogram?<same filters>[&by=source|category]                     (auth)
 GET    /api/events/{id}                                                              (auth)

@@ -83,6 +83,10 @@ export const api = {
     jsonPost('/api/auth/password', { current, new: newPassword }),
   deleteAccount: (password) => jsonPost('/api/auth/delete', { password }),
   sources: () => req('/api/sources'),
+  // The accounts at the sources that imports went into: {connections: [{id,
+  // source, label, created_at, events}]}. An id is what the timeline's
+  // `connection` filter takes.
+  connections: () => req('/api/connections'),
   events: (qs) => req('/api/events?' + qs),
   // Collapsed timeline: runs of repetitive events arrive as one {kind:"cluster"}
   // item each; `limit` counts items and the page is `items`, not `events`.

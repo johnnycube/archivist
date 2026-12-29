@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
   import { api } from '#lib/api.js';
+  import { knownConnections } from '#lib/connections.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import Sidebar from '#lib/components/Sidebar.svelte';
@@ -28,6 +29,7 @@
   ];
   const emptyFilters = () => ({
     sources: new Set(),
+    connections: new Set(),
     categories: new Set(),
     types: new Set(),
     q: '',
@@ -76,6 +78,24 @@
   // Exact type → category map from the provider catalog, so the sidebar can
   // mute every consumption type's count, seen in the loaded page or not.
   let catalogConsumption = new Set();
+  // The account's connections (accounts at the sources), for the sidebar's
+  // connection filter.
+  let connections = [];
+  async function loadConnections() {
+    try {
+      connections = (await api.connections()).connections || [];
+    } catch {
+      connections = [];
+    }
+    // Ids from the address bar that are not connections of this account (a
+    // link from somebody else, or a mistyped one the server would refuse).
+    const known = knownConnections(filters.connections, connections);
+    if (known.size !== filters.connections.size) {
+      filters.connections = known;
+      filters = filters;
+    }
+  }
+
   async function loadCatalog() {
     try {
       const d = await api.sources();
@@ -92,8 +112,13 @@
     applyURL(location.search); // bookmarked/shared filters apply BEFORE the first fetch
     try {
       user = await api.me();
+      if (filters.connections.size) await loadConnections(); // before they are sent
       urlQS = filtersToQS(); // the address bar already says this; do not push it again
-      await Promise.all([reload(), loadCatalog()]);
+      await Promise.all([
+        reload(),
+        loadCatalog(),
+        filters.connections.size ? null : loadConnections()
+      ]);
     } catch {
       user = null;
     } finally {
@@ -106,6 +131,7 @@
   // a view can be bookmarked, shared and walked with Back/Forward. Transient
   // state (scroll, the group-repeats preference) stays out of it.
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const CONNECTION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const listParam = (v) =>
     new Set(
       (v || '')
@@ -120,6 +146,10 @@
     const to = p.get('to') || '';
     filters = {
       sources: listParam(p.get('source')),
+      // Only what can be an id: the server answers anything else with a 400.
+      connections: new Set(
+        [...listParam(p.get('connection'))].filter((id) => CONNECTION_ID.test(id))
+      ),
       categories: listParam(p.get('category')),
       types: listParam(p.get('type')),
       q: p.get('q') || '',
@@ -134,6 +164,7 @@
     if (filters.from) p.set('from', filters.from);
     if (filters.to) p.set('to', filters.to);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     if (filters.categories.size) p.set('category', [...filters.categories].join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
@@ -229,6 +260,7 @@
     const p = new URLSearchParams();
     if (TZ) p.set('tz', TZ);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     const cats = categoryParam();
     if (cats.length) p.set('category', cats.join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
@@ -369,7 +401,7 @@
   async function onAuthed(e) {
     user = e.detail;
     if (urlQS === null) urlQS = filtersToQS(); // start tracking the address bar
-    await reload();
+    await Promise.all([reload(), loadConnections()]);
   }
   async function logout() {
     await api.logout();
@@ -392,6 +424,7 @@
   <div class="layout">
     <Sidebar
       {facets}
+      {connections}
       {filters}
       {archFrom}
       {archTo}

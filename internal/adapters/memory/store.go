@@ -46,6 +46,7 @@ func NewStore(o Options) *Store {
 		return ok
 	}
 	s.Audit.exists, s.SecondFactors.exists = exists, exists
+	s.Accounts.events = s.Events.countAccount
 	s.Sessions.IdleTTL = o.SessionIdleTTL
 	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
 	s.Users.onDelete = []func(string){

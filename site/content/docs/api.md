@@ -102,6 +102,7 @@ login answers `200` also when the login was not linked to your account.
 
 | Request | Purpose |
 |---|---|
+| `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
 | `GET /api/events` | a page of events, newest first |
 | `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
 | `GET /api/events/{id}` | one event |
@@ -112,6 +113,7 @@ The first two take the same filters:
 | Parameter | Meaning |
 |---|---|
 | `source`, `category`, `type` | one value, or several separated by commas |
+| `connection` | ids from `GET /api/connections`, separated by commas: only the events of these accounts. Anything that is not an id is a `400`. |
 | `q` | words to find, at most 512 bytes, see [Search](/docs/timeline/#search-for-words) |
 | `from`, `to` | `2023-09-16`, the whole day included, or a time in RFC 3339 |
 | `tz` | time zone for day boundaries, such as `Europe/Berlin`; UTC if missing |
