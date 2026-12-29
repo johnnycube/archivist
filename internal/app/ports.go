@@ -187,7 +187,7 @@ type EventRepository interface {
 // accounts, import jobs and sessions (PostgreSQL: ON DELETE CASCADE; memory:
 // memory.Store wires the adapters together). porttest.RunUserDeletion checks it.
 //
-// The password has three operations, and their contracts are what keeps a
+// The password has these operations, and their contracts are what keeps a
 // password change from being undone or outlived:
 //
 //   - ReplacePassword is what a password CHANGE uses: it stores the hash and,
@@ -212,7 +212,7 @@ type EventRepository interface {
 //     session), or the login sees the new hash and gives the session up.
 //     ByID makes no such promise.
 //
-// All three are no-ops (false) for an unknown id.
+// All of them are no-ops (false, where they report) for an unknown id.
 type Users interface {
 	Create(ctx context.Context, email, passwordHash string) (domain.User, error)
 	ByEmail(ctx context.Context, email string) (domain.User, bool, error)

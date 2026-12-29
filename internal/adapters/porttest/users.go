@@ -622,6 +622,7 @@ func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
 	}
 	replacePasswordFrom(t, s, me, otherHash)
 	replaceUnknownPassword(t, s)
+	firstPassword(t, s)
 	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
 }
 
@@ -632,6 +633,11 @@ func replacePasswordFrom(t *testing.T, s Store, me, otherHash string) {
 	t.Helper()
 	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "rehashed", "stale"); ok || err != nil {
 		t.Errorf("ReplacePasswordFrom a replaced hash = %v,%v; want false,nil", ok, err)
+	}
+	// "" is a hash like any other — the one of an account without a
+	// password — not "whatever the hash is".
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom \"\" for a user with a password = %v,%v; want false,nil", ok, err)
 	}
 	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, otherHash, "stale"); ok || err != nil {
 		t.Errorf("ReplacePasswordFrom another user's hash = %v,%v; want false,nil", ok, err)
@@ -689,4 +695,27 @@ func replaceUnknownPassword(t *testing.T, s Store) {
 			t.Errorf("ReplacePassword(%q) = %v; want a no-op", id, err)
 		}
 	}
+}
+
+// firstPassword: the first password of an account without one replaces "",
+// once, and ends its sessions.
+func firstPassword(t *testing.T, s Store) {
+	t.Helper()
+	sso, err := s.Users.Create(ctx, "sso@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sessions.Create(ctx, "sso-1", sso.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "first"); !ok || err != nil {
+		t.Fatalf("first password of a password-less user = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, sso.ID); got != "first" {
+		t.Errorf("hash after the first password = %q", got)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "second"); ok || err != nil {
+		t.Errorf("a second first password = %v,%v; want false,nil", ok, err)
+	}
+	wantLive(t, s, map[string]bool{"sso-1": false})
 }

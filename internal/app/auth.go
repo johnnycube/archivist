@@ -245,7 +245,7 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // (Sessions.CreateReplacing), so a login never leaves the browser's old
 // session behind. It is revoked only if it belongs to the user logging in; an
 // empty, unknown or foreign token is left alone — a login must not be a way to
-// end somebody else's session. A failed login revokes nothing.
+// end somebody else's session. A login whose password does not verify revokes nothing.
 func (a AuthService) logIn(ctx context.Context, email, password, previousToken string) (domain.User, string, error) {
 	u, ok, err := a.Users.ByEmail(ctx, domain.NormalizeEmail(email))
 	if err != nil {
@@ -487,7 +487,9 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	// Only over the password the confirmation was checked against (for an
 	// account without one: over none). If it was replaced meanwhile — the
 	// operator's reset, the owner's change elsewhere — whoever confirmed
-	// with the old one does not get to replace the newer.
+	// with the old one does not get to replace the newer. (So is a change
+	// overtaken by another login's re-hash of the same password: refused
+	// once, and right on the next try. Accepted.)
 	replaced, err := a.Users.ReplacePasswordFrom(ctx, userID, u.PasswordHash, hash)
 	if err != nil {
 		return "", err
