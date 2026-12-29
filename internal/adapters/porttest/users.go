@@ -559,3 +559,72 @@ func RunUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 		t.Errorf("remaining user's account changed: event on %q, Ensure = %q", page.Events[0].AccountID, acct)
 	}
 }
+
+// RunPasswordReplacement checks Users.ReplacePassword against a store's
+// sibling Sessions: the new hash is stored and every session of that user
+// — and of nobody else — is gone; UpdatePassword ends none.
+func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
+	s := factory(t)
+	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
+	me, other := env.NewUser(t), env.NewUser(t)
+	for hash, u := range map[string]string{"me-1": me, "me-2": me, "other-1": other} {
+		if err := s.Sessions.Create(ctx, hash, u, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherHash := storedHash(t, s, other)
+
+	// A re-hash of the same password ends nothing.
+	if err := s.Users.UpdatePassword(ctx, me, "rehashed"); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedHash(t, s, me); got != "rehashed" {
+		t.Fatalf("hash after UpdatePassword = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": true, "me-2": true, "other-1": true})
+
+	if err := s.Users.ReplacePassword(ctx, me, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after ReplacePassword = %q", got)
+	}
+	if got := storedHash(t, s, other); got != otherHash {
+		t.Errorf("ReplacePassword changed another user's hash to %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": false, "me-2": false, "other-1": true})
+
+	// The account is usable again at once, and unknown ids are no-ops.
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if err := s.Users.ReplacePassword(ctx, id, "x"); err != nil {
+			t.Errorf("ReplacePassword(%q) = %v; want a no-op", id, err)
+		}
+	}
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+}
+
+func storedHash(t *testing.T, s Store, id string) string {
+	t.Helper()
+	u, ok, err := s.Users.ByID(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("ByID(%q) = %v, %v", id, ok, err)
+	}
+	return u.PasswordHash
+}
+
+// wantLive checks which session hashes are alive at t0.
+func wantLive(t *testing.T, s Store, want map[string]bool) {
+	t.Helper()
+	for hash, alive := range want {
+		_, ok, err := s.Sessions.Lookup(ctx, hash, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != alive {
+			t.Errorf("session %q alive = %v; want %v", hash, ok, alive)
+		}
+	}
+}

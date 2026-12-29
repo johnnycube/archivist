@@ -35,6 +35,7 @@ func NewStore(o Options) *Store {
 		Attempts: NewAttempts(),
 	}
 	s.Sessions.IdleTTL = o.SessionIdleTTL
+	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
 	s.Users.onDelete = []func(string){
 		s.Sessions.deleteUser,
 		s.Events.deleteUser,

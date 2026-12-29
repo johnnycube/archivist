@@ -256,7 +256,46 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 		u.PasswordHash = a.upgradeHash(ctx, u, password)
 	}
 	token, err := a.startSession(ctx, u.ID, previousToken, clockOrNow(a.Clock))
-	return u, token, err
+	if err != nil {
+		return domain.User{}, "", err
+	}
+	// The password was verified against what was read a moment (one slow
+	// hash) ago. If it was changed meanwhile, the change ended the sessions
+	// there were — this one came after, on the strength of the old password.
+	if err := a.passwordStillValid(ctx, u, password); err != nil {
+		return domain.User{}, "", errors.Join(err, a.Sessions.Revoke(ctx, hashSessionToken(token)))
+	}
+	return u, token, nil
+}
+
+// passwordStillValid reports ErrInvalidCredentials when u's stored password
+// is no longer the one that was just verified (u.PasswordHash): the account
+// is gone, or has another hash that password does not match (a concurrent
+// re-hash of the same password does).
+func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, password string) error {
+	now, ok, err := a.Users.ByID(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	if !ok || now.PasswordHash == "" {
+		return ErrInvalidCredentials
+	}
+	if now.PasswordHash != u.PasswordHash && !a.Hasher.Verify(now.PasswordHash, password) {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// replacePassword stores a new password's hash and ends every session of the
+// user: one atomic step in the store (Users.ReplacePassword), so no failure
+// leaves old sessions beside a new password. Sessions are revoked through
+// their own port as well — adapters that are not wired into one store (tests)
+// end them only there, and it costs nothing where they are gone already.
+func (a AuthService) replacePassword(ctx context.Context, userID, hash string) error {
+	if err := a.Users.ReplacePassword(ctx, userID, hash); err != nil {
+		return err
+	}
+	return a.Sessions.RevokeUser(ctx, userID)
 }
 
 // LogInGuarded is THE login: credentials in, session token out (see logIn for
@@ -432,10 +471,7 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if err != nil {
 		return "", err
 	}
-	if err := a.Users.UpdatePassword(ctx, userID, hash); err != nil {
-		return "", err
-	}
-	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
+	if err := a.replacePassword(ctx, userID, hash); err != nil {
 		return "", err
 	}
 	// The change was confirmed a moment ago, and the account has a password

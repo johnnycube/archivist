@@ -27,6 +27,9 @@ type Users struct {
 	// onDelete is what a user's deletion cascades to (set by NewStore; a
 	// stand-alone Users has nothing to cascade to).
 	onDelete []func(userID string)
+	// onPassword is what replacing a user's password ends (set by NewStore:
+	// their sessions).
+	onPassword []func(userID string)
 }
 
 type identityKey struct{ provider, subject string }
@@ -80,6 +83,24 @@ func (m *Users) UpdatePassword(_ context.Context, id, hash string) error {
 	u.PasswordHash = hash
 	m.byID[id] = u
 	m.byEmail[u.Email] = u
+	return nil
+}
+
+// ReplacePassword stores the hash and, in a Store, ends the user's sessions
+// before anybody else sees the new hash (see app.Users).
+func (m *Users) ReplacePassword(_ context.Context, id, hash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[id]
+	if !ok {
+		return nil
+	}
+	u.PasswordHash = hash
+	m.byID[id] = u
+	m.byEmail[u.Email] = u
+	for _, f := range m.onPassword {
+		f(id)
+	}
 	return nil
 }
 

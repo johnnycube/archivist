@@ -186,11 +186,21 @@ type EventRepository interface {
 // user and everything they own in the sibling ports of the same store: events,
 // accounts, import jobs and sessions (PostgreSQL: ON DELETE CASCADE; memory:
 // memory.Store wires the adapters together). porttest.RunUserDeletion checks it.
+//
+// ReplacePassword is what a password CHANGE uses: it stores the hash and, in
+// the same atomic step, ends every session of the user (PostgreSQL: one
+// transaction; memory: again through memory.Store) — a change that failed
+// half-way must not leave the sessions of whoever knew the old password
+// alive beside the new one. porttest.RunPasswordReplacement checks it.
+// UpdatePassword stores a hash and nothing else: for re-hashing the SAME
+// password with stronger parameters on login. Both are no-ops for an unknown
+// id.
 type Users interface {
 	Create(ctx context.Context, email, passwordHash string) (domain.User, error)
 	ByEmail(ctx context.Context, email string) (domain.User, bool, error)
 	ByID(ctx context.Context, id string) (domain.User, bool, error)
 	UpdatePassword(ctx context.Context, id, passwordHash string) error
+	ReplacePassword(ctx context.Context, id, passwordHash string) error
 	Delete(ctx context.Context, id string) error
 	// ByIdentity finds the user an external identity (an OIDC provider's id
 	// and its subject claim) is linked to.

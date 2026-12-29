@@ -53,6 +53,29 @@ func (p Users) UpdatePassword(ctx context.Context, id, hash string) error {
 	return err
 }
 
+// ReplacePassword stores the hash and ends the user's sessions in one
+// transaction: both or neither. A session inserted while it runs is not
+// seen by the DELETE (the row lock an insert's foreign key takes does not
+// conflict with this UPDATE); the login use case covers that by checking
+// the password again after it created its session.
+func (p Users) ReplacePassword(ctx context.Context, id, hash string) error {
+	if !isUUID(id) {
+		return nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, id, hash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Delete removes the user; accounts, events, jobs, and sessions cascade via
 // their foreign keys (see migrations).
 func (p Users) Delete(ctx context.Context, id string) error {
