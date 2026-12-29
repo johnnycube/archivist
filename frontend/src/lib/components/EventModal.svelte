@@ -5,7 +5,10 @@
   import { platform } from '#lib/platform.js';
   import { api } from '#lib/api.js';
   import { applyAnnotation, changed, noteProblem } from '#lib/annotations.js';
+  import { hasThread } from '#lib/threads.js';
   export let event;
+  // The timeline already shows this event's conversation: no button to it.
+  export let inThread = false;
   const dispatch = createEventDispatcher();
 
   // What the user adds: a star and a note. The form starts from the event
@@ -65,15 +68,19 @@
     }
   }
 
-  // Closing with a note that was typed and not saved asks first.
+  // Leaving with a note that was typed and not saved asks first.
+  function mayLeave() {
+    return (
+      !dirty ||
+      (event?.note || '') === note.trim() ||
+      confirm('Discard the note you have not saved?')
+    );
+  }
   function close() {
-    if (
-      dirty &&
-      (event?.note || '') !== note.trim() &&
-      !confirm('Discard the note you have not saved?')
-    )
-      return;
-    dispatch('close');
+    if (mayLeave()) dispatch('close');
+  }
+  function showThread() {
+    if (mayLeave()) dispatch('thread', event);
   }
 
   $: cat = event?.category || 'other';
@@ -187,6 +194,11 @@
       </div>
       <pre>{JSON.stringify(meta, null, 2)}</pre>
       <div class="row" style="justify-content:flex-end">
+        {#if hasThread(event) && !inThread}
+          <button on:click={showThread} title="Show only the events of this conversation">
+            Show the conversation
+          </button>
+        {/if}
         <button on:click={() => close()}>Close</button>
       </div>
     </div>

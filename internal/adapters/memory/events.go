@@ -295,6 +295,9 @@ func matches(se domain.StoredEvent, q app.Query) bool {
 	if len(q.Types) > 0 && !contains(q.Types, se.Type) {
 		return false
 	}
+	if t := q.Thread; t != nil && (t.ThreadID == "" || se.AccountID != t.AccountID || se.SourceID != t.SourceID || se.ThreadExternalID != t.ThreadID) {
+		return false
+	}
 	if !q.From.IsZero() || !q.To.IsZero() {
 		// A date range only ever matches dated events.
 		if se.OccurredAt.IsZero() ||

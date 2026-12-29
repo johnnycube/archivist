@@ -32,3 +32,4 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0023](0023-sealing-stored-secrets.md) | Sealing the secrets the server stores (`SECRETS_KEY`) |
 | [0024](0024-password-reset-by-email.md) | Password reset by email (`SMTP_*`) |
 | [0025](0025-annotations.md) | Favourites and notes on events |
+| [0026](0026-conversations.md) | A conversation is a timeline filter named by one of its events |

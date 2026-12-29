@@ -153,7 +153,11 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   an import from before that (flagged by 0025) releases its path-keyed copies
   (`Jobs.ReleaseLegacyMedia`). `Accounts.List` + `Query.Accounts` are the connection filter
   (`GET /api/connections`, `?connection=<account id>`; a non-id is a 400; the event DTO still
-  carries no account id; `frontend/src/lib/connections.js`). **Annotations** (ADR 0025): `app.Annotations`
+  carries no account id; `frontend/src/lib/connections.js`). **Conversations** (ADR 0026):
+  `?thread=<event id>` on every read that takes filters; `TimelineService.inThread` looks the event
+  up as the caller's and sets `Query.Thread` (`app.ThreadKey`; stores read only that, never
+  `Query.ThreadOf`); no event / not yours / no thread is `ErrNotFound` → 404 with one body, a
+  non-id a 400; index 0032; UI: `lib/threads.js`, no collapsing while shown. **Annotations** (ADR 0025): `app.Annotations`
   (`event_annotations`, 0031, by event id, deleted with the event; an upsert keeps the id and
   so the annotation), implemented by the same store types as `EventRepository`; `TimelineService`
   attaches them (`StoredEvent.Annotation`), repositories do not; `Query.Favourites`,

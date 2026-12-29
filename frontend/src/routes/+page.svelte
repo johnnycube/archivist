@@ -3,6 +3,8 @@
   import { pushState, replaceState } from '$app/navigation';
   import { api } from '#lib/api.js';
   import { knownConnections } from '#lib/connections.js';
+  import { threadName, threadParam } from '#lib/threads.js';
+  import { platform } from '#lib/platform.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import Sidebar from '#lib/components/Sidebar.svelte';
@@ -36,7 +38,9 @@
     from: '',
     to: '',
     hideConsumption: false,
-    favourites: false
+    favourites: false,
+    // The id of an event whose conversation is shown ('' = no such filter).
+    thread: ''
   });
 
   let filters = emptyFilters();
@@ -110,6 +114,7 @@
   // Makes the address bar say what the filters are, where applying it changed
   // them (see pruneConnections), without a history entry.
   function correctAddress() {
+    clearTimeout(qTimer); // a debounced write would put the old address back
     urlQS = filtersToQS();
     if (location.search.replace(/^\?/, '') !== urlQS)
       replaceState(location.pathname + (urlQS ? '?' + urlQS : ''), {});
@@ -172,7 +177,8 @@
       from: ISO.test(from) ? from : '',
       to: ISO.test(to) ? to : '',
       hideConsumption: listParam(p.get('hide')).has('consumption'),
-      favourites: p.get('favourite') === '1'
+      favourites: p.get('favourite') === '1',
+      thread: threadParam(p.get('thread'))
     };
   }
 
@@ -187,6 +193,7 @@
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.hideConsumption) p.set('hide', 'consumption');
     if (filters.favourites) p.set('favourite', '1');
+    if (filters.thread) p.set('thread', filters.thread);
     return p.toString();
   }
 
@@ -285,6 +292,7 @@
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.favourites) p.set('favourite', '1');
+    if (filters.thread) p.set('thread', filters.thread);
     return p;
   }
 
@@ -300,7 +308,9 @@
   // One page, in either mode, as items. Plain events are tagged so the
   // timeline renders both shapes the same way.
   async function fetchPage(qs) {
-    if (groupRepeats) {
+    // A conversation is read message by message: folding it would turn a
+    // chat into one cluster.
+    if (groupRepeats && !filters.thread) {
       const d = await api.eventsCollapsed(qs);
       return { ...d, items: d.items || [] };
     }
@@ -371,9 +381,52 @@
       facets = d.facets || facets;
       total = d.total || 0;
       cursor = d.next_cursor || '';
+    } catch (e) {
+      // The event the conversation was named by is gone (its import deleted,
+      // or a link from another account): show the archive, and say why.
+      if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
+      filters.thread = '';
+      threadGone = true;
+      // Replace the dead address, not push after it: Back would lead into
+      // it again and from there forward, for ever.
+      correctAddress();
+      return reload();
     } finally {
       if (seq === reqSeq) loading = false;
     }
+  }
+
+  // The conversation filter's banner: what the conversation is called comes
+  // from the event that names it.
+  let threadAnchor = null;
+  let threadGone = false;
+  $: loadAnchor(filters.thread);
+  async function loadAnchor(id) {
+    if (!id) {
+      threadAnchor = null;
+      return;
+    }
+    if (threadAnchor?.id === id) return;
+    threadAnchor = null;
+    try {
+      const ev = await api.event(id);
+      if (filters.thread === id) threadAnchor = ev;
+    } catch {
+      // The list's own request reports what is wrong.
+    }
+  }
+  function showThread(ev) {
+    threadGone = false;
+    threadAnchor = ev;
+    filters = { ...emptyFilters(), thread: ev.id };
+    selected = null;
+    cursor = '';
+    reload();
+  }
+  function leaveThread() {
+    filters.thread = '';
+    cursor = '';
+    reload();
   }
 
   // THE one way the active date range changes: the range bar's chips and trail,
@@ -399,6 +452,10 @@
       if (seq !== reqSeq) return; // filters changed meanwhile: this page is stale
       items = appendItems(items, d.items);
       cursor = d.next_cursor || '';
+    } catch (e) {
+      // The conversation went away while it was read: reload says so.
+      if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
+      reload();
     } finally {
       loadingMore = false;
     }
@@ -470,6 +527,21 @@
     />
 
     <main>
+      {#if filters.thread}
+        <div class="thread">
+          <span>
+            <b>Conversation</b>{#if threadAnchor}{' · ' +
+                platform(threadAnchor.source_id).label +
+                (threadName(threadAnchor) ? ' · ' + threadName(threadAnchor) : '')}{/if}
+          </span>
+          <button on:click={leaveThread}>Show all events</button>
+        </div>
+      {:else if threadGone}
+        <div class="thread">
+          <span>That conversation is not in your archive (any more).</span>
+          <button on:click={() => (threadGone = false)}>OK</button>
+        </div>
+      {/if}
       <div class="bar mono muted">
         {total.toLocaleString()} events{#if consumptionTotal && !filters.hideConsumption}<span
             class="dimmer"
@@ -510,7 +582,9 @@
 
   <EventModal
     event={selected}
+    inThread={!!filters.thread}
     on:close={() => (selected = null)}
+    on:thread={(e) => showThread(e.detail)}
     on:annotated={(e) => {
       // The same objects the list holds: show the change on the card too.
       selected = selected;
@@ -536,6 +610,17 @@
   }
   .bar {
     padding: 2px 0 10px;
+  }
+  .thread {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
   }
   .mono {
     font-family: ui-monospace, Menlo, monospace;
