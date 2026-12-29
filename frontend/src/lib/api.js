@@ -48,6 +48,9 @@ export const api = {
   // Removes one linked login; every other session of the account ends.
   unlinkLogin: (provider, subject, password) =>
     jsonPost('/api/auth/logins/unlink', { provider, subject, password }),
+  // What recently happened to the account, newest first: {activity: [{at,
+  // action, detail, ip, client}]} (lib/activity.js puts it in words).
+  activity: () => req('/api/auth/activity'),
   // The account's live sessions, most recently used first: {sessions: [{id,
   // client, created_at, last_seen_at, current}]}. client is the browser's
   // User-Agent at login (lib/client.js puts it in words).

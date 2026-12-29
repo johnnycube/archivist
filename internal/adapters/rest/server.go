@@ -128,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/auth/oidc/{id}/link", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleOIDCLinkStart)))
 	mux.Handle("GET /api/auth/logins", s.requireUser(s.handleLogins))
 	mux.Handle("POST /api/auth/logins/unlink", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleLoginUnlink)))
+	mux.Handle("GET /api/auth/activity", s.requireUser(s.handleActivity))
 	mux.Handle("GET /api/auth/sessions", s.requireUser(s.handleSessions))
 	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevoke)))
 	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevokeOthers)))
@@ -152,7 +153,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
 	mux.Handle("/", webui.Handler())
-	return s.withObservability(s.withCommonHeaders(csrf.Handler(s.withAPILimit(s.withBodyDeadline(mux)))))
+	// withClient is outermost: it replaces the request (a new context), and
+	// the mux records the matched pattern on the request it is handed — which
+	// has to be the one withObservability holds.
+	return s.withClient(s.withObservability(s.withCommonHeaders(csrf.Handler(s.withAPILimit(s.withBodyDeadline(mux))))))
 }
 
 // ---- auth ----

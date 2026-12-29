@@ -162,6 +162,8 @@ type AuthService struct {
 	// Attempts is the shared state of the login throttle (optional; nil makes
 	// LogInGuarded unthrottled).
 	Attempts AttemptLimiter
+	// Audit records what happened to an account (optional; see audit.go).
+	Audit AuditLog
 	// Jobs, Blobs and Staging (each optional) are what account deletion has to
 	// clean up besides the user row.
 	Jobs    Jobs
@@ -188,7 +190,7 @@ type AuthService struct {
 // newAuthService derives the dummy hash from the hasher once, at construction.
 func newAuthService(d Deps) AuthService {
 	a := AuthService{
-		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts,
+		Users: d.Users, Hasher: d.Hasher, Sessions: d.Sessions, Attempts: d.Attempts, Audit: d.Audit,
 		Jobs: d.Jobs, Blobs: d.Blobs, Staging: d.Staging,
 		SignupDisabled: d.SignupDisabled, OIDC: d.OIDC, Clock: d.Clock, Log: d.Log,
 	}
@@ -220,6 +222,7 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 	if err != nil {
 		return domain.User{}, "", err
 	}
+	a.audit(ctx, u.ID, AuditSignedUp, "") // it exists, whatever follows
 	token, err := a.startSession(ctx, u.ID, "", clockOrNow(a.Clock))
 	return u, token, err
 }
@@ -271,6 +274,7 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 	if err := a.passwordStillValid(ctx, u, password); err != nil {
 		return domain.User{}, "", errors.Join(err, a.Sessions.Revoke(ctx, hashSessionToken(token)))
 	}
+	a.audit(ctx, u.ID, AuditLoggedIn, "")
 	return u, token, nil
 }
 
@@ -299,10 +303,11 @@ func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, pass
 // end them only there. When that second step fails, the caller gets an error
 // although the password IS changed and the sessions the store knew are gone —
 // the owner logs in with the new password.
-func (a AuthService) replacePassword(ctx context.Context, userID, hash string) error {
+func (a AuthService) replacePassword(ctx context.Context, userID, hash, action string) error {
 	if err := a.Users.ReplacePassword(ctx, userID, hash); err != nil {
 		return err
 	}
+	a.audit(ctx, userID, action, "") // it is replaced, whatever follows
 	return a.Sessions.RevokeUser(ctx, userID)
 }
 
@@ -497,6 +502,7 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if !replaced {
 		return "", ErrInvalidCredentials
 	}
+	a.audit(ctx, userID, AuditPasswordChanged, "")             // it is changed, whatever follows
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil { // see replacePassword
 		return "", err
 	}
