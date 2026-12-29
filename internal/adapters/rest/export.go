@@ -10,14 +10,16 @@ import (
 	"github.com/johnnycube/archivist/internal/domain"
 )
 
-// exportWriteTimeout bounds writing ONE page of an export to the client. The
-// server has no global write timeout (media and uploads are long), so without
-// it a client that stops reading would hold the export — and its turn at the
-// database — open for as long as it likes.
+// exportWriteTimeout bounds writing ONE event of an export to the client: it
+// is an idle timeout, renewed per line, so a slow line only has to keep
+// moving. The server has no global write timeout (media and uploads are
+// long), so without it a client that stops reading would hold the export open
+// for as long as it likes.
 const exportWriteTimeout = 2 * time.Minute
 
 // exportGate lets a user run one export at a time: an export reads the whole
 // archive, and several of them in parallel are only ever a mistake or abuse.
+// It is this process's gate: behind several replicas it is one per replica.
 type exportGate struct {
 	mu      sync.Mutex
 	running map[string]struct{}
@@ -58,6 +60,10 @@ type exportSummaryDTO struct {
 // trailer line. It takes the timeline's filters (source, category, type, q,
 // from, to, tz) and neither cursor nor limit.
 //
+// "Complete" means the export reached the end of the timeline, not that it is
+// a snapshot: an import or reprocess running meanwhile can add, move or remove
+// events under it.
+//
 // Once the first line is out the status is spent, so a failure later can only
 // end the stream early: the missing trailer is how a reader tells.
 func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
@@ -88,12 +94,8 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	err = s.App.Timeline.Export(r.Context(), query, func(events []domain.StoredEvent) error {
 		start()
-		// Not every ResponseWriter has deadlines (tests); the real one does.
-		_ = rc.SetWriteDeadline(time.Now().Add(exportWriteTimeout))
-		for _, e := range events {
-			if err := enc.Encode(toEventDTO(e)); err != nil {
-				return errClientGone{err}
-			}
+		if err := writeExportLines(w, rc, events); err != nil {
+			return err
 		}
 		count += len(events)
 		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -119,3 +121,19 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 
 // errClientGone marks a write to the client that failed.
 type errClientGone struct{ error }
+
+// writeExportLines writes one page of events, a line each.
+func writeExportLines(w http.ResponseWriter, rc *http.ResponseController, events []domain.StoredEvent) error {
+	for _, e := range events {
+		line, err := json.Marshal(toEventDTO(e))
+		if err != nil {
+			return err // ours, not the client's: the caller logs it
+		}
+		// Not every ResponseWriter has deadlines (tests); the real one does.
+		_ = rc.SetWriteDeadline(time.Now().Add(exportWriteTimeout))
+		if _, err := w.Write(append(line, '\n')); err != nil {
+			return errClientGone{err}
+		}
+	}
+	return nil
+}

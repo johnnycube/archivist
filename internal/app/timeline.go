@@ -74,8 +74,9 @@ func (s TimelineService) Query(ctx context.Context, q Query) (Page, error) {
 // them to emit page by page (MaxPageLimit events each). It is the timeline's
 // own keyset pagination driven to the end, so it holds no cursor or
 // transaction open in the store and each page runs under the read timeout.
-// The query's cursor and limit are ignored. Events an import writes while the
-// export runs may or may not be part of it. emit's error ends the export and
+// The query's cursor and limit are ignored. It is not a snapshot: events an
+// import or reprocess adds, moves or removes while the export runs may be
+// missing from it or, when their date changed, appear twice. emit's error ends the export and
 // is returned as it is.
 func (s TimelineService) Export(ctx context.Context, q Query, emit func([]domain.StoredEvent) error) error {
 	q.Cursor, q.Limit = "", MaxPageLimit
