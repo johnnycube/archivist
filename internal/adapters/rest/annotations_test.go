@@ -1,6 +1,7 @@
 package rest_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -235,7 +236,15 @@ func TestTagsOverHTTP(t *testing.T) {
 	if one := decodeBody[tagged](t, request(h, "GET", "/api/events/"+first, "", nil, c)); len(one.Tags) != 3 {
 		t.Errorf("after the refusals the event = %+v", one)
 	}
-	for _, qs := range []string{"tag=" + long, "tag=a%07b"} {
+	// A filter of the most tags at their longest is not too long a parameter.
+	full := make([]string, app.MaxFilterTags)
+	for i := range full {
+		full[i] = fmt.Sprintf("%0*d", app.MaxTagBytes, i)
+	}
+	if rec := request(h, "GET", "/api/events?tag="+strings.Join(full, ","), "", nil, c); rec.Code != 200 {
+		t.Errorf("a filter of %d long tags = %d %.120s", len(full), rec.Code, rec.Body.String())
+	}
+	for _, qs := range []string{"tag=" + long, "tag=a%07b", "tag=" + strings.Join(full, ",") + ",one-more"} {
 		if rec := request(h, "GET", "/api/events?"+qs, "", nil, c); rec.Code != http.StatusBadRequest {
 			t.Errorf("%.20s = %d; want 400", qs, rec.Code)
 		}

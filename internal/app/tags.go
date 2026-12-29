@@ -78,7 +78,7 @@ const maxRawTagBytes = 4 * MaxTagBytes
 // not make every tag visible or every two tags look different.
 func badTagRune(r rune) bool {
 	switch {
-	case r == ',' || r == utf8.RuneError || unicode.IsControl(r):
+	case r == ',' || unicode.IsControl(r):
 		return true
 	case r == '\u200c' || r == '\u200d' || (r >= 0xE0020 && r <= 0xE007F):
 		return false

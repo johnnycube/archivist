@@ -830,10 +830,14 @@ func (e errBadParam) Error() string { return e.msg }
 // the query (app.Query.Loc) to the histogram's buckets and the collapse rule.
 func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	p := r.URL.Query()
-	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread", "tag"} {
+	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread"} {
 		if err := checkText(name, p.Get(name), maxParamBytes); err != nil {
 			return app.Query{}, err
 		}
+	}
+	// Room for the most tags a filter takes, each at its longest.
+	if err := checkText("tag", p.Get("tag"), app.MaxFilterTags*(app.MaxTagBytes+1)); err != nil {
+		return app.Query{}, err
 	}
 	if len(p.Get("q")) > maxSearchBytes {
 		return app.Query{}, errBadParam{fmt.Sprintf("q is too long: at most %d bytes", maxSearchBytes)}
