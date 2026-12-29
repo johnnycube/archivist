@@ -95,6 +95,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	if !s.setOIDCAttempt(w, r, st) {
 		return
 	}
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- authURL is the configured provider's authorization endpoint; the request contributes only the boolean "fresh"
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
