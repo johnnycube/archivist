@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
   import { api } from '#lib/api.js';
+  import { knownConnections } from '#lib/connections.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import Sidebar from '#lib/components/Sidebar.svelte';
@@ -28,6 +29,7 @@
   ];
   const emptyFilters = () => ({
     sources: new Set(),
+    connections: new Set(),
     categories: new Set(),
     types: new Set(),
     q: '',
@@ -76,6 +78,42 @@
   // Exact type → category map from the provider catalog, so the sidebar can
   // mute every consumption type's count, seen in the loaded page or not.
   let catalogConsumption = new Set();
+  // The account's connections (accounts at the sources), for the sidebar's
+  // connection filter.
+  let connections = [];
+  let connectionsLoaded = false;
+  async function loadConnections() {
+    try {
+      connections = (await api.connections()).connections || [];
+      connectionsLoaded = true;
+    } catch {
+      // Not known is not "none": a filter from a bookmark stays as it is.
+      connections = [];
+      connectionsLoaded = false;
+    }
+    pruneConnections();
+  }
+
+  // Drops connection ids that are not connections of this account (a link
+  // from somebody else, or the filter of whoever was logged in before): they
+  // would filter everything away without anything in the sidebar saying why.
+  function pruneConnections() {
+    if (!connectionsLoaded) return;
+    const known = knownConnections(filters.connections, connections);
+    if (known.size !== filters.connections.size) {
+      filters.connections = known;
+      filters = filters;
+    }
+  }
+
+  // Makes the address bar say what the filters are, where applying it changed
+  // them (see pruneConnections), without a history entry.
+  function correctAddress() {
+    urlQS = filtersToQS();
+    if (location.search.replace(/^\?/, '') !== urlQS)
+      replaceState(location.pathname + (urlQS ? '?' + urlQS : ''), {});
+  }
+
   async function loadCatalog() {
     try {
       const d = await api.sources();
@@ -91,8 +129,8 @@
   onMount(async () => {
     applyURL(location.search); // bookmarked/shared filters apply BEFORE the first fetch
     try {
-      user = await api.me();
-      urlQS = filtersToQS(); // the address bar already says this; do not push it again
+      const me = await api.me();
+      await enter(me);
       await Promise.all([reload(), loadCatalog()]);
     } catch {
       user = null;
@@ -106,6 +144,7 @@
   // a view can be bookmarked, shared and walked with Back/Forward. Transient
   // state (scroll, the group-repeats preference) stays out of it.
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const CONNECTION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const listParam = (v) =>
     new Set(
       (v || '')
@@ -120,6 +159,12 @@
     const to = p.get('to') || '';
     filters = {
       sources: listParam(p.get('source')),
+      // Only what can be an id: the server answers anything else with a 400.
+      connections: new Set(
+        [...listParam(p.get('connection'))]
+          .filter((id) => CONNECTION_ID.test(id))
+          .map((id) => id.toLowerCase()) // as the server lists and compares them
+      ),
       categories: listParam(p.get('category')),
       types: listParam(p.get('type')),
       q: p.get('q') || '',
@@ -134,6 +179,7 @@
     if (filters.from) p.set('from', filters.from);
     if (filters.to) p.set('to', filters.to);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     if (filters.categories.size) p.set('category', [...filters.categories].join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
@@ -178,7 +224,8 @@
     if (!user) return;
     clearTimeout(qTimer);
     applyURL(location.search);
-    urlQS = filtersToQS(); // == what the address bar says, so reload() pushes nothing
+    pruneConnections();
+    correctAddress(); // urlQS == what the address bar says, so reload() pushes nothing
     reload();
   }
 
@@ -229,6 +276,7 @@
     const p = new URLSearchParams();
     if (TZ) p.set('tz', TZ);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     const cats = categoryParam();
     if (cats.length) p.set('category', cats.join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
@@ -366,16 +414,30 @@
   $: consumptionTotal =
     (facets.categories || []).find((f) => f.value === 'consumption')?.count || 0;
 
+  // enter(me) makes `me` the user of this page. The connections come first:
+  // the filters (from the address bar, or left by whoever was logged in
+  // before) may name connections that are not this account's, and nothing —
+  // not the list, not the chart, which starts as soon as there is a user —
+  // may ask for them.
+  async function enter(me) {
+    await loadConnections();
+    correctAddress(); // and start tracking the address bar
+    histQS = baseParams().toString();
+    user = me;
+  }
+
   async function onAuthed(e) {
-    user = e.detail;
-    if (urlQS === null) urlQS = filtersToQS(); // start tracking the address bar
+    await enter(e.detail);
     await reload();
   }
   async function logout() {
     await api.logout();
     user = null;
     items = [];
+    connections = [];
+    connectionsLoaded = false;
     days = [];
+    histQS = '';
     histLoaded = null;
   }
 </script>
@@ -392,6 +454,7 @@
   <div class="layout">
     <Sidebar
       {facets}
+      {connections}
       {filters}
       {archFrom}
       {archTo}

@@ -331,3 +331,30 @@ ON CONFLICT (user_id, source_id, label) DO UPDATE SET label = EXCLUDED.label
 RETURNING id`, userID, source, label).Scan(&id)
 	return id, err
 }
+
+// List returns the user's connections with their event counts. The count is
+// an index-only scan per account (events_upsert_key leads with user_id,
+// account_id).
+func (p Accounts) List(ctx context.Context, userID string) ([]app.SourceAccount, error) {
+	if !isUUID(userID) {
+		return nil, nil
+	}
+	rows, err := p.db.QueryContext(ctx, `
+SELECT a.id, a.source_id, a.label, a.created_at,
+       (SELECT count(*) FROM events e WHERE e.user_id = a.user_id AND e.account_id = a.id)
+FROM accounts a WHERE a.user_id = $1 ORDER BY a.source_id, a.label`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	var out []app.SourceAccount
+	for rows.Next() {
+		var a app.SourceAccount
+		if err := rows.Scan(&a.ID, &a.Source, &a.Label, &a.CreatedAt, &a.Events); err != nil {
+			return nil, err
+		}
+		a.CreatedAt = a.CreatedAt.UTC()
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

@@ -160,6 +160,17 @@ func TestSecondFactorsContract(t *testing.T) {
 	})
 }
 
+func TestConnectionsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunConnections(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
 func TestAuditLogContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunAuditLog(t, func(t *testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {

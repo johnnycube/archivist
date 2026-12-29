@@ -140,7 +140,9 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   import's ledger maps the member paths events use to those keys
   ([ADR 0017](./adr/0017-content-addressed-media.md)). After a completed run,
   an import from before that (flagged by 0025) releases its path-keyed copies
-  (`Jobs.ReleaseLegacyMedia`). Timeline pages are keyset-paginated `(occurred_at desc, id desc)`,
+  (`Jobs.ReleaseLegacyMedia`). `Accounts.List` + `Query.Accounts` are the connection filter
+  (`GET /api/connections`, `?connection=<account id>`; a non-id is a 400; the event DTO still
+  carries no account id; `frontend/src/lib/connections.js`). Timeline pages are keyset-paginated `(occurred_at desc, id desc)`,
   undated last; cursors are encoded in `app/query.go`, not by the stores.
 - **Time zones**: instants are stored in UTC, but a *day* is the viewer's.
   `app.Query.Loc` carries the zone inward (`?tz=`); `app.LocalDay` is the one

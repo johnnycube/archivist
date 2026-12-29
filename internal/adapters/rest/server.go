@@ -21,6 +21,8 @@ import (
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/webui"
+
+	"github.com/google/uuid"
 )
 
 // CookieName is the session cookie on plain-HTTP (dev) deployments. On HTTPS
@@ -148,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/{id}/reprocess", s.requireUser(s.handleImportReprocess))
 	mux.Handle("POST /api/imports/{id}/cancel", s.requireUser(s.handleImportCancel))
 	mux.Handle("DELETE /api/imports/{id}", s.requireUser(s.handleImportDelete))
+	mux.Handle("GET /api/connections", s.requireUser(s.handleConnections))
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
 	mux.Handle("GET /api/events/{id}", s.requireUser(s.handleEvent))
@@ -814,7 +817,7 @@ func (e errBadParam) Error() string { return e.msg }
 // the query (app.Query.Loc) to the histogram's buckets and the collapse rule.
 func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	p := r.URL.Query()
-	for _, name := range []string{"source", "category", "type", "q", "tz", "cursor"} {
+	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor"} {
 		if err := checkText(name, p.Get(name), maxParamBytes); err != nil {
 			return app.Query{}, err
 		}
@@ -825,9 +828,16 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	q := app.Query{
 		UserID:     r.Context().Value(userKey).(string),
 		Sources:    csv(p.Get("source")),
+		Accounts:   csv(p.Get("connection")),
 		Categories: csv(p.Get("category")),
 		Types:      csv(p.Get("type")),
 		Search:     p.Get("q"),
+	}
+	for i, id := range q.Accounts {
+		if uuid.Validate(id) != nil || len(id) != 36 {
+			return q, errBadParam{fmt.Sprintf("bad connection %q: want an id from /api/connections", id)}
+		}
+		q.Accounts[i] = strings.ToLower(id) // the form the stores hold and compare
 	}
 	for _, c := range q.Categories {
 		if !domain.Category(c).Valid() {

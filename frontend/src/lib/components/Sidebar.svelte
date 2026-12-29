@@ -1,9 +1,14 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
+  import { connectionChoices, connectionName } from '#lib/connections.js';
 
   export let facets = { sources: [], categories: [], types: [] };
-  export let filters; // {sources:Set, categories:Set, types:Set, q, from, to, hideConsumption}
+  export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption}
+  // The account's connections ([{id, source, label, events}]); offered as a
+  // filter where a source has more than one.
+  export let connections = [];
+  $: choices = connectionChoices(connections, filters.connections);
   // Effective archive range: shown (muted) in the date inputs while no explicit
   // date filter is set; editing an input turns it into a real filter.
   export let archFrom = '';
@@ -144,6 +149,34 @@
       {:else}<div class="muted" style="font-size:12px">—</div>{/if}
     </div>
   {/each}
+
+  {#if choices.length}
+    <div class="card">
+      <h3>Connection</h3>
+      <div class="facets">
+        {#each choices as c (c.id)}
+          <div
+            class="facet"
+            class:active={filters.connections.has(c.id)}
+            title={c.unknown
+              ? 'The connections could not be loaded. Click to take this filter off.'
+              : connectionName(c) + ' — ' + platform(c.source).label}
+            on:click={() => toggle('connections', c.id)}
+            on:keydown={(e) => e.key === 'Enter' && toggle('connections', c.id)}
+            role="button"
+            tabindex="0"
+          >
+            <span class="v">
+              <i class="dot" style="background:{platform(c.source).color}"></i>{connectionName(c)}
+            </span><span class="c">{c.unknown ? '' : (c.events || 0).toLocaleString()}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="hint">
+        Accounts of one source, by the label given at import. Counts are of all events.
+      </div>
+    </div>
+  {/if}
 
   <button style="width:100%" on:click={() => dispatch('clear')}>Clear filters</button>
 </aside>
