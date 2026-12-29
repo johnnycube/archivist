@@ -855,9 +855,9 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	}
 	if tags := csv(p.Get("tag")); len(tags) > 0 {
 		// The same rules as for setting them, so that what was set is found.
-		norm, err := app.NormalizeTags(tags)
+		norm, err := app.NormalizeTagFilter(tags)
 		if err != nil {
-			return q, errBadParam{"bad tag: " + app.ErrBadTags.Error()}
+			return q, errBadParam{fmt.Sprintf("bad tag: at most %d tags, each as a tag can be set", app.MaxFilterTags)}
 		}
 		q.Tags = norm
 	}

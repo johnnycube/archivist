@@ -113,7 +113,7 @@ login answers `200` also when the login was not linked to your account.
 | `GET /api/events` | a page of events, newest first |
 | `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
 | `GET /api/events/{id}` | one event |
-| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}`, `{"tags"}` or several: changes your star, your note or your tags on an event. What you leave out stays as it is; `false`, an empty note and `[]` remove them. The note is text of at most 4096 bytes. `tags` is the whole set the event shall have: at most 20, each 1 to 64 bytes without commas, stored in lower case. Answers what the event has then: `favourite`, `note`, `tags` and `updated_at`. An event then carries `favourite`, `note` and `tags` wherever it is read, also in the export |
+| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}`, `{"tags"}` or several: changes your star, your note or your tags on an event. What you leave out stays as it is; `false`, an empty note and `[]` remove them. The note is text of at most 4096 bytes. `tags` is the whole set the event shall have: at most 20, each 1 to 64 bytes without commas, control characters or invisible formatting characters (the zero-width joiner and non-joiner are allowed), stored in lower case. Answers what the event has then: `favourite`, `note`, `tags` and `updated_at`. An event then carries `favourite`, `note` and `tags` wherever it is read, also in the export |
 | `GET /api/tags` | your tags with the number of events that carry each: `{"tags": [{"tag", "events"}]}`. |
 | `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
 | `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
@@ -125,7 +125,7 @@ The first two take the same filters:
 | `source`, `category`, `type` | one value, or several separated by commas |
 | `connection` | ids from `GET /api/connections`, separated by commas: only the events of these accounts. Anything that is not an id is a `400`. |
 | `favourite` | `1`: only the events you marked with a star |
-| `tag` | one of your tags, or several separated by commas: the events with any of them. Upper and lower case do not matter. |
+| `tag` | one of your tags, or several separated by commas: the events with any of them, at most 100. Upper and lower case do not matter. |
 | `thread` | the id of one of your events: only the conversation it is part of (the events of the same account with the same `thread_external_id`). `404` when the event is not yours, does not exist or is part of no conversation; `400` when it is not an id. |
 | `q` | words to find, at most 512 bytes, see [Search](/docs/timeline/#search-for-words) |
 | `from`, `to` | `2023-09-16`, the whole day included, or a time in RFC 3339 |

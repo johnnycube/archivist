@@ -87,7 +87,8 @@ Both show on the card in the timeline. **Favourites only** in the sidebar narrow
 together with every other filter.
 
 **Your tags** are labels of your own: type one and press <kbd>Enter</kbd>, click the × to take it off. A tag is up to 64
-bytes, without commas; upper and lower case are the same tag, and an event takes up to 20. The tags you use appear under
+bytes, without commas and without invisible formatting characters such as a zero-width space or a soft hyphen (emoji and
+the joiners that Persian or Indic writing needs are fine); upper and lower case are the same tag, and an event takes up to 20. The tags you use appear under
 **Tag** in the sidebar with the number of their events; click one to narrow the timeline to it, several to see the
 events with any of them. There is nothing to set up or clean up: a tag exists as long as an event has it.
 

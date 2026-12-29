@@ -4,6 +4,8 @@
 
 export const MAX_TAG_BYTES = 64;
 export const MAX_TAGS = 20;
+// The most tags one filter takes (app.MaxFilterTags).
+export const MAX_FILTER_TAGS = 100;
 
 // normalizeTag(text) is the form a tag is stored and compared in: trimmed,
 // lower case, inner white space as one space.
@@ -15,6 +17,16 @@ export function normalizeTag(text) {
     .toLowerCase();
 }
 
+// badTagChar(ch): a control character, or a format character other than
+// the joiners that writing and emoji need (app.badTagRune).
+const FORMAT = /\p{Cf}/u;
+function badTagChar(ch) {
+  const c = ch.codePointAt(0);
+  if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+  if (c === 0x200c || c === 0x200d || (c >= 0xe0020 && c <= 0xe007f)) return false;
+  return FORMAT.test(ch);
+}
+
 // tagProblem(tag, tags) is what keeps a tag from being added to an event
 // that has `tags`; '' when nothing does. A tag the event has already is no
 // problem: adding it changes nothing.
@@ -22,9 +34,8 @@ export function tagProblem(tag, tags = []) {
   const t = normalizeTag(tag);
   if (!t) return 'A tag needs at least one character.';
   if (t.includes(',')) return 'A tag cannot contain a comma.';
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f]|\p{Cf}/u.test(t))
-    return 'A tag cannot contain control or invisible characters.';
+  if ([...t].some(badTagChar))
+    return 'A tag cannot contain control or invisible formatting characters.';
   const bytes = new TextEncoder().encode(t).length;
   if (bytes > MAX_TAG_BYTES)
     return `A tag is at most ${MAX_TAG_BYTES} bytes; this one has ${bytes}.`;
@@ -56,7 +67,7 @@ export function tagsParam(value) {
   const out = new Set();
   for (const part of String(value ?? '').split(',')) {
     const t = normalizeTag(part);
-    if (t && !tagProblem(t)) out.add(t);
+    if (t && !tagProblem(t) && out.size < MAX_FILTER_TAGS) out.add(t);
   }
   return out;
 }

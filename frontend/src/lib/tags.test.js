@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_FILTER_TAGS,
   MAX_TAGS,
   MAX_TAG_BYTES,
   normalizeTag,
@@ -22,7 +23,16 @@ describe('normalizeTag', () => {
 
 describe('tagProblem', () => {
   it('accepts what the server accepts', () => {
-    for (const t of ['holiday', 'to read', '旅行', 'c++', 'a'.repeat(MAX_TAG_BYTES)])
+    for (const t of [
+      'holiday',
+      'to read',
+      '旅行',
+      'c++',
+      '👨\u200d👩\u200d👧',
+      'می\u200cخواهم',
+      '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}',
+      'a'.repeat(MAX_TAG_BYTES)
+    ])
       expect(tagProblem(t)).toBe('');
   });
   it('names what is wrong', () => {
@@ -30,6 +40,7 @@ describe('tagProblem', () => {
     expect(tagProblem('a,b')).toMatch(/comma/);
     expect(tagProblem('a\u0007b')).toMatch(/control/);
     expect(tagProblem('a\u200bb')).toMatch(/invisible/);
+    expect(tagProblem('co\u00adop')).toMatch(/invisible/);
     expect(tagProblem('x\u202ey')).toMatch(/invisible/);
     expect(tagProblem('a'.repeat(MAX_TAG_BYTES + 1))).toMatch(/at most 64 bytes; this one has 65/);
     expect(tagProblem('ä'.repeat(33))).toMatch(/66/);
@@ -65,6 +76,8 @@ describe('tagsParam', () => {
     expect([...tagsParam('ok,' + 'a'.repeat(65) + ',a\u0007b')]).toEqual(['ok']);
     expect(tagsParam('').size).toBe(0);
     expect(tagsParam(null).size).toBe(0);
+    const many = Array.from({ length: MAX_FILTER_TAGS + 5 }, (_, i) => 't' + i).join(',');
+    expect(tagsParam(many).size).toBe(MAX_FILTER_TAGS);
   });
 });
 

@@ -92,12 +92,16 @@
   // The account's tags, for the sidebar's filter and the dialog's
   // suggestions. Not known is shown as none; a selected tag stays offered.
   let tags = [];
+  let tagsSeq = 0;
   async function loadTags() {
+    const seq = ++tagsSeq; // the newest request's answer is the one shown
+    let list = [];
     try {
-      tags = (await api.tags()).tags || [];
+      list = (await api.tags()).tags || [];
     } catch {
-      tags = [];
+      // shown as none
     }
+    if (seq === tagsSeq) tags = list;
   }
   async function loadConnections() {
     try {
@@ -512,6 +516,7 @@
     user = null;
     items = [];
     connections = [];
+    tagsSeq++;
     tags = [];
     connectionsLoaded = false;
     days = [];

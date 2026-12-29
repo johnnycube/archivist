@@ -76,14 +76,15 @@
   }
   async function addTag() {
     const ev = event;
-    if (!newTag.trim()) return;
+    if (saving || !newTag.trim()) return;
     tagError = tagProblem(newTag, ev.tags || []);
     if (tagError) return;
     if ((await setTags(ev, withTag(ev.tags, newTag))) && shown.id === ev.id) newTag = '';
   }
   function tagKey(e) {
     // Enter and the comma end a tag; a comma is never part of one.
-    if (e.key !== 'Enter' && e.key !== ',') return;
+    // Not while an input method composes: its Enter confirms a character.
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== ',')) return;
     e.preventDefault();
     addTag();
   }
@@ -229,7 +230,6 @@
             list="ev-known-tags"
             bind:value={newTag}
             on:keydown={tagKey}
-            disabled={saving}
             placeholder="Add a tag, then Enter"
             autocomplete="off"
           />

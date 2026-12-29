@@ -2,7 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
   import { connectionChoices, connectionName } from '#lib/connections.js';
-  import { tagChoices } from '#lib/tags.js';
+  import { MAX_FILTER_TAGS, tagChoices } from '#lib/tags.js';
 
   export let facets = { sources: [], categories: [], types: [] };
   export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption, favourites, tags:Set, thread}
@@ -44,6 +44,8 @@
 
   function toggle(kind, value) {
     const set = filters[kind];
+    // One filter takes so many tags; a hundred selected is not a wish.
+    if (kind === 'tags' && !set.has(value) && set.size >= MAX_FILTER_TAGS) return;
     set.has(value) ? set.delete(value) : set.add(value);
     // asking for consumption explicitly overrides "hide consumption"
     if (kind === 'categories' && value === 'consumption' && set.has(value))

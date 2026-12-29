@@ -22,6 +22,7 @@ func TestNormalizeTags(t *testing.T) {
 		{"none", nil, "[]"},
 		{"trimmed, lower case, sorted, once", []string{"  Holiday ", "to   READ", "holiday", "Ärger"}, "[holiday to read ärger]"},
 		{"a line break is white space", []string{"a\nb\t c"}, "[a b c]"},
+		{"joiners that writing needs", []string{"👨\u200d👩\u200d👧", "می\u200cخواهم", "क्\u200dष", "🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"}, "[می\u200cخواهم क्\u200dष 🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F 👨\u200d👩\u200d👧]"},
 		{"other scripts and signs", []string{"旅行", "c++", "#1", "a/b"}, "[#1 a/b c++ 旅行]"},
 		{"the longest", []string{strings.Repeat("a", app.MaxTagBytes)}, "[" + strings.Repeat("a", app.MaxTagBytes) + "]"},
 	} {
@@ -53,6 +54,7 @@ func TestNormalizeTags(t *testing.T) {
 		"a zero-width space alone": {"\u200b"},
 		"a direction override":     {"x\u202ey"},
 		"a byte order mark":        {"\ufeffwork"},
+		"a soft hyphen":            {"co\u00adop"},
 		"a megabyte of spaces":     {strings.Repeat(" ", 1<<20) + "a"},
 		"one bad among good":       {"fine", ""},
 	} {
@@ -172,5 +174,22 @@ func TestNormalizeTagsRefusesAHugeSetAtOnce(t *testing.T) {
 	}
 	if got, err := app.NormalizeTags(same); err != nil || len(got) != 1 {
 		t.Errorf("one tag 150,000 times = %v, %v", got, err)
+	}
+}
+
+func TestNormalizeTagFilterTakesMoreTagsThanAnEvent(t *testing.T) {
+	many := make([]string, app.MaxFilterTags+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("T%03d", i)
+	}
+	got, err := app.NormalizeTagFilter(many[:app.MaxFilterTags])
+	if err != nil || len(got) != app.MaxFilterTags || got[0] != "t000" {
+		t.Errorf("the most = %d tags, %v", len(got), err)
+	}
+	if _, err := app.NormalizeTagFilter(many); !errors.Is(err, app.ErrBadTags) {
+		t.Errorf("one more = %v", err)
+	}
+	if _, err := app.NormalizeTagFilter([]string{"fine", "a\x00b"}); !errors.Is(err, app.ErrBadTags) {
+		t.Errorf("a bad tag = %v", err)
 	}
 }
