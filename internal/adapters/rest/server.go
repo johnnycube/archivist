@@ -99,7 +99,8 @@ type ctxKey int
 const userKey ctxKey = 1
 
 // Handler wires all routes and the middleware chain
-// (observability → CSRF → security headers → API rate limit → body deadline → mux).
+// (observability → security headers → CSRF → API rate limit → body deadline → mux;
+// the headers come first so that a CSRF rejection carries them too).
 // It panics on a malformed TrustedOrigins entry: that is a configuration
 // error, and serving without the origin the operator asked for would only
 // fail later and less clearly.
@@ -146,7 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
 	mux.Handle("/", webui.Handler())
-	return s.withObservability(csrf.Handler(s.withCommonHeaders(s.withAPILimit(s.withBodyDeadline(mux)))))
+	return s.withObservability(s.withCommonHeaders(csrf.Handler(s.withAPILimit(s.withBodyDeadline(mux)))))
 }
 
 // ---- auth ----

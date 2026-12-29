@@ -633,6 +633,12 @@ func TestAPIResponsesAreNotCached(t *testing.T) {
 			t.Errorf("%s %s (%d): Cache-Control = %q; want no-store", tc.method, tc.url, rec.Code, got)
 		}
 	}
+	// A request the CSRF check refuses is answered with the same headers.
+	rec := request(h, "POST", "/api/auth/logout", "", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("cross-site POST = %d, Cache-Control %q, nosniff %q; want 403 with the common headers",
+			rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("X-Content-Type-Options"))
+	}
 	// The app's own files are not the API's business.
 	if got := request(h, "GET", "/healthz", "", nil).Header().Get("Cache-Control"); got == "no-store" {
 		t.Errorf("/healthz: Cache-Control = %q; the rule is for /api/ only", got)

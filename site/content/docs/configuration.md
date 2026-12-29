@@ -56,7 +56,7 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
 | `COOKIE_SECURE` | `1`, in the Compose file `0` | `1` allows logins over HTTPS only and sends HSTS. `0` is for plain HTTP on your own machine. |
 | `PUBLIC_URL` | empty | Address people use, as `https://host` without a path. Base of the OpenID Connect callback. |
 | `TRUSTED_PROXIES` | `0` | Number of proxies in front, see [Reverse proxy](/docs/production/). `TRUST_PROXY`, an old name, stops the server. |
-| `API_RATE_LIMIT` | `1200` | Requests to the API that one client address may make per minute; `0` switches the limit off. Login, signup and upload have stricter limits of their own. |
+| `API_RATE_LIMIT` | `1200` | Requests to the API that one client address may make per minute, after a burst of as many; `0` switches the limit off. Login, signup and upload have stricter limits of their own. |
 | `TRUSTED_ORIGINS` | empty | Other origins, separated by commas, whose pages may call the API. Needed only if a proxy changes the host name. |
 | `METRICS_TOKEN` | empty | Token for `/metrics`, at least 16 characters without spaces. Empty leaves `/metrics` open. |
 
