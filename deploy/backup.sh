@@ -33,7 +33,8 @@
 #                      as for deploy/deploy.sh (deploy/compose.s3.yml adds s3.tgz)
 #   BACKUP_KEEP        keep only the newest N backups in the target directory
 #                      (default: keep all)
-#   COMPOSE            default "docker compose"; "podman compose" works too.
+#   COMPOSE            default "docker compose"; "podman compose" is meant to work
+#                      too (tested with docker only).
 #                      Its first word is also the engine that inspects and
 #                      runs containers, so a stand-alone docker-compose does not
 set -euo pipefail
@@ -93,7 +94,8 @@ eng() { "$engine" "$@" 9>&-; }
 # the compose files know a service s3 (checked against what the app really
 # uses further down).
 s3=0
-if dc config --services 2>/dev/null | grep -qx s3; then s3=1; fi
+services="$(dc config --services 2>/dev/null)" || services=""
+if grep -qx s3 <<<"$services"; then s3=1; fi
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
@@ -232,7 +234,9 @@ if active "$app_id" || { [ -n "$s3_id" ] && active "$s3_id"; }; then
   exit 1
 fi
 
-(cd "$dir" && sha256sum -- * >SHA256SUMS)
+# Under another name first: SHA256SUMS marks a backup as complete, so it must
+# not exist before it is whole (the glob does not match a dotfile).
+(cd "$dir" && sha256sum -- * >.SHA256SUMS.tmp && mv .SHA256SUMS.tmp SHA256SUMS)
 done_ok=1
 log "backup written to $dir ($(du -sh "$dir" | cut -f1))"
 if [ "$external_bucket" = 1 ]; then
