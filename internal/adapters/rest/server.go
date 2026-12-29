@@ -833,10 +833,11 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 		Types:      csv(p.Get("type")),
 		Search:     p.Get("q"),
 	}
-	for _, id := range q.Accounts {
+	for i, id := range q.Accounts {
 		if uuid.Validate(id) != nil || len(id) != 36 {
 			return q, errBadParam{fmt.Sprintf("bad connection %q: want an id from /api/connections", id)}
 		}
+		q.Accounts[i] = strings.ToLower(id) // the form the stores hold and compare
 	}
 	for _, c := range q.Categories {
 		if !domain.Category(c).Valid() {

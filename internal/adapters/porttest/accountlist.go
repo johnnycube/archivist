@@ -14,6 +14,7 @@ import (
 func RunConnections(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("a user's connections are listed with their event counts", func(t *testing.T) { connectionsListed(t, newStore) })
 	t.Run("the timeline narrows to connections, and only the user's own", func(t *testing.T) { connectionsFilter(t, newStore) })
+	t.Run("so do later pages, the collapsed timeline and the histograms", func(t *testing.T) { connectionsOtherReads(t, newStore) })
 }
 
 // connectionFixture is alice with two reddit connections (3 and 1 events)
@@ -122,6 +123,39 @@ func connectionsFilter(t *testing.T, newStore func(t *testing.T) Store) {
 			t.Errorf("%s: %s; want %s", tc.name, got, tc.want)
 		}
 	}
+}
+
+// connectionsOtherReads: the filter holds on every other read of the events.
+func connectionsOtherReads(t *testing.T, newStore func(t *testing.T) Store) {
+	f := newConnectionFixture(t, newStore)
+	// A later page keeps the filter: the cursor only says where to go on.
+	first, err := f.s.Events.Timeline(ctx, app.Query{UserID: f.alice, Accounts: []string{f.main}, Limit: 2})
+	if err != nil || len(first.Events) != 2 || first.NextCursor == "" {
+		t.Fatalf("first page = %d events, cursor %q, %v", len(first.Events), first.NextCursor, err)
+	}
+	next, err := f.s.Events.Timeline(ctx, app.Query{UserID: f.alice, Accounts: []string{f.main}, Limit: 2, Cursor: first.NextCursor})
+	if err != nil || len(next.Events) != 1 || next.Events[0].Title != "m1" {
+		t.Fatalf("second page = %+v, %v; want m1 alone", next.Events, err)
+	}
+	connectionsCollapsed(t, f)
+	byCat, err := f.s.Events.HistogramByCategory(ctx, app.Query{UserID: f.alice, Accounts: []string{f.main}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inCat := 0
+	for _, b := range byCat {
+		for _, c := range b.Counts {
+			inCat += c
+		}
+	}
+	if inCat != 3 {
+		t.Errorf("category histogram under the connection filter counts %d events; want 3", inCat)
+	}
+	connectionsHistogram(t, f)
+}
+
+func connectionsHistogram(t *testing.T, f connectionFixture) {
+	t.Helper()
 	// The histogram follows the same filter.
 	buckets, err := f.s.Events.Histogram(ctx, app.Query{UserID: f.alice, Accounts: []string{f.alt}})
 	if err != nil {
@@ -135,5 +169,30 @@ func connectionsFilter(t *testing.T, newStore func(t *testing.T) Store) {
 	}
 	if n != 1 {
 		t.Errorf("histogram under the connection filter counts %d events; want 1", n)
+	}
+}
+
+func connectionsCollapsed(t *testing.T, f connectionFixture) {
+	t.Helper()
+	// The collapsed timeline: main's three comments are one run, without alt's.
+	for _, tc := range []struct {
+		accounts []string
+		want     int
+	}{{nil, 4}, {[]string{f.main}, 3}, {[]string{f.alt}, 1}, {[]string{f.bobMain}, 0}} {
+		page, err := f.s.Events.Collapsed(ctx, app.Query{UserID: f.alice, Accounts: tc.accounts, Limit: 50}, app.CollapseRule{Gap: 365 * 24 * time.Hour})
+		if err != nil {
+			t.Fatalf("Collapsed(%v): %v", tc.accounts, err)
+		}
+		n := 0
+		for _, it := range page.Items {
+			if it.Cluster != nil {
+				n += it.Cluster.Count
+			} else {
+				n++
+			}
+		}
+		if n != tc.want || page.Total != tc.want {
+			t.Errorf("Collapsed(%v) holds %d events (total %d); want %d", tc.accounts, n, page.Total, tc.want)
+		}
 	}
 }

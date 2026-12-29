@@ -13,11 +13,11 @@ export function connectionChoices(connections, selected = new Set()) {
   return list.filter((c) => perSource.get(c.source) > 1 || selected.has(c.id));
 }
 
-// connectionName(c) is how a connection is shown: its label, or the source's
-// name for the unnamed one.
+// connectionName(c) is how a connection is shown: its label; the one made
+// without a label is "default", as the import form calls it.
 export function connectionName(c) {
   const label = c && typeof c.label === 'string' ? c.label.trim() : '';
-  return label && label !== 'default' ? label : 'default';
+  return label || 'default';
 }
 
 // knownConnections(ids, connections) keeps the ids that are connections of

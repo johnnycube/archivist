@@ -81,19 +81,37 @@
   // The account's connections (accounts at the sources), for the sidebar's
   // connection filter.
   let connections = [];
+  let connectionsLoaded = false;
   async function loadConnections() {
     try {
       connections = (await api.connections()).connections || [];
+      connectionsLoaded = true;
     } catch {
+      // Not known is not "none": a filter from a bookmark stays as it is.
       connections = [];
+      connectionsLoaded = false;
     }
-    // Ids from the address bar that are not connections of this account (a
-    // link from somebody else, or a mistyped one the server would refuse).
+    pruneConnections();
+  }
+
+  // Drops connection ids that are not connections of this account (a link
+  // from somebody else, or the filter of whoever was logged in before): they
+  // would filter everything away without anything in the sidebar saying why.
+  function pruneConnections() {
+    if (!connectionsLoaded) return;
     const known = knownConnections(filters.connections, connections);
     if (known.size !== filters.connections.size) {
       filters.connections = known;
       filters = filters;
     }
+  }
+
+  // Makes the address bar say what the filters are, where applying it changed
+  // them (see pruneConnections), without a history entry.
+  function correctAddress() {
+    urlQS = filtersToQS();
+    if (location.search.replace(/^\?/, '') !== urlQS)
+      replaceState(location.pathname + (urlQS ? '?' + urlQS : ''), {});
   }
 
   async function loadCatalog() {
@@ -112,13 +130,10 @@
     applyURL(location.search); // bookmarked/shared filters apply BEFORE the first fetch
     try {
       user = await api.me();
-      if (filters.connections.size) await loadConnections(); // before they are sent
-      urlQS = filtersToQS(); // the address bar already says this; do not push it again
-      await Promise.all([
-        reload(),
-        loadCatalog(),
-        filters.connections.size ? null : loadConnections()
-      ]);
+      const first = filters.connections.size > 0; // before they are sent
+      if (first) await loadConnections();
+      correctAddress(); // otherwise it already says this; nothing is pushed
+      await Promise.all([reload(), loadCatalog(), first ? null : loadConnections()]);
     } catch {
       user = null;
     } finally {
@@ -209,7 +224,8 @@
     if (!user) return;
     clearTimeout(qTimer);
     applyURL(location.search);
-    urlQS = filtersToQS(); // == what the address bar says, so reload() pushes nothing
+    pruneConnections();
+    correctAddress(); // urlQS == what the address bar says, so reload() pushes nothing
     reload();
   }
 
@@ -400,13 +416,16 @@
 
   async function onAuthed(e) {
     user = e.detail;
-    if (urlQS === null) urlQS = filtersToQS(); // start tracking the address bar
-    await Promise.all([reload(), loadConnections()]);
+    await loadConnections(); // first: the filters may be somebody else's
+    correctAddress(); // and start tracking the address bar
+    await reload();
   }
   async function logout() {
     await api.logout();
     user = null;
     items = [];
+    connections = [];
+    connectionsLoaded = false;
     days = [];
     histLoaded = null;
   }

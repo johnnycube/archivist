@@ -3,6 +3,7 @@ package rest_test
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/johnnycube/archivist/internal/adapters/memory"
@@ -80,6 +81,12 @@ func TestConnectionsAndTheTimelineFilter(t *testing.T) {
 	}
 	if n := total("connection=" + work + "," + private); n != 2*per {
 		t.Errorf("events of both = %d; want %d", n, 2*per)
+	}
+	if n := total("collapse=1&connection=" + work); n != per {
+		t.Errorf("collapsed events of one connection = %d; want %d", n, per)
+	}
+	if n := total("connection=" + strings.ToUpper(work)); n != per { // an id is an id in either case
+		t.Errorf("events of the connection in upper case = %d; want %d", n, per)
 	}
 	if n := total("connection=00000000-0000-4000-8000-000000000000"); n != 0 {
 		t.Errorf("events of nobody's connection = %d; want 0", n)
