@@ -277,6 +277,9 @@ func loadConfig() (config, error) {
 		errs = append(errs, err)
 	}
 	c.Mailer = mailer
+	if c.Mailer != nil && strings.HasPrefix(c.PublicURL, "http://") {
+		c.Warnings = append(c.Warnings, "PUBLIC_URL is http://: password reset links and the new passwords travel unencrypted; use https outside a test")
+	}
 	if c.Mailer != nil && c.PublicURL == "" {
 		c.Warnings = append(c.Warnings, "SMTP_HOST is set but PUBLIC_URL is not: no password reset mails are sent, their links need the address users reach the server at")
 	}

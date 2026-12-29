@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,6 +115,11 @@ func TestSendHandsTheMessageToTheServer(t *testing.T) {
 	}
 	if len(data) != 1 {
 		t.Fatalf("%d messages", len(data))
+	}
+	// The sender's domain, not this machine's name, is what the mail shows.
+	host, _ := os.Hostname()
+	if !strings.Contains(all, "EHLO example.com") || !strings.Contains(data[0], "@example.com>\r\n") || (host != "" && strings.Contains(all+data[0], host)) {
+		t.Errorf("greeting or message id:\n%s\n%s", all, data[0])
 	}
 	for _, want := range []string{"Subject: Reset your Archivist password", "To: <me@example.com>", `From: "Archivist" <archive@example.com>`, "Auto-Submitted: auto-generated", "Content-Type: text/plain", "reset-password#token=3DABC"} {
 		if !strings.Contains(data[0], want) {

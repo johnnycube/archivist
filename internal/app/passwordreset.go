@@ -186,7 +186,10 @@ func (a AuthService) ResetPassword(ctx context.Context, token, next string) erro
 	}
 	if err := CheckPassword(u.Email, next); err != nil {
 		// Not the link's fault: it is put back for another try.
-		return errors.Join(err, a.Passkeys.PutCeremony(ctx, key, c, now))
+		if perr := a.Passkeys.PutCeremony(ctx, key, c, now); perr != nil {
+			a.log().Warn("password reset: a link was used up by a refused password", "err", perr)
+		}
+		return err
 	}
 	hash, err := a.Hasher.Hash(next)
 	if err != nil {

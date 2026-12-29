@@ -30,7 +30,7 @@ func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Reque
 	if !decode(w, r, &req) {
 		return
 	}
-	err := s.App.Auth.RequestPasswordReset(r.Context(), req.Email, s.clientIP(r))
+	err := s.App.Auth.RequestPasswordReset(r.Context(), req.Email, ipRateKey(s.clientIP(r))) // per /64, like the route's bucket
 	var throttled *app.TooManyAttemptsError
 	switch {
 	case errors.Is(err, app.ErrPasswordResetUnavailable):

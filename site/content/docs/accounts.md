@@ -74,11 +74,15 @@ app if the account has a two-factor login.
 - The page answers the same for every address, so it does not tell who has an account. At most 3 mails go to one address
   in 15 minutes.
 - An account that was made through an identity provider and has no password gets no mail.
+- A reset changes the password and nothing else. Passkeys and the two-factor login of the account stay. Who resets
+  because somebody else may have been in the account should look at both on the **Account** page afterwards.
+- With an open sign-up, addresses are not verified: somebody can sign up with an address that is not theirs, and the
+  owner of that mailbox can then take the account over with a reset.
 - Whoever can read a user's mail can take over an account without a two-factor login this way. If you do not want that,
   leave `SMTP_HOST` empty.
 - The connection to the mail server must be encrypted (`SMTP_TLS`, see [Configuration](/docs/configuration/)).
 - The server logs `password reset by email: on` at start. A mail that the mail server refused is logged as
-  `password reset: no link sent`.
+  `password reset: no link sent`; that line can contain the address.
 
 Blocking a person at your identity provider leaves their password and their open sessions in Archivist as they are. What
 to do then is under [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).

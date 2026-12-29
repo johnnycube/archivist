@@ -4,6 +4,7 @@ package smtp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	netmail "net/mail"
@@ -50,7 +51,10 @@ type Config struct {
 type Mailer struct {
 	host string
 	from string
-	opts []mail.Option
+	// domain is the sender's: what the server is greeted with and what
+	// message ids end in, instead of this machine's host name.
+	domain string
+	opts   []mail.Option
 }
 
 var _ app.Mailer = (*Mailer)(nil)
@@ -61,16 +65,18 @@ func New(cfg Config) (*Mailer, error) {
 	if cfg.Host == "" || strings.ContainsAny(cfg.Host, " /:") && !strings.Contains(cfg.Host, "::") {
 		return nil, errors.New("the host is missing or is not a host name (the port has its own setting)")
 	}
-	if _, err := netmail.ParseAddress(cfg.From); err != nil {
+	from, err := netmail.ParseAddress(cfg.From)
+	if err != nil {
 		return nil, errors.New("the sender is missing or is not an address like archivist@example.com")
 	}
+	domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
 	if cfg.Port < 0 || cfg.Port > 65535 {
 		return nil, errors.New("the port is out of range")
 	}
 	if (cfg.Username == "") != (cfg.Password == "") {
 		return nil, errors.New("a username needs a password and the other way round")
 	}
-	opts := []mail.Option{mail.WithTimeout(sendTimeout)}
+	opts := []mail.Option{mail.WithTimeout(sendTimeout), mail.WithHELO(domain)}
 	port := cfg.Port
 	switch cfg.TLS {
 	case "", TLSStartTLS:
@@ -96,7 +102,7 @@ func New(cfg Config) (*Mailer, error) {
 	if _, err := mail.NewClient(cfg.Host, opts...); err != nil {
 		return nil, err
 	}
-	return &Mailer{host: cfg.Host, from: cfg.From, opts: opts}, nil
+	return &Mailer{host: cfg.Host, from: cfg.From, domain: domain, opts: opts}, nil
 }
 
 func orPort(port, usual int) int {
@@ -120,6 +126,7 @@ func (m *Mailer) Send(ctx context.Context, msg app.Mail) error {
 	out.SetBodyString(mail.TypeTextPlain, msg.Text)
 	// Automatic mail: no out-of-office answers to it (RFC 3834).
 	out.SetGenHeader("Auto-Submitted", "auto-generated")
+	out.SetMessageIDWithValue(rand.Text() + "@" + m.domain)
 	// The library bounds the dial by ctx but each command by its own
 	// timeout: a deadline that is nearer becomes that timeout.
 	opts := m.opts
