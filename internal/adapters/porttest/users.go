@@ -39,8 +39,11 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			if _, ok, err := users.ByID(ctx, id); ok || err != nil {
 				t.Errorf("ByID(%q) = %v,%v; want false,nil", id, ok, err)
 			}
-			if err := users.UpdatePassword(ctx, id, "x"); err != nil {
-				t.Errorf("UpdatePassword(%q) = %v; want a no-op", id, err)
+			if ok, err := users.UpgradeHash(ctx, id, "", "x"); ok || err != nil {
+				t.Errorf("UpgradeHash(%q) = %v,%v; want false,nil", id, ok, err)
+			}
+			if _, ok, err := users.PasswordHash(ctx, id); ok || err != nil {
+				t.Errorf("PasswordHash(%q) = %v,%v; want false,nil", id, ok, err)
 			}
 			if err := users.Delete(ctx, id); err != nil {
 				t.Errorf("Delete(%q) = %v; want a no-op", id, err)
@@ -203,7 +206,7 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			t.Errorf("unlinking an unusable login = %v,%v; want true,nil", ok, err)
 		}
 		// With a password nothing has to remain.
-		if err := users.UpdatePassword(ctx, u.ID, "hash"); err != nil {
+		if err := users.ReplacePassword(ctx, u.ID, "hash"); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); !ok || err != nil {
@@ -349,12 +352,30 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 		}
 	})
 
-	t.Run("UpdatePassword changes only that user", func(t *testing.T) {
+	t.Run("UpgradeHash swaps only the hash it was given", func(t *testing.T) {
 		users := factory(t)
 		a, _ := users.Create(ctx, "a@example.com", "hash-a")
 		b, _ := users.Create(ctx, "b@example.com", "hash-b")
-		if err := users.UpdatePassword(ctx, a.ID, "hash-a2"); err != nil {
+		// The password was replaced since the caller read "hash-a": the old
+		// one is not written back, under whatever new parameters.
+		if err := users.ReplacePassword(ctx, a.ID, "hash-new"); err != nil {
 			t.Fatal(err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-a", "hash-a-stronger"); ok || err != nil {
+			t.Errorf("UpgradeHash over a replaced password = %v,%v; want false,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-new" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want the replaced password untouched", got, ok, err)
+		}
+		// Another user's hash is no match either.
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-b", "x"); ok || err != nil {
+			t.Errorf("UpgradeHash from another user's hash = %v,%v; want false,nil", ok, err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-new", "hash-a2"); !ok || err != nil {
+			t.Fatalf("UpgradeHash from the current hash = %v,%v; want true,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-a2" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want hash-a2", got, ok, err)
 		}
 		if got, _, _ := users.ByID(ctx, a.ID); got.PasswordHash != "hash-a2" {
 			t.Errorf("ByID hash = %q, want hash-a2", got.PasswordHash)
@@ -575,11 +596,11 @@ func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
 	otherHash := storedHash(t, s, other)
 
 	// A re-hash of the same password ends nothing.
-	if err := s.Users.UpdatePassword(ctx, me, "rehashed"); err != nil {
-		t.Fatal(err)
+	if ok, err := s.Users.UpgradeHash(ctx, me, storedHash(t, s, me), "rehashed"); !ok || err != nil {
+		t.Fatalf("UpgradeHash = %v,%v", ok, err)
 	}
 	if got := storedHash(t, s, me); got != "rehashed" {
-		t.Fatalf("hash after UpdatePassword = %q", got)
+		t.Fatalf("hash after UpgradeHash = %q", got)
 	}
 	wantLive(t, s, map[string]bool{"me-1": true, "me-2": true, "other-1": true})
 

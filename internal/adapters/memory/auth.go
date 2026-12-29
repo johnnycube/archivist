@@ -73,17 +73,27 @@ func (m *Users) ByID(_ context.Context, id string) (domain.User, bool, error) {
 	return u, ok, nil
 }
 
-func (m *Users) UpdatePassword(_ context.Context, id, hash string) error {
+// UpgradeHash swaps the hash from → to (see app.Users).
+func (m *Users) UpgradeHash(_ context.Context, id, from, to string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.byID[id]
-	if !ok {
-		return nil
+	if !ok || u.PasswordHash != from {
+		return false, nil
 	}
-	u.PasswordHash = hash
+	u.PasswordHash = to
 	m.byID[id] = u
 	m.byEmail[u.Email] = u
-	return nil
+	return true, nil
+}
+
+// PasswordHash reads the current hash; ReplacePassword holds the same lock
+// until the sessions are gone.
+func (m *Users) PasswordHash(_ context.Context, id string) (string, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	u, ok := m.byID[id]
+	return u.PasswordHash, ok, nil
 }
 
 // ReplacePassword stores the hash and, in a Store, ends the user's sessions

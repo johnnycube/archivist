@@ -49,11 +49,11 @@ func TestPasswordChangeNeverLeavesOldSessionsBesideTheNewPassword(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if u.PasswordHash == "H:another-password-1" && live {
-				t.Error("the new password is in force and a session from before it is still alive")
-			}
 			if u.PasswordHash != "H:another-password-1" {
-				t.Errorf("hash = %q; want the new password stored (the store's step succeeded)", u.PasswordHash)
+				t.Fatalf("hash = %q; want the new password stored (the store's step succeeded)", u.PasswordHash)
+			}
+			if live {
+				t.Error("the new password is in force and a session from before it is still alive")
 			}
 		})
 	}
@@ -84,8 +84,7 @@ func TestLoginOvertakenByAPasswordChangeGetsNoSession(t *testing.T) {
 	rec := &recordingSessions{Sessions: store.Sessions}
 	hasher := &changingHasher{}
 	a := app.New(app.Deps{Users: store.Users, Sessions: rec, Hasher: hasher, Attempts: store.Attempts})
-	me, _, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
-	if err != nil {
+	if _, _, err := a.Auth.SignUp(ctx, "me@example.com", "password123"); err != nil {
 		t.Fatal(err)
 	}
 	hasher.during = func() {
@@ -106,7 +105,6 @@ func TestLoginOvertakenByAPasswordChangeGetsNoSession(t *testing.T) {
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@example.com", "another-password-1", "", "203.0.113.1"); err != nil {
 		t.Errorf("login with the new password = %v", err)
 	}
-	_ = me
 }
 
 // rehashingHasher wants every hash upgraded and salts each differently, as
@@ -143,11 +141,43 @@ func TestLoginOvertakenByARehashOfTheSamePasswordStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasher.during = func() {
-		if err := store.Users.UpdatePassword(ctx, me.ID, "H:password123#z"); err != nil {
-			t.Error(err)
+		old, _, _ := store.Users.PasswordHash(ctx, me.ID)
+		if ok, err := store.Users.UpgradeHash(ctx, me.ID, old, "H:password123#z"); !ok || err != nil {
+			t.Error(ok, err)
 		}
 	}
 	if _, token, err := a.Auth.LogInGuarded(ctx, "me@example.com", "password123", "", "203.0.113.1"); err != nil || token == "" {
 		t.Errorf("login overtaken by a re-hash = %q, %v; want it to stand", token, err)
+	}
+}
+
+// A login that verified the old password, and whose hash wants upgrading,
+// must not write the old password back over one changed meanwhile.
+func TestHashUpgradeDoesNotUndoAPasswordChange(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	hasher := &rehashingHasher{}
+	a := app.New(app.Deps{Users: store.Users, Sessions: store.Sessions, Hasher: hasher, Attempts: store.Attempts})
+	me, _, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasher.during = func() {
+		if err := a.Admin.ResetPassword(ctx, "me@example.com", "another-password-1"); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, token, err := a.Auth.LogInGuarded(ctx, "me@example.com", "password123", "", "203.0.113.1"); !errors.Is(err, app.ErrInvalidCredentials) || token != "" {
+		t.Errorf("login with the old password, overtaken by a reset = %q, %v; want ErrInvalidCredentials", token, err)
+	}
+	hash, _, _ := store.Users.PasswordHash(ctx, me.ID)
+	if !hasher.Verify(hash, "another-password-1") || hasher.Verify(hash, "password123") {
+		t.Errorf("stored hash = %q; want the new password's, not a re-hash of the old", hash)
+	}
+	if _, _, err := a.Auth.LogInGuarded(ctx, "me@example.com", "password123", "", "203.0.113.1"); !errors.Is(err, app.ErrInvalidCredentials) {
+		t.Errorf("the old password afterwards = %v; want ErrInvalidCredentials", err)
+	}
+	if _, _, err := a.Auth.LogInGuarded(ctx, "me@example.com", "another-password-1", "", "203.0.113.1"); err != nil {
+		t.Errorf("the new password afterwards = %v", err)
 	}
 }

@@ -45,19 +45,42 @@ func (p Users) ByID(ctx context.Context, id string) (domain.User, bool, error) {
 	return p.scan(ctx, `SELECT id, email, password_hash, email_verified FROM users WHERE id=$1`, id)
 }
 
-func (p Users) UpdatePassword(ctx context.Context, id, hash string) error {
+// UpgradeHash swaps the hash from → to in one statement (see app.Users).
+func (p Users) UpgradeHash(ctx context.Context, id, from, to string) (bool, error) {
 	if !isUUID(id) {
-		return nil
+		return false, nil
 	}
-	_, err := p.db.ExecContext(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, id, hash)
-	return err
+	res, err := p.db.ExecContext(ctx, `UPDATE users SET password_hash=$3 WHERE id=$1 AND password_hash=$2`, id, from, to)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// PasswordHash reads the hash FOR SHARE: that waits for a ReplacePassword in
+// flight (its UPDATE holds the row) and then reads what it committed. A plain
+// SELECT would return the old hash until the commit — and a login's session,
+// inserted after the replacement's DELETE looked, would pass its re-check and
+// outlive the change. (FOR SHARE does not conflict with the KEY SHARE locks
+// that inserts referencing the user take.)
+func (p Users) PasswordHash(ctx context.Context, id string) (string, bool, error) {
+	if !isUUID(id) {
+		return "", false, nil
+	}
+	var hash string
+	err := p.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id=$1 FOR SHARE`, id).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return hash, err == nil, err
 }
 
 // ReplacePassword stores the hash and ends the user's sessions in one
 // transaction: both or neither. A session inserted while it runs is not
 // seen by the DELETE (the row lock an insert's foreign key takes does not
-// conflict with this UPDATE); the login use case covers that by checking
-// the password again after it created its session.
+// conflict with this UPDATE); PasswordHash is what the login that inserted
+// it reads next, and that waits for this transaction.
 func (p Users) ReplacePassword(ctx context.Context, id, hash string) error {
 	if !isUUID(id) {
 		return nil

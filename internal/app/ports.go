@@ -182,25 +182,39 @@ type EventRepository interface {
 // Users persists user accounts. Emails are identified by
 // domain.NormalizeEmail: Create stores the normalized form and refuses a second
 // account for it with ErrEmailTaken; ByEmail looks up case-insensitively.
-// UpdatePassword and Delete of an unknown id are no-ops. Delete removes the
+// Delete of an unknown id is a no-op. Delete removes the
 // user and everything they own in the sibling ports of the same store: events,
 // accounts, import jobs and sessions (PostgreSQL: ON DELETE CASCADE; memory:
 // memory.Store wires the adapters together). porttest.RunUserDeletion checks it.
 //
-// ReplacePassword is what a password CHANGE uses: it stores the hash and, in
-// the same atomic step, ends every session of the user (PostgreSQL: one
-// transaction; memory: again through memory.Store) — a change that failed
-// half-way must not leave the sessions of whoever knew the old password
-// alive beside the new one. porttest.RunPasswordReplacement checks it.
-// UpdatePassword stores a hash and nothing else: for re-hashing the SAME
-// password with stronger parameters on login. Both are no-ops for an unknown
-// id.
+// The password has three operations, and their contracts are what keeps a
+// password change from being undone or outlived:
+//
+//   - ReplacePassword is what a password CHANGE uses: it stores the hash and,
+//     in the same atomic step, ends every session of the user (PostgreSQL: one
+//     transaction; memory: again through memory.Store) — a change that failed
+//     half-way must not leave the sessions of whoever knew the old password
+//     alive beside the new one. porttest.RunPasswordReplacement checks it.
+//   - UpgradeHash is for re-hashing the SAME password with stronger parameters
+//     on login. It stores to only if the user's hash still is from (compare
+//     and swap) and reports whether it did: a login that verified a password
+//     which was replaced meanwhile must not write that old password back. It
+//     ends no session.
+//   - PasswordHash reads the user's current hash and is linearizable with
+//     ReplacePassword: it does not return while a replacement is in flight,
+//     and then returns the new hash. A login reads it AFTER creating its
+//     session: either the replacement had not begun (then it ends that
+//     session), or the login sees the new hash and gives the session up.
+//     ByID makes no such promise.
+//
+// All three are no-ops (false) for an unknown id.
 type Users interface {
 	Create(ctx context.Context, email, passwordHash string) (domain.User, error)
 	ByEmail(ctx context.Context, email string) (domain.User, bool, error)
 	ByID(ctx context.Context, id string) (domain.User, bool, error)
-	UpdatePassword(ctx context.Context, id, passwordHash string) error
 	ReplacePassword(ctx context.Context, id, passwordHash string) error
+	UpgradeHash(ctx context.Context, id, from, to string) (swapped bool, err error)
+	PasswordHash(ctx context.Context, id string) (hash string, ok bool, err error)
 	Delete(ctx context.Context, id string) error
 	// ByIdentity finds the user an external identity (an OIDC provider's id
 	// and its subject claim) is linked to.

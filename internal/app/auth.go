@@ -229,6 +229,11 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // one (verified against a dummy hash), so response timing does not reveal
 // which emails are registered.
 //
+// The password is checked once more after the session exists
+// (passwordStillValid): a login overtaken by a password change fails, and by
+// then has replaced the browser's previous session — which that change ended
+// anyway.
+//
 // A successful login is also when an outdated password hash gets upgraded: the
 // plaintext is at hand, so if the hasher says the stored hash NeedsRehash it is
 // replaced with a current one. That is best effort — a failure is logged and
@@ -273,14 +278,14 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 // is gone, or has another hash that password does not match (a concurrent
 // re-hash of the same password does).
 func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, password string) error {
-	now, ok, err := a.Users.ByID(ctx, u.ID)
+	now, ok, err := a.Users.PasswordHash(ctx, u.ID) // waits for a change in flight
 	if err != nil {
 		return err
 	}
-	if !ok || now.PasswordHash == "" {
+	if !ok || now == "" {
 		return ErrInvalidCredentials
 	}
-	if now.PasswordHash != u.PasswordHash && !a.Hasher.Verify(now.PasswordHash, password) {
+	if now != u.PasswordHash && !a.Hasher.Verify(now, password) {
 		return ErrInvalidCredentials
 	}
 	return nil
@@ -289,8 +294,10 @@ func (a AuthService) passwordStillValid(ctx context.Context, u domain.User, pass
 // replacePassword stores a new password's hash and ends every session of the
 // user: one atomic step in the store (Users.ReplacePassword), so no failure
 // leaves old sessions beside a new password. Sessions are revoked through
-// their own port as well — adapters that are not wired into one store (tests)
-// end them only there, and it costs nothing where they are gone already.
+// their own port as well: adapters that are not wired into one store (tests)
+// end them only there. When that second step fails, the caller gets an error
+// although the password IS changed and the sessions the store knew are gone —
+// the owner logs in with the new password.
 func (a AuthService) replacePassword(ctx context.Context, userID, hash string) error {
 	if err := a.Users.ReplacePassword(ctx, userID, hash); err != nil {
 		return err
@@ -375,11 +382,16 @@ func attemptKey(parts ...string) string {
 // failure that is the old one.
 func (a AuthService) upgradeHash(ctx context.Context, u domain.User, password string) string {
 	hash, err := a.Hasher.Hash(password)
+	swapped := false
 	if err == nil {
-		err = a.Users.UpdatePassword(ctx, u.ID, hash)
+		// Only over the hash that was verified: if the password was changed
+		// since, this must not write the old one back.
+		swapped, err = a.Users.UpgradeHash(ctx, u.ID, u.PasswordHash, hash)
 	}
 	if err != nil {
 		a.log().Warn("password hash upgrade failed; keeping the old hash", "user", u.ID, "err", err)
+	}
+	if err != nil || !swapped {
 		return u.PasswordHash
 	}
 	return hash
