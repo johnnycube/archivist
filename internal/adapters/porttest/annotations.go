@@ -16,7 +16,7 @@ func RunAnnotations(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("an annotation is stored, replaced and removed", func(t *testing.T) { annotationsStored(t, newStore) })
 	t.Run("only the user's own events can be annotated or read", func(t *testing.T) { annotationsScoped(t, newStore) })
 	t.Run("every read narrows to favourites", func(t *testing.T) { annotationsFilter(t, newStore) })
-	t.Run("an annotation comes back with its event after a new import", func(t *testing.T) { annotationsOutliveEvents(t, newStore) })
+	t.Run("an annotation stays with its event and is deleted with it", func(t *testing.T) { annotationsFollowEvents(t, newStore) })
 	t.Run("a deleted user's annotations are gone", func(t *testing.T) { annotationsDeletedWithUser(t, newStore) })
 }
 
@@ -255,37 +255,40 @@ func (f *annotationFixture) kept(t *testing.T, id string) bool {
 	return got[id].Favourite && got[id].Note == "keep"
 }
 
-func annotationsOutliveEvents(t *testing.T, newStore func(t *testing.T) Store) {
+func annotationsFollowEvents(t *testing.T, newStore func(t *testing.T) Store) {
 	f := newAnnotationFixture(t, newStore)
 	job, first := f.importOnce(t, f.main, "", "run-1")
 	ok, err := f.notes.Annotate(ctx, f.alice, first, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
 	must(t, ok, err, "Annotate")
 
 	// The same export again: the event is updated in place and keeps it.
-	if _, again := f.importOnce(t, f.main, job, "run-2"); !f.kept(t, again) {
-		t.Error("the annotation is gone after a second run")
+	if _, again := f.importOnce(t, f.main, job, "run-2"); again != first || !f.kept(t, again) {
+		t.Errorf("after a second run: id %s (was %s), kept %v", again, first, f.kept(t, again))
 	}
-	// The import deleted: nothing to see, nothing in the favourites.
+	// The same external id on another connection is another event.
+	if _, twin := f.importOnce(t, f.alt, "", "run-x"); f.kept(t, twin) {
+		t.Error("the same external id on another connection has the annotation too")
+	}
+	// The import deleted: the annotation is deleted, not hidden — importing
+	// the export again does not bring it back.
 	if _, err := f.s.Events.DeleteByImport(ctx, f.alice, job); err != nil {
 		t.Fatal(err)
-	}
-	if f.kept(t, first) {
-		t.Error("an annotation without its event is returned")
 	}
 	if got, _ := f.favourites(t, app.Query{}); got != "[]" {
 		t.Errorf("favourites after the delete = %s", got)
 	}
-	// Uploaded again, on the same connection: it is back, whatever its id.
-	if _, again := f.importOnce(t, f.main, "", "run-3"); !f.kept(t, again) {
-		t.Errorf("the annotation is not back after importing again (id %s, was %s)", again, first)
+	job, again := f.importOnce(t, f.main, "", "run-3")
+	if f.kept(t, again) || f.kept(t, first) {
+		t.Error("an annotation came back with a new import of a deleted event")
 	}
-	// The same external id on another connection is another event.
-	if _, twin := f.importOnce(t, f.alt, "", "run-4"); f.kept(t, twin) {
-		t.Error("the same external id on another connection has the annotation too")
+	// A run that no longer contains the event sweeps the annotation with it.
+	ok, err = f.notes.Annotate(ctx, f.alice, again, domain.Annotation{Favourite: true, Note: "keep", UpdatedAt: t0})
+	must(t, ok, err, "Annotate")
+	if _, err := f.s.Events.SweepImport(ctx, f.alice, app.ImportRun{JobID: job, RunID: "run-4"}); err != nil {
+		t.Fatal(err)
 	}
-	_, page := f.favourites(t, app.Query{})
-	if len(page.Events) != 1 || page.Events[0].AccountID != f.main {
-		t.Errorf("favourites = %d events; want the one on the first connection", len(page.Events))
+	if got, _ := f.favourites(t, app.Query{}); got != "[]" || f.kept(t, again) {
+		t.Errorf("after the sweep: favourites %s", got)
 	}
 }
 

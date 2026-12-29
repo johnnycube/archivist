@@ -515,6 +515,8 @@
       // The same objects the list holds: show the change on the card too.
       selected = selected;
       items = items;
+      // A star taken away under "Favourites only": the list is another one.
+      if (filters.favourites && selected && !selected.favourite) reload();
     }}
   />
 {/if}

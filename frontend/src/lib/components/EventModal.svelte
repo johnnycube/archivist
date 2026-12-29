@@ -28,23 +28,37 @@
   $: sync(event);
   $: dirty = changed(event, favourite, note);
 
-  // The star saves at once, with the note as it stands in the form.
-  async function save(nextFavourite = favourite) {
-    noteError = noteProblem(note);
-    if (noteError) return;
+  // send(ev, fav, text) saves and puts the answer on ev — the event that was
+  // open when it started, whatever is open when the answer comes.
+  async function send(ev, fav, text) {
     saving = true;
     try {
-      const a = await api.annotate(event.id, nextFavourite, note);
-      applyAnnotation(event, a);
-      favourite = !!a.favourite;
-      note = a.note || '';
-      event = event;
-      dispatch('annotated', event);
+      const a = await api.annotate(ev.id, fav, text);
+      applyAnnotation(ev, a);
+      dispatch('annotated', ev);
+      return a;
     } catch (e) {
-      noteError = e.message;
+      if (shown.id === ev.id) noteError = e.message;
+      return null;
     } finally {
       saving = false;
     }
+  }
+
+  // The star saves at once and leaves the note alone: the saved one stays
+  // saved, what is being typed stays in the form.
+  async function toggleStar() {
+    const ev = event;
+    const a = await send(ev, !favourite, ev.note || '');
+    if (a && shown.id === ev.id) favourite = !!a.favourite;
+  }
+
+  async function saveNote() {
+    noteError = noteProblem(note);
+    if (noteError) return;
+    const ev = event;
+    const a = await send(ev, !!ev.favourite, note);
+    if (a && shown.id === ev.id) note = a.note || '';
   }
 
   $: cat = event?.category || 'other';
@@ -82,7 +96,7 @@
           disabled={saving}
           aria-pressed={favourite}
           title={favourite ? 'Remove from your favourites' : 'Mark as a favourite'}
-          on:click={() => save(!favourite)}
+          on:click={toggleStar}
         >
           {favourite ? '★' : '☆'} Favourite
         </button>
@@ -149,7 +163,7 @@
           bind:value={note}
           placeholder="Only you see this. It is not part of the imported data."></textarea>
         <div class="row" style="gap:8px">
-          <button class="primary" disabled={saving || !dirty} on:click={() => save()}>
+          <button class="primary" disabled={saving || !dirty} on:click={saveNote}>
             Save the note
           </button>
           {#if noteError}<span class="err" style="margin:0">{noteError}</span>{/if}

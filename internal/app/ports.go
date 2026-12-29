@@ -828,9 +828,9 @@ type Mailer interface {
 //
 //   - Annotate stores a for the event with that id and reports false when
 //     the user has no such event. An empty annotation (Annotation.Empty)
-//     removes what was stored. It is keyed by the event's upsert key
-//     (account, source, external id), not by its id: when the event is
-//     deleted and imported again, the annotation is on it again.
+//     removes what was stored. An annotation belongs to its event: an
+//     import that updates the event keeps it, and whatever deletes the
+//     event (DeleteByImport, SweepImport, the user's deletion) deletes it.
 //   - Annotations returns the annotations of those of eventIDs that have
 //     one, by event id; ids that are unknown, malformed or another user's
 //     are left out. The map is never nil.

@@ -480,8 +480,7 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > `user_totp`, `user_recovery_codes` (second factor of the password login,
 > ADR 0021) · 0030 `user_passkeys`, `webauthn_ceremonies` (passkeys, ADR
 > 0022) · 0031 `event_annotations` (a user's favourite mark and note on an
-> event, keyed by the events' upsert key so that it outlives a re-import,
-> ADR 0025).
+> event, deleted with it, ADR 0025).
 
 ```mermaid
 erDiagram

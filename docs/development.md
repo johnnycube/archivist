@@ -154,8 +154,8 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   (`Jobs.ReleaseLegacyMedia`). `Accounts.List` + `Query.Accounts` are the connection filter
   (`GET /api/connections`, `?connection=<account id>`; a non-id is a 400; the event DTO still
   carries no account id; `frontend/src/lib/connections.js`). **Annotations** (ADR 0025): `app.Annotations`
-  (`event_annotations`, 0031, keyed by the events' upsert key, not the event id — they outlive
-  a re-import), implemented by the same store types as `EventRepository`; `TimelineService`
+  (`event_annotations`, 0031, by event id, deleted with the event; an upsert keeps the id and
+  so the annotation), implemented by the same store types as `EventRepository`; `TimelineService`
   attaches them (`StoredEvent.Annotation`), repositories do not; `Query.Favourites`,
   `?favourite=1`, `POST /api/events/{id}/annotation`. Timeline pages are keyset-paginated `(occurred_at desc, id desc)`,
   undated last; cursors are encoded in `app/query.go`, not by the stores.

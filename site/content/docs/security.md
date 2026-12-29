@@ -76,8 +76,8 @@ Archivist is better off in a private network or a VPN than on a public address. 
 
 ## Delete data
 
-Deleting an import or an account removes the events, the stored exports and the media from the database and the file
-store. Two kinds of copies remain until you delete them yourself:
+Deleting an import or an account removes the events, your stars and notes on them, the stored exports and the media from
+the database and the file store. Two kinds of copies remain until you delete them yourself:
 
 - backups
 - the files in `/data/blobs`, if you [moved to an object store](/docs/storage/#remove-the-old-copy). Deletions reach only

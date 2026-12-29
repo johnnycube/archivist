@@ -22,8 +22,8 @@ type Events struct {
 	mu     sync.RWMutex
 	byUser map[string]map[string]domain.StoredEvent
 	runs   map[string]string // event id → the import run that last wrote it
-	// notes are the annotations: user id → annotationKey → annotation.
-	notes map[string]map[string]domain.Annotation
+	// notes are the annotations, by event id.
+	notes map[string]domain.Annotation
 	clock func() time.Time
 }
 
@@ -31,7 +31,7 @@ type Events struct {
 func NewEvents() *Events {
 	return &Events{
 		byUser: map[string]map[string]domain.StoredEvent{}, runs: map[string]string{},
-		notes: map[string]map[string]domain.Annotation{}, clock: time.Now,
+		notes: map[string]domain.Annotation{}, clock: time.Now,
 	}
 }
 
@@ -77,6 +77,7 @@ func (m *Events) SweepImport(_ context.Context, userID string, run app.ImportRun
 		if se.ImportJobID == run.JobID && m.runs[id] != run.RunID {
 			delete(m.byUser[userID], id)
 			delete(m.runs, id)
+			delete(m.notes, id) // an annotation goes with its event
 			deleted++
 		}
 	}
@@ -91,6 +92,7 @@ func (m *Events) DeleteByImport(_ context.Context, userID, importJobID string) (
 		if importJobID != "" && se.ImportJobID == importJobID {
 			delete(m.byUser[userID], id)
 			delete(m.runs, id)
+			delete(m.notes, id) // an annotation goes with its event
 			deleted++
 		}
 	}
@@ -390,9 +392,9 @@ func (m *Events) deleteUser(userID string) {
 	defer m.mu.Unlock()
 	for id := range m.byUser[userID] {
 		delete(m.runs, id)
+		delete(m.notes, id) // an annotation goes with its event
 	}
 	delete(m.byUser, userID)
-	delete(m.notes, userID)
 }
 
 // countAccount is how many events of the user the account holds.

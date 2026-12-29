@@ -182,6 +182,8 @@ func (s TimelineService) Histogram(ctx context.Context, q Query, by HistogramKey
 
 // Event returns a single Event of the user, or ErrNotFound.
 func (s TimelineService) Event(ctx context.Context, userID, id string) (domain.StoredEvent, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
 	ev, ok, err := s.Events.Get(ctx, userID, id)
 	if err == nil && !ok {
 		err = ErrNotFound

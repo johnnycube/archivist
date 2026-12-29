@@ -72,8 +72,9 @@ of an event over the one that is there, so reprocessing an older export last bri
 
 ## Delete an import
 
-**Delete** removes the import, the stored ZIP, its events, and the pictures and videos that came only with it. There is
-no undo.
+**Delete** removes the import, the stored ZIP, its events with the stars and notes you put on them, and the pictures and
+videos that came only with it. There is no undo: uploading the export again brings back the events, not your stars and
+notes.
 
 An event belongs to the import that read it last. So if two exports of an account overlap, deleting the older one leaves
 the shared events in place, and deleting the newer one removes them, although the older export contains them too. Press

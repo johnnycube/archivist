@@ -10,23 +10,25 @@ or commented on. `ARCHITECTURE.md` plans `tags` and `event_tags`; nothing of
 it was built. The first thing people ask of a timeline of their own history
 is "let me find this again" and "let me write down what this was".
 
-Two properties of the data model shape the answer. Events are **imported**:
-a reprocess rewrites them, a completed run sweeps the ones it did not write,
-deleting an import deletes them. And an event's id is assigned by the store,
-while its identity across imports is `(user, account, source, external id)`
-(ADR 0015/0016).
+Events are **imported**: a reprocess rewrites them, a completed run sweeps
+the ones it did not write, deleting an import deletes them. An event's
+identity across imports is `(user, account, source, external id)` (ADR
+0015/0016), and an upsert on it keeps the row and its id.
 
 ## Decision
 
 - **One annotation per event: a favourite mark and a note** (plain text,
   at most 4096 bytes). No tags: they need a vocabulary, a manager and a
   facet, and can be added beside this later.
-- **Stored apart from the event, under the event's upsert key**
-  (`event_annotations`, migration 0031), not under its id and not as columns
-  of `events`. What the user wrote is not imported data and no import
-  touches it: an upsert keeps it, and when an import is deleted and the
-  export uploaded again to the same connection, the annotations are on the
-  events again. A row whose event is gone is invisible, not deleted.
+- **Stored apart from the event, and deleted with it** (`event_annotations`,
+  migration 0031: the event's id as primary key, `ON DELETE CASCADE`). No
+  import writes to it, so importing an export again keeps what the user
+  wrote. Whatever deletes the event deletes the annotation: deleting the
+  import, a reprocess that no longer finds the event, deleting the account.
+- **Considered and dropped: keying by the upsert key**, so that annotations
+  survive "delete the import, upload it again". It leaves a user's notes in
+  the database after they deleted the data the notes were about, with no
+  way to see or remove them. Delete has to mean delete.
 - **A port of its own**, `app.Annotations` (`Annotate`, `Annotations`),
   implemented by the same store types as `EventRepository`, which sees the
   same data as `Query.Favourites`. `TimelineService` attaches annotations to
@@ -41,18 +43,19 @@ while its identity across imports is `(user, account, source, external id)`
 
 ## Consequences
 
+- Deleting an import deletes the stars and notes on its events, and
+  uploading the export again does not bring them back. So does a reprocess
+  for events the export no longer yields. The export (`/api/export/events`)
+  is the way to keep a copy.
+- An event belongs to the import that wrote it last: with two overlapping
+  exports, deleting the newer one removes the shared events and their
+  annotations, although reprocessing the older one brings the events back.
 - The search does not look into notes: `search_vector` is a column of
-  `events` built from imported text. Favourites are found with the filter,
-  notes by eye.
-- An annotation is lost for good only with its connection or its account.
-  One that points at an event that never comes back stays in the table,
-  unseen; there is no clean-up, and a user cannot list such rows.
-- If a provider changes how it derives external ids (ADR 0016 says it must
-  not), annotations stay behind on the old keys.
+  `events` built from imported text.
 - The same export imported under two connection labels is two sets of
   events, annotated separately.
 - Clusters of the collapsed timeline show no mark; their members do once
   opened. A member annotated inside an open cluster shows the change after
   the next load.
-- Annotations are not in the activity log, and `deploy/backup.sh` covers
-  them with the database dump.
+- Annotations are not in the activity log; `deploy/backup.sh` covers them
+  with the database dump.
