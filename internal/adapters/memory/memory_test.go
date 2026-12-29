@@ -99,6 +99,13 @@ func TestAnnotationsContract(t *testing.T) {
 	})
 }
 
+func TestTagsContract(t *testing.T) {
+	porttest.RunTags(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
 func TestPasskeysContract(t *testing.T) {
 	porttest.RunPasskeys(t, func(*testing.T) (app.Passkeys, porttest.Env, func(*testing.T, string)) {
 		s := memory.NewStore(memory.Options{})

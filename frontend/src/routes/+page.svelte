@@ -4,6 +4,7 @@
   import { api } from '#lib/api.js';
   import { knownConnections } from '#lib/connections.js';
   import { threadName, threadParam } from '#lib/threads.js';
+  import { tagsParam } from '#lib/tags.js';
   import { platform } from '#lib/platform.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
@@ -39,6 +40,7 @@
     to: '',
     hideConsumption: false,
     favourites: false,
+    tags: new Set(),
     // The id of an event whose conversation is shown ('' = no such filter).
     thread: ''
   });
@@ -87,6 +89,16 @@
   // connection filter.
   let connections = [];
   let connectionsLoaded = false;
+  // The account's tags, for the sidebar's filter and the dialog's
+  // suggestions. Not known is shown as none; a selected tag stays offered.
+  let tags = [];
+  async function loadTags() {
+    try {
+      tags = (await api.tags()).tags || [];
+    } catch {
+      tags = [];
+    }
+  }
   async function loadConnections() {
     try {
       connections = (await api.connections()).connections || [];
@@ -178,6 +190,7 @@
       to: ISO.test(to) ? to : '',
       hideConsumption: listParam(p.get('hide')).has('consumption'),
       favourites: p.get('favourite') === '1',
+      tags: tagsParam(p.get('tag')),
       thread: threadParam(p.get('thread'))
     };
   }
@@ -193,6 +206,7 @@
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.hideConsumption) p.set('hide', 'consumption');
     if (filters.favourites) p.set('favourite', '1');
+    if (filters.tags.size) p.set('tag', [...filters.tags].join(','));
     if (filters.thread) p.set('thread', filters.thread);
     return p.toString();
   }
@@ -292,6 +306,7 @@
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.favourites) p.set('favourite', '1');
+    if (filters.tags.size) p.set('tag', [...filters.tags].join(','));
     if (filters.thread) p.set('thread', filters.thread);
     return p;
   }
@@ -482,6 +497,7 @@
   // may ask for them.
   async function enter(me) {
     await loadConnections();
+    loadTags();
     correctAddress(); // and start tracking the address bar
     histQS = baseParams().toString();
     user = me;
@@ -496,6 +512,7 @@
     user = null;
     items = [];
     connections = [];
+    tags = [];
     connectionsLoaded = false;
     days = [];
     histQS = '';
@@ -516,6 +533,7 @@
     <Sidebar
       {facets}
       {connections}
+      {tags}
       {filters}
       {archFrom}
       {archTo}
@@ -583,6 +601,7 @@
   <EventModal
     event={selected}
     inThread={!!filters.thread}
+    knownTags={tags}
     on:close={() => (selected = null)}
     on:thread={(e) => showThread(e.detail)}
     on:annotated={(e) => {
@@ -591,6 +610,10 @@
       items = items;
       // A star taken away under "Favourites only": the list is another one.
       if (filters.favourites && !e.detail.favourite) reload();
+      // The counts of the tags, and under a tag filter the list itself.
+      loadTags();
+      const has = e.detail.tags || [];
+      if (filters.tags.size && !has.some((t) => filters.tags.has(t))) reload();
     }}
   />
 {/if}

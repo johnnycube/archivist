@@ -60,7 +60,7 @@ not send the cookie over HTTP.
 | `GET /api/auth/me` | who is logged in |
 | `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
 | `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
-| `GET /api/export/events` | every event of your archive as NDJSON (`application/x-ndjson`), newest first, one event per line in the shape of `GET /api/events`; takes its filters (`source`, `connection`, `category`, `type`, `q`, `favourite`, `thread`, `from`, `to`, `tz`). The last line is `{"export": {"complete": true, "events": n}}`; a download without it was cut off. It is not a snapshot: an import or reprocess that runs at the same time can change what the file holds. One export per account at a time (429 otherwise) |
+| `GET /api/export/events` | every event of your archive as NDJSON (`application/x-ndjson`), newest first, one event per line in the shape of `GET /api/events`; takes its filters (`source`, `connection`, `category`, `type`, `q`, `favourite`, `tag`, `thread`, `from`, `to`, `tz`). The last line is `{"export": {"complete": true, "events": n}}`; a download without it was cut off. It is not a snapshot: an import or reprocess that runs at the same time can change what the file holds. One export per account at a time (429 otherwise) |
 | `GET /api/auth/activity` | the newest 100 entries of your account's activity: `at`, `action` (`signed_up`, `logged_in`, `logged_in_provider`, `password_changed`, `password_reset`, `login_linked`, `login_unlinked`, `logins_unlinked`, `session_revoked`, `other_sessions_revoked`, `two_factor_enabled`, `two_factor_disabled`, `two_factor_reset`, `recovery_code_used`, `recovery_codes_replaced`, `logged_in_passkey`, `passkey_added`, `passkey_removed`, `passkeys_removed`, `passkey_cloned`), `detail` (a provider's id, or the name of a passkey), `ip`, `client` |
 | `POST /api/auth/password-reset/request` | `{"email"}`, mails a link that sets a new password, if an account with a password has that address. `202` in every case; `404` if the server sends no mail, `429` for too many requests |
 | `POST /api/auth/password-reset` | `{"token", "password"}` with the token of the link (`/reset-password#token=…`): sets the password and ends all logins of the account, without logging in. `409` with `code: reset_expired` for a link that does not work any more |
@@ -113,7 +113,8 @@ login answers `200` also when the login was not linked to your account.
 | `GET /api/events` | a page of events, newest first |
 | `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
 | `GET /api/events/{id}` | one event |
-| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}` or both: changes your star or your note on an event. What you leave out stays as it is; `false` and an empty note remove them. The note is text of at most 4096 bytes. Answers what the event has then: `favourite`, `note` and `updated_at`. An event then carries `favourite` and `note` wherever it is read, also in the export |
+| `POST /api/events/{id}/annotation` | `{"favourite"}`, `{"note"}`, `{"tags"}` or several: changes your star, your note or your tags on an event. What you leave out stays as it is; `false`, an empty note and `[]` remove them. The note is text of at most 4096 bytes. `tags` is the whole set the event shall have: at most 20, each 1 to 64 bytes without commas, stored in lower case. Answers what the event has then: `favourite`, `note`, `tags` and `updated_at`. |
+| `GET /api/tags` | your tags with the number of events that carry each: `{"tags": [{"tag", "events"}]}`. An event then carries `favourite` and `note` wherever it is read, also in the export |
 | `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
 | `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
 
@@ -124,6 +125,7 @@ The first two take the same filters:
 | `source`, `category`, `type` | one value, or several separated by commas |
 | `connection` | ids from `GET /api/connections`, separated by commas: only the events of these accounts. Anything that is not an id is a `400`. |
 | `favourite` | `1`: only the events you marked with a star |
+| `tag` | one of your tags, or several separated by commas: the events with any of them. Upper and lower case do not matter. |
 | `thread` | the id of one of your events: only the conversation it is part of (the events of the same account with the same `thread_external_id`). `404` when the event is not yours, does not exist or is part of no conversation; `400` when it is not an id. |
 | `q` | words to find, at most 512 bytes, see [Search](/docs/timeline/#search-for-words) |
 | `from`, `to` | `2023-09-16`, the whole day included, or a time in RFC 3339 |

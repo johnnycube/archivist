@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/{id}/cancel", s.requireUser(s.handleImportCancel))
 	mux.Handle("DELETE /api/imports/{id}", s.requireUser(s.handleImportDelete))
 	mux.Handle("GET /api/connections", s.requireUser(s.handleConnections))
+	mux.Handle("GET /api/tags", s.requireUser(s.handleTags))
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
 	mux.Handle("GET /api/events/{id}", s.requireUser(s.handleEvent))
@@ -829,7 +830,7 @@ func (e errBadParam) Error() string { return e.msg }
 // the query (app.Query.Loc) to the histogram's buckets and the collapse rule.
 func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	p := r.URL.Query()
-	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread"} {
+	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread", "tag"} {
 		if err := checkText(name, p.Get(name), maxParamBytes); err != nil {
 			return app.Query{}, err
 		}
@@ -851,6 +852,14 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 		q.Favourites = true
 	default:
 		return q, errBadParam{"bad favourite: want 1 or 0"}
+	}
+	if tags := csv(p.Get("tag")); len(tags) > 0 {
+		// The same rules as for setting them, so that what was set is found.
+		norm, err := app.NormalizeTags(tags)
+		if err != nil {
+			return q, errBadParam{"bad tag: " + app.ErrBadTags.Error()}
+		}
+		q.Tags = norm
 	}
 	if id := p.Get("thread"); id != "" {
 		if uuid.Validate(id) != nil || len(id) != 36 {

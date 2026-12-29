@@ -2,13 +2,17 @@
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
   import { connectionChoices, connectionName } from '#lib/connections.js';
+  import { tagChoices } from '#lib/tags.js';
 
   export let facets = { sources: [], categories: [], types: [] };
-  export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption, favourites}
+  export let filters; // {sources:Set, connections:Set, categories:Set, types:Set, q, from, to, hideConsumption, favourites, tags:Set, thread}
   // The account's connections ([{id, source, label, events}]); offered as a
   // filter where a source has more than one.
   export let connections = [];
   $: choices = connectionChoices(connections, filters.connections);
+  // The account's tags ([{tag, events}]) as a filter.
+  export let tags = [];
+  $: tagList = tagChoices(tags, filters.tags);
   // Effective archive range: shown (muted) in the date inputs while no explicit
   // date filter is set; editing an input turns it into a real filter.
   export let archFrom = '';
@@ -183,6 +187,30 @@
       </div>
       <div class="hint">
         Accounts of one source, by the label given at import. Counts are of all events.
+      </div>
+    </div>
+  {/if}
+
+  {#if tagList.length}
+    <div class="card">
+      <h3>Tag</h3>
+      <div class="facets">
+        {#each tagList as t (t.tag)}
+          <div
+            class="facet"
+            class:active={filters.tags.has(t.tag)}
+            title={t.tag}
+            on:click={() => toggle('tags', t.tag)}
+            on:keydown={(e) => e.key === 'Enter' && toggle('tags', t.tag)}
+            role="button"
+            tabindex="0"
+          >
+            <span class="v">{t.tag}</span><span class="c">{(t.events || 0).toLocaleString()}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="hint">
+        Your own tags. Several: events with any of them. Counts are of all events.
       </div>
     </div>
   {/if}

@@ -14,7 +14,7 @@ import (
 
 // annotateBoth sets the mark and the note together.
 func annotateBoth(ctx context.Context, a *app.App, userID, eventID string, favourite bool, note string) (domain.Annotation, error) {
-	return a.Timeline.Annotate(ctx, userID, eventID, &favourite, &note)
+	return a.Timeline.Annotate(ctx, userID, eventID, app.AnnotationChange{Favourite: &favourite, Note: &note})
 }
 
 // eventsOnly is an EventRepository that is nothing else.
@@ -98,17 +98,17 @@ func TestAnnotateAndTheReadsThatShowIt(t *testing.T) {
 
 	// Each part alone leaves the other as it is, whatever the caller knew.
 	yes, text := true, "  third "
-	if got, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], &yes, nil); err != nil || !got.Favourite || got.Note != "second" {
+	if got, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], app.AnnotationChange{Favourite: &yes}); err != nil || !got.Favourite || got.Note != "second" {
 		t.Errorf("the mark alone = %+v, %v; want the note kept", got, err)
 	}
-	if got, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], nil, &text); err != nil || !got.Favourite || got.Note != "third" {
+	if got, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], app.AnnotationChange{Note: &text}); err != nil || !got.Favourite || got.Note != "third" {
 		t.Errorf("the note alone = %+v, %v; want the mark kept", got, err)
 	}
-	if _, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], nil, nil); !errors.Is(err, app.ErrNoAnnotationChange) {
+	if _, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], app.AnnotationChange{}); !errors.Is(err, app.ErrNoAnnotationChange) {
 		t.Errorf("no change = %v; want ErrNoAnnotationChange", err)
 	}
 	no, back := false, "second"
-	if _, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], &no, &back); err != nil {
+	if _, err := a.Timeline.Annotate(ctx, u.ID, ids["b"], app.AnnotationChange{Favourite: &no, Note: &back}); err != nil {
 		t.Fatal(err)
 	}
 

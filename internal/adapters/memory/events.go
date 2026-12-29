@@ -138,7 +138,7 @@ func (m *Events) histogram(q app.Query, key func(domain.StoredEvent) string) []a
 	loc := q.Zone()
 	byDay := map[string]map[string]int{}
 	for _, se := range m.byUser[q.UserID] {
-		if se.OccurredAt.IsZero() || !matches(se, q) || (q.Favourites && !m.favourite(se)) {
+		if se.OccurredAt.IsZero() || !matches(se, q) || !m.annotated(se, q) {
 			continue
 		}
 		day := app.LocalDay(se.OccurredAt, loc)
@@ -194,7 +194,7 @@ func (m *Events) Timeline(_ context.Context, q app.Query) (app.Page, error) {
 func (m *Events) filtered(q app.Query) (after []domain.StoredEvent, total int, facets app.Facets, err error) {
 	var matched []domain.StoredEvent
 	for _, se := range m.byUser[q.UserID] {
-		if matches(se, q) && (!q.Favourites || m.favourite(se)) {
+		if matches(se, q) && m.annotated(se, q) {
 			matched = append(matched, se)
 		}
 	}

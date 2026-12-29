@@ -86,7 +86,12 @@ What counts as one conversation is what the source's export says; the same chat 
 Both show on the card in the timeline. **Favourites only** in the sidebar narrows the timeline to the events with a star,
 together with every other filter.
 
-Stars and notes are yours, not part of the imported data, and they belong to their event. Importing a newer export of the
+**Your tags** are labels of your own: type one and press <kbd>Enter</kbd>, click the × to take it off. A tag is up to 64
+bytes, without commas; upper and lower case are the same tag, and an event takes up to 20. The tags you use appear under
+**Tag** in the sidebar with the number of their events; click one to narrow the timeline to it, several to see the
+events with any of them. There is nothing to set up or clean up: a tag exists as long as an event has it.
+
+Stars, notes and tags are yours, not part of the imported data, and they belong to their event. Importing a newer export of the
 same account under the same connection keeps them. They are deleted together with the event: when you [delete its import](/docs/import/#delete-an-import), and when a
 [reprocess](/docs/import/#reprocess-after-an-upgrade) no longer finds the event in the export. Download the
 [export of your events](/docs/api/) first if you want a copy; it contains them. The search does not look into notes.

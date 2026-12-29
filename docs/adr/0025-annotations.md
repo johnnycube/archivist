@@ -18,8 +18,8 @@ identity across imports is `(user, account, source, external id)` (ADR
 ## Decision
 
 - **One annotation per event: a favourite mark and a note** (plain text,
-  at most 4096 bytes). No tags: they need a vocabulary, a manager and a
-  facet, and can be added beside this later.
+  at most 4096 bytes). No tags here: they came beside this later
+  (ADR 0027).
 - **Stored apart from the event, and deleted with it** (`event_annotations`,
   migration 0031: the event's id as primary key, `ON DELETE CASCADE`). No
   import writes to it, so importing an export again keeps what the user

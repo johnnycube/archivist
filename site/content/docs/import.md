@@ -65,7 +65,7 @@ and [Spotify](/docs/sources/spotify/#good-to-know) have the details.
 
 **Reprocess** reads the stored ZIP again with the importers of the running version. Use it after an upgrade that
 improved an importer. Events the new version no longer produces are removed at the end, and the report counts them as
-superseded. Your stars and notes stay on every event the run still produces; those on a superseded event are
+superseded. Your stars, notes and tags stay on every event the run still produces; those on a superseded event are
 removed with it.
 
 If you have several exports of one account, reprocess them from the oldest to the newest. Each run writes its own version
@@ -73,9 +73,9 @@ of an event over the one that is there, so reprocessing an older export last bri
 
 ## Delete an import
 
-**Delete** removes the import, the stored ZIP, its events with the stars and notes you put on them, and the pictures and
-videos that came only with it. There is no undo: uploading the export again brings back the events, not your stars and
-notes.
+**Delete** removes the import, the stored ZIP, its events with the stars, notes and tags you put on them, and the pictures and
+videos that came only with it. There is no undo: uploading the export again brings back the events, not your stars, notes and
+tags.
 
 An event belongs to the import that read it last. So if two exports of an account overlap, deleting the older one leaves
 the shared events in place, and deleting the newer one removes them, although the older export contains them too. Press

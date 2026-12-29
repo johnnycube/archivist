@@ -262,11 +262,12 @@ POST   /api/imports/{id}/cancel                cancel a queued or running import
 DELETE /api/imports/{id}                       delete import, events, archive        (auth)
 
 GET    /api/connections                        the accounts at the sources you imported, with ids (auth)
-GET    /api/events?source=&connection=&category=&type=&q=&favourite=1&thread=&from=&to=&tz=&limit=&cursor= (auth)
+GET    /api/events?source=&connection=&category=&type=&q=&favourite=1&tag=&thread=&from=&to=&tz=&limit=&cursor= (auth)
        &collapse=1[&collapse_gap=30m]         items: events + cluster summaries      (auth)
 GET    /api/events/histogram?<same filters>[&by=source|category]                     (auth)
 GET    /api/events/{id}                                                              (auth)
-POST   /api/events/{id}/annotation             {favourite?, note?}: your star, note   (auth)
+POST   /api/events/{id}/annotation             {favourite?, note?, tags?}: star, note, tags (auth)
+GET    /api/tags                               your tags with event counts            (auth)
 GET    /api/events/{id}/media/{idx}            stream an attachment                  (auth)
 
 GET    /healthz   /readyz   /metrics           liveness, readiness, Prometheus

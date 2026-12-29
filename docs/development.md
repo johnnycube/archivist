@@ -157,7 +157,11 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   `?thread=<event id>` on every read that takes filters; `TimelineService.inThread` looks the event
   up as the caller's and sets `Query.Thread` (`app.ThreadKey`; stores read only that, never
   `Query.ThreadOf`); no event / not yours / no thread is `ErrNotFound` → 404 with one body, a
-  non-id a 400; index 0032; UI: `lib/threads.js`, no collapsing while shown. **Annotations** (ADR 0025): `app.Annotations`
+  non-id a 400; index 0032; UI: `lib/threads.js`, no collapsing while shown. **Tags** (ADR 0027): the third part of an
+  annotation (`event_annotations.tags text[]`, 0033); `app.NormalizeTags` is the one definition
+  (lower case, 1–64 bytes, no comma, ≤ 20 per event, a bad set is refused whole);
+  `AnnotationChange.Tags` replaces the set; `Annotations.Tags` / `GET /api/tags` counts them;
+  `Query.Tags` (`?tag=a,b`, any of); UI: `lib/tags.js`. **Annotations** (ADR 0025): `app.Annotations`
   (`event_annotations`, 0031, by event id, deleted with the event; an upsert keeps the id and
   so the annotation), implemented by the same store types as `EventRepository`; `TimelineService`
   attaches them (`StoredEvent.Annotation`), repositories do not; `Query.Favourites`,

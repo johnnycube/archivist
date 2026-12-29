@@ -54,6 +54,11 @@
     </div>
     {#if event.title}<div class="title">{event.title}</div>{/if}
     {#if event.note}<div class="note" title="Your note">✎ {event.note}</div>{/if}
+    {#if event.tags?.length}
+      <div class="tags" title="Your tags">
+        {#each event.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
+      </div>
+    {/if}
     {#if event.body}<div class="body">{event.body}</div>{/if}
     {#if tgt}
       <div class="tgt">
@@ -99,6 +104,21 @@
 </div>
 
 <style>
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+  }
+  .tag {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
   .star {
     color: #f5c451;
     font-size: 14px;

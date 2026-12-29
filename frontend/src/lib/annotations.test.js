@@ -43,5 +43,11 @@ describe('applyAnnotation', () => {
     });
     expect(applyAnnotation(ev, { favourite: false, note: '' })).toEqual({ id: '1' });
     expect(applyAnnotation({ id: '2', note: 'x' }, null)).toEqual({ id: '2' });
+    expect(applyAnnotation({ id: '3' }, { tags: ['a', 'b'] })).toEqual({
+      id: '3',
+      tags: ['a', 'b']
+    });
+    expect(applyAnnotation({ id: '3', tags: ['a'] }, { tags: [] })).toEqual({ id: '3' });
+    expect(applyAnnotation({ id: '3', tags: ['a'] }, { tags: 'a' })).toEqual({ id: '3' });
   });
 });
