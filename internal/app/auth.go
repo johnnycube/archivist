@@ -232,7 +232,8 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 // The password is checked once more after the session exists
 // (passwordStillValid): a login overtaken by a password change fails, and by
 // then has replaced the browser's previous session — which that change ended
-// anyway.
+// anyway. (If the check itself fails, a store error, the login fails and the
+// previous session is gone too: the person logs in again.)
 //
 // A successful login is also when an outdated password hash gets upgraded: the
 // plaintext is at hand, so if the hasher says the stored hash NeedsRehash it is
@@ -483,7 +484,18 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if err != nil {
 		return "", err
 	}
-	if err := a.replacePassword(ctx, userID, hash); err != nil {
+	// Only over the password the confirmation was checked against (for an
+	// account without one: over none). If it was replaced meanwhile — the
+	// operator's reset, the owner's change elsewhere — whoever confirmed
+	// with the old one does not get to replace the newer.
+	replaced, err := a.Users.ReplacePasswordFrom(ctx, userID, u.PasswordHash, hash)
+	if err != nil {
+		return "", err
+	}
+	if !replaced {
+		return "", ErrInvalidCredentials
+	}
+	if err := a.Sessions.RevokeUser(ctx, userID); err != nil { // see replacePassword
 		return "", err
 	}
 	// The change was confirmed a moment ago, and the account has a password

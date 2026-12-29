@@ -99,19 +99,29 @@ func (m *Users) PasswordHash(_ context.Context, id string) (string, bool, error)
 // ReplacePassword stores the hash and, in a Store, ends the user's sessions
 // before anybody else sees the new hash (see app.Users).
 func (m *Users) ReplacePassword(_ context.Context, id, hash string) error {
+	m.replacePassword(id, nil, hash)
+	return nil
+}
+
+// ReplacePasswordFrom is ReplacePassword if the hash still is from.
+func (m *Users) ReplacePasswordFrom(_ context.Context, id, from, to string) (bool, error) {
+	return m.replacePassword(id, &from, to), nil
+}
+
+func (m *Users) replacePassword(id string, from *string, to string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.byID[id]
-	if !ok {
-		return nil
+	if !ok || from != nil && u.PasswordHash != *from {
+		return false
 	}
-	u.PasswordHash = hash
+	u.PasswordHash = to
 	m.byID[id] = u
 	m.byEmail[u.Email] = u
 	for _, f := range m.onPassword {
 		f(id)
 	}
-	return nil
+	return true
 }
 
 // Delete removes the user and, in a Store, everything they own — the

@@ -583,7 +583,8 @@ func RunUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 
 // RunPasswordReplacement checks Users.ReplacePassword against a store's
 // sibling Sessions: the new hash is stored and every session of that user
-// — and of nobody else — is gone; UpdatePassword ends none.
+// — and of nobody else — is gone; UpgradeHash ends none. ReplacePasswordFrom
+// does the same, if the hash is the expected one.
 func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
 	s := factory(t)
 	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
@@ -615,9 +616,37 @@ func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
 	}
 	wantLive(t, s, map[string]bool{"me-1": false, "me-2": false, "other-1": true})
 
-	// The account is usable again at once, and unknown ids are no-ops.
+	// The account is usable again at once.
 	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
 		t.Fatal(err)
+	}
+	// A change confirmed against a hash that is no longer the user's does
+	// nothing; against the current one it is a replacement.
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "rehashed", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom a replaced hash = %v,%v; want false,nil", ok, err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, otherHash, "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom another user's hash = %v,%v; want false,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after refused ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "replaced", "changed"); !ok || err != nil {
+		t.Fatalf("ReplacePasswordFrom the current hash = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "changed" {
+		t.Errorf("hash after ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": false, "other-1": true})
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+	// Unknown ids are no-ops.
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if ok, err := s.Users.ReplacePasswordFrom(ctx, id, "", "x"); ok || err != nil {
+			t.Errorf("ReplacePasswordFrom(%q) = %v,%v; want false,nil", id, ok, err)
+		}
 	}
 	for _, id := range []string{unknownID, malformedID, ""} {
 		if err := s.Users.ReplacePassword(ctx, id, "x"); err != nil {

@@ -81,22 +81,49 @@ func (p Users) PasswordHash(ctx context.Context, id string) (string, bool, error
 // seen by the DELETE (the row lock an insert's foreign key takes does not
 // conflict with this UPDATE); PasswordHash is what the login that inserted
 // it reads next, and that waits for this transaction.
+//
+// The UPDATE comes first, and inside the transaction: its row lock is what
+// PasswordHash waits for. DELETE first, or no transaction, reopens the race.
 func (p Users) ReplacePassword(ctx context.Context, id, hash string) error {
+	_, err := p.replacePassword(ctx, id, nil, hash)
+	return err
+}
+
+// ReplacePasswordFrom is ReplacePassword if the hash still is from.
+func (p Users) ReplacePasswordFrom(ctx context.Context, id, from, to string) (bool, error) {
+	return p.replacePassword(ctx, id, &from, to)
+}
+
+func (p Users) replacePassword(ctx context.Context, id string, from *string, to string) (bool, error) {
 	if !isUUID(id) {
-		return nil
+		return false, nil
 	}
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }() // no-op after Commit
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, id, hash); err != nil {
-		return err
+	// from NULL = whatever the hash is.
+	res, err := tx.ExecContext(ctx,
+		`UPDATE users SET password_hash=$2 WHERE id=$1 AND ($3::text IS NULL OR password_hash=$3)`,
+		id, to, sql.NullString{String: deref(from), Valid: from != nil})
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, id); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // Delete removes the user; accounts, events, jobs, and sessions cascade via

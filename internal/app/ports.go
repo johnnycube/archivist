@@ -195,6 +195,11 @@ type EventRepository interface {
 //     transaction; memory: again through memory.Store) — a change that failed
 //     half-way must not leave the sessions of whoever knew the old password
 //     alive beside the new one. porttest.RunPasswordReplacement checks it.
+//     It is unconditional: the operator's reset. ReplacePasswordFrom is the
+//     same step for a change its owner confirmed, done only if the user's
+//     hash still is from — the one the confirmation was checked against —
+//     and reporting whether it was: a change confirmed with a password that
+//     was replaced meanwhile must not replace the newer one.
 //   - UpgradeHash is for re-hashing the SAME password with stronger parameters
 //     on login. It stores to only if the user's hash still is from (compare
 //     and swap) and reports whether it did: a login that verified a password
@@ -213,6 +218,7 @@ type Users interface {
 	ByEmail(ctx context.Context, email string) (domain.User, bool, error)
 	ByID(ctx context.Context, id string) (domain.User, bool, error)
 	ReplacePassword(ctx context.Context, id, passwordHash string) error
+	ReplacePasswordFrom(ctx context.Context, id, from, to string) (replaced bool, err error)
 	UpgradeHash(ctx context.Context, id, from, to string) (swapped bool, err error)
 	PasswordHash(ctx context.Context, id string) (hash string, ok bool, err error)
 	Delete(ctx context.Context, id string) error

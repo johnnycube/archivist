@@ -181,3 +181,31 @@ func TestHashUpgradeDoesNotUndoAPasswordChange(t *testing.T) {
 		t.Errorf("the new password afterwards = %v", err)
 	}
 }
+
+// A change confirmed with the old password while the operator resets it must
+// not replace the operator's: whoever knew the old password gets nothing.
+func TestPasswordChangeConfirmedWithAReplacedPasswordIsRefused(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	hasher := &changingHasher{}
+	a := app.New(app.Deps{Users: store.Users, Sessions: store.Sessions, Hasher: hasher, Attempts: store.Attempts})
+	me, intruder, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasher.during = func() { // while the old password is being verified
+		if err := a.Admin.ResetPassword(ctx, "me@example.com", "the-operators-choice-1"); err != nil {
+			t.Error(err)
+		}
+	}
+	token, err := a.Auth.ChangePassword(ctx, me.ID, app.Confirmation{Password: "password123", SessionToken: intruder}, "the-intruders-choice-1")
+	if !errors.Is(err, app.ErrInvalidCredentials) || token != "" {
+		t.Errorf("ChangePassword overtaken by a reset = %q, %v; want ErrInvalidCredentials", token, err)
+	}
+	if hash, _, _ := store.Users.PasswordHash(ctx, me.ID); hash != "H:the-operators-choice-1" {
+		t.Errorf("hash = %q; want the operator's password in force", hash)
+	}
+	if _, live, _ := a.Auth.Authenticate(ctx, intruder); live {
+		t.Error("the session from before the reset is alive")
+	}
+}
