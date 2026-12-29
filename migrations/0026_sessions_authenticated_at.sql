@@ -1,0 +1,11 @@
+-- +goose Up
+-- (Migration-runner annotation. No Down section: migrations are forward-only.
+-- The runner wraps this file in a transaction.)
+--
+-- When the holder of a session last proved who they are: the moment of a
+-- password login, or the time an identity provider reports for its own login
+-- (the ID token's auth_time). An account without a password confirms sensitive
+-- changes by this being recent (ADR 0019). NULL = unknown, which confirms
+-- nothing: that is what the sessions that exist right now get, so their
+-- holders log in once more before such a change. Nobody is logged out.
+ALTER TABLE sessions ADD COLUMN authenticated_at timestamptz;

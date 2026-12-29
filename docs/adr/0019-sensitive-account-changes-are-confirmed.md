@@ -24,18 +24,35 @@ password or delete the archive.
   `AuthService.reauthenticate` is the one check.
 - An account with a password confirms with the password, under the existing
   re-authentication throttle (10 wrong passwords per account in 15 minutes).
-- An account without a password confirms by having logged in within
-  `app.ReauthWindow` (10 minutes). Every login starts a new session, so the
-  session's creation time (`Sessions.StartedAt`) is when its holder last
-  proved who they are. An older session gets `ErrReauthRequired` (HTTP 403,
-  `"code": "reauth_required"`); the person logs in through the provider
-  again and repeats the change. A stolen session cookie cannot do that.
+- An account without a password confirms by having authenticated at its
+  provider within `app.ReauthWindow` (10 minutes). A session records when
+  its holder proved who they are (`sessions.authenticated_at`, migration
+  0026, `Sessions.AuthenticatedAt`): the moment of a password login, or for
+  a provider login the ID token's `auth_time` — not the time of the login
+  here, because a provider with a session of its own lets a person through
+  without asking. Older or unknown gets `ErrReauthRequired` (HTTP 403,
+  `"code": "reauth_required"`).
+- The person then logs in again through
+  `GET /api/auth/oidc/{id}/start?fresh=1`, which sends `max_age=0` (OpenID
+  Connect Core 3.1.2.1): the provider must authenticate them now and must
+  report `auth_time`. A reported `auth_time` is believed whatever was asked
+  for; one up to a minute ahead of the server's clock counts as now, one
+  further ahead as unknown (`app.oidcAuthTime`).
+- A provider that reports no `auth_time` at all cannot be checked. For a
+  login that asked for a fresh one, the time of the login counts; for any
+  other login, nothing does.
 - `GET /api/auth/logins` lists every identity of the account with provider,
   subject, the email the provider reported and the date, including those at
   providers that are no longer configured.
 - `POST /api/auth/logins/unlink` removes one. Every session of the account
   is revoked with it, because whoever logged in through that identity may
-  hold one; the caller gets a fresh session.
+  hold one; the caller gets a fresh session, which keeps the old one's
+  authentication time. The call is idempotent: a login that is not (or no
+  longer) the account's is answered like a removal, sessions are revoked
+  all the same, so a call that failed between the removal and the
+  revocation is completed by repeating it. A provider login that looked up
+  an identity just before its removal re-checks it after creating its
+  session and revokes that session if the identity is gone.
 - An account keeps a way in: `Users.UnlinkIdentity` refuses
   (`ErrLastLogin`, HTTP 409) to remove the last identity at a configured
   provider from an account without a password. The check and the removal are
@@ -46,9 +63,17 @@ password or delete the archive.
 ## Consequences
 
 - A session alone no longer adds a login, and on an account without a
-  password it no longer sets a password or deletes the archive.
+  password it no longer sets a password or deletes the archive. This holds
+  against a stolen session cookie with every provider. Against somebody at
+  an unlocked browser it holds with providers that honour `max_age` and
+  report `auth_time` (Keycloak, Authentik and other complete
+  implementations); with one that does neither, the provider's own session
+  decides, as it does for the login itself.
 - People who log in only through a provider are asked to log in again before
-  such a change when their login is older than 10 minutes.
+  such a change when their authentication there is older than 10 minutes.
+- Sessions that exist at the upgrade have no authentication time. Accounts
+  with a password do not notice; the others log in again before their next
+  sensitive change. Nobody is logged out.
 - The link request carries the password in its body; API clients that sent
   an empty `POST /api/auth/oidc/{id}/link` now get a 400.
 - Removing a login signs the account out everywhere else, as a password

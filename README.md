@@ -217,13 +217,15 @@ GET    /api/auth/logins                        the account's linked logins      
 POST   /api/auth/logins/unlink {provider,subject,password}
                                                remove one, revoke other sessions     (auth)
 GET    /api/auth/oidc                          configured identity providers
-GET    /api/auth/oidc/{id}/start               log in through a provider (browser navigation)
+GET    /api/auth/oidc/{id}/start[?fresh=1]     log in through a provider (browser navigation;
+                                               fresh=1 asks it to authenticate anew)
 POST   /api/auth/oidc/{id}/link {password}     link a provider to this account → {url}  (auth)
 
 The password confirms a new password, the deletion, and linking or removing a
-login. An account without a password (made through a provider) confirms by a
-login no older than 10 minutes instead; otherwise the answer is 403 with
-"code": "reauth_required"
+login. An account without a password (made through a provider) confirms by
+having authenticated at the provider within the last 10 minutes instead (the
+ID token's auth_time; log in again through start?fresh=1); otherwise the
+answer is 403 with "code": "reauth_required"
 ([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)).
 
 GET    /api/sources                            sources + their event types

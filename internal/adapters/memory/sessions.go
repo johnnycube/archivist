@@ -22,7 +22,7 @@ type Sessions struct {
 
 type session struct {
 	userID   string
-	started  time.Time
+	authAt   time.Time
 	expires  time.Time
 	lastSeen time.Time
 }
@@ -46,10 +46,12 @@ func (s *Sessions) live(sess session, now time.Time) bool {
 }
 
 func (s *Sessions) Create(ctx context.Context, tokenHash, userID string, now time.Time) error {
-	return s.CreateReplacing(ctx, tokenHash, userID, "", now)
+	return s.CreateReplacing(ctx, tokenHash, userID, "", now, now)
 }
 
-func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previousHash string, now time.Time) error {
+// CreateReplacing creates the session and revokes previousHash if it is the
+// same user's, in one step (see app.Sessions).
+func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for h, sess := range s.m { // opportunistic expiry sweep
@@ -60,7 +62,7 @@ func (s *Sessions) CreateReplacing(_ context.Context, tokenHash, userID, previou
 	if prev, ok := s.m[previousHash]; ok && prev.userID == userID {
 		delete(s.m, previousHash)
 	}
-	s.m[tokenHash] = session{userID: userID, started: now, expires: now.Add(s.ttl), lastSeen: now}
+	s.m[tokenHash] = session{userID: userID, authAt: authAt, expires: now.Add(s.ttl), lastSeen: now}
 	return nil
 }
 
@@ -78,15 +80,16 @@ func (s *Sessions) Lookup(_ context.Context, tokenHash string, now time.Time) (s
 	return sess.userID, true, nil
 }
 
-// StartedAt reports a live session's owner and creation time (see app.Sessions).
-func (s *Sessions) StartedAt(_ context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+// AuthenticatedAt reports a live session's owner and when its holder proved
+// who they are (see app.Sessions).
+func (s *Sessions) AuthenticatedAt(_ context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.m[tokenHash]
 	if !ok || !s.live(sess, now) {
 		return "", time.Time{}, false, nil
 	}
-	return sess.userID, sess.started, true, nil
+	return sess.userID, sess.authAt, true, nil
 }
 
 func (s *Sessions) Revoke(_ context.Context, tokenHash string) error {

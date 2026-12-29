@@ -3,6 +3,7 @@ package rest_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,9 +19,11 @@ import (
 type fakeIDP struct {
 	nonce, verifier string
 	claims          app.OIDCClaims
+	fresh           bool // what the last AuthCodeURL was asked
 }
 
-func (f *fakeIDP) AuthCodeURL(state, nonce, verifier, redirectURL string) string {
+func (f *fakeIDP) AuthCodeURL(state, nonce, verifier, redirectURL string, fresh bool) string {
+	f.fresh = fresh
 	f.nonce, f.verifier = nonce, verifier
 	return "https://idp.example/auth?" + url.Values{"state": {state}, "redirect_uri": {redirectURL}}.Encode()
 }
@@ -369,9 +372,6 @@ func TestLinkedLoginsAreListedAndRemoved(t *testing.T) {
 			t.Errorf("unlink with body %s = %d; want 403", body, rec.Code)
 		}
 	}
-	if rec := request(h, "POST", unlink, `{"provider":"idp","subject":"nope","password":"password123"}`, nil, session); rec.Code != http.StatusNotFound {
-		t.Errorf("unlink of an unknown login = %d; want 404", rec.Code)
-	}
 	if len(logins(t, h, session).Logins) != 1 || !signedIn(h, viaProvider) {
 		t.Fatal("a refused unlink changed something")
 	}
@@ -409,11 +409,23 @@ func TestLinkedLoginsOfAnotherAccountAreOutOfReach(t *testing.T) {
 	if got := logins(t, h, me); len(got.Logins) != 0 {
 		t.Errorf("another account's logins are listed: %+v", got)
 	}
-	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1","password":"password123"}`, nil, me); rec.Code != http.StatusNotFound {
-		t.Errorf("unlinking another account's login = %d; want 404", rec.Code)
+	// Unlinking is idempotent and tells nothing: a login of another account
+	// and one that does not exist are answered alike, and neither is touched.
+	for _, subject := range []string{"s1", "no-such-login"} {
+		rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"`+subject+`","password":"password123"}`, nil, me)
+		fresh := cookieNamed(rec, rest.CookieName)
+		if rec.Code != http.StatusOK || fresh == nil || !signedIn(h, fresh) || signedIn(h, me) {
+			t.Fatalf("unlinking %q, not mine = %d %s; want 200 and a replaced session", subject, rec.Code, rec.Body.String())
+		}
+		me = fresh
 	}
 	if got := logins(t, h, owner); len(got.Logins) != 1 || !signedIn(h, owner) {
-		t.Errorf("the owner's login was touched: %+v", got)
+		t.Errorf("the owner's login or session was touched: %+v", got)
+	}
+	// The owner still logs in through it.
+	attempt, state = startLogin(t, h)
+	if rec := callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()); rec.Header().Get("Location") != "/" {
+		t.Errorf("the owner's provider login afterwards = %q; want /", rec.Header().Get("Location"))
 	}
 }
 
@@ -425,44 +437,70 @@ func TestPasswordlessAccountConfirmsWithARecentLogin(t *testing.T) {
 	deps.OIDC = []app.OIDCProviderConfig{{ID: "idp", Name: "Example IdP", Provider: idp, AutoSignup: true}}
 	h := rest.New(app.New(deps), false).Handler()
 
-	login := func() *http.Cookie {
+	// login goes through path (the start URL); the provider reports that the
+	// person authenticated there at authTime.
+	login := func(path string, authTime time.Time) *http.Cookie {
 		t.Helper()
-		attempt, state := startLogin(t, h)
-		c := cookieNamed(callback(h, attempt, url.Values{"state": {state}, "code": {"good"}}.Encode()), rest.CookieName)
+		idp.claims.AuthTime = authTime
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), "GET", path, nil))
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		attempt := cookieNamed(rec, "archivist_oidc")
+		if rec.Code != http.StatusFound || err != nil || attempt == nil {
+			t.Fatalf("start %s = %d %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+		c := cookieNamed(callback(h, attempt, url.Values{"state": {loc.Query().Get("state")}, "code": {"good"}}.Encode()), rest.CookieName)
 		if c == nil {
 			t.Fatal("no session after the provider login")
 		}
 		return c
 	}
-	session := login()
-	now = now.Add(app.ReauthWindow + time.Second)
-
-	// The session is still good for reading, but too old to confirm anything.
-	if !signedIn(h, session) {
-		t.Fatal("the session ended")
-	}
-	for name, call := range map[string]struct{ path, body string }{
+	changes := map[string]struct{ path, body string }{
 		"set a password": {"/api/auth/password", `{"current":"","new":"a-first-password"}`},
 		"delete":         {"/api/auth/delete", `{"password":""}`},
 		"link":           {"/api/auth/oidc/idp/link", `{"password":""}`},
 		"unlink":         {"/api/auth/logins/unlink", `{"provider":"idp","subject":"s1","password":""}`},
-	} {
-		rec := request(h, "POST", call.path, call.body, nil, session)
-		var body struct{ Code string }
-		if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Code != "reauth_required" {
-			t.Errorf("%s with an old login = %d %s; want 403 reauth_required", name, rec.Code, rec.Body.String())
+	}
+	client := 0
+	refused := func(when string, session *http.Cookie) {
+		t.Helper()
+		for name, call := range changes {
+			client++ // another client address each time: the per-IP limit is not the subject
+			rec := request(h, "POST", call.path, call.body, map[string]string{"RemoteAddr": fmt.Sprintf("198.51.100.%d:1", client)}, session)
+			var body struct{ Code string }
+			if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Code != "reauth_required" {
+				t.Errorf("%s, %s = %d %s; want 403 reauth_required", when, name, rec.Code, rec.Body.String())
+			}
+		}
+		if !signedIn(h, session) || len(logins(t, h, session).Logins) != 1 {
+			t.Fatalf("%s: a refused change had an effect", when)
 		}
 	}
-	if !signedIn(h, session) || len(logins(t, h, session).Logins) != 1 {
-		t.Fatal("a refused change had an effect")
-	}
 
-	// Logging in again is the confirmation. The only login cannot be removed…
-	session = login()
+	const start = "/api/auth/oidc/idp/start"
+	// The provider's own session let the person through: it authenticated
+	// them an hour ago. A new session here proves nothing.
+	session := login(start, now.Add(-time.Hour))
+	if idp.fresh {
+		t.Error("an ordinary login asked the provider for a fresh one")
+	}
+	refused("after a silent provider login", session)
+
+	// "Log in again": the page sends the browser to ?fresh=1, the provider
+	// is asked to authenticate anew and says when it did.
+	session = login(start+"?fresh=1", now)
+	if !idp.fresh {
+		t.Fatal("?fresh=1 did not ask the provider for a fresh login")
+	}
+	// The only login cannot be removed…
 	if rec := request(h, "POST", "/api/auth/logins/unlink", `{"provider":"idp","subject":"s1"}`, nil, session); rec.Code != http.StatusConflict {
 		t.Errorf("unlinking the only login = %d; want 409", rec.Code)
 	}
-	// …until there is a password.
+	// …and the confirmation lasts 10 minutes, not as long as the session.
+	now = now.Add(app.ReauthWindow + time.Second)
+	refused("after the window", session)
+
+	session = login(start+"?fresh=1", now)
 	rec := request(h, "POST", "/api/auth/password", `{"new":"a-first-password"}`, nil, session)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("setting the first password after a fresh login = %d: %s", rec.Code, rec.Body.String())

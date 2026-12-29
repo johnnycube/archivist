@@ -49,54 +49,63 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 		}
 	})
 
-	t.Run("StartedAt is when the session was created, while it is live", func(t *testing.T) {
+	t.Run("AuthenticatedAt is the authAt the session was created with, while it is live", func(t *testing.T) {
 		s, env := newStore(t, ttl, 30*time.Minute)
 		alice, bob := env.NewUser(t), env.NewUser(t)
 		if err := s.Create(ctx, "hash-alice", alice, t0); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreateReplacing(ctx, "hash-bob", bob, "", t0.Add(time.Minute)); err != nil {
+		// bob proved who he is an hour before this session began.
+		bobAuth := t0.Add(-time.Hour)
+		if err := s.CreateReplacing(ctx, "hash-bob", bob, "", t0.Add(time.Minute), bobAuth); err != nil {
 			t.Fatal(err)
 		}
-		uid, started, ok, err := s.StartedAt(ctx, "hash-alice", t0.Add(10*time.Minute))
+		// Unknown stays unknown: the zero time, not the creation time.
+		if err := s.CreateReplacing(ctx, "hash-unknown", alice, "", t0, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if uid, at, ok, err := s.AuthenticatedAt(ctx, "hash-unknown", t0); err != nil || !ok || uid != alice || !at.IsZero() {
+			t.Errorf("AuthenticatedAt(unknown authAt) = %q,%v,%v,%v; want %q, the zero time, true, nil", uid, at, ok, err, alice)
+		}
+		uid, started, ok, err := s.AuthenticatedAt(ctx, "hash-alice", t0.Add(10*time.Minute))
 		if err != nil || !ok || uid != alice || !started.Equal(t0) {
-			t.Errorf("StartedAt(alice's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, alice, t0)
+			t.Errorf("AuthenticatedAt(alice's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, alice, t0)
 		}
-		uid, started, ok, err = s.StartedAt(ctx, "hash-bob", t0.Add(10*time.Minute))
-		if err != nil || !ok || uid != bob || !started.Equal(t0.Add(time.Minute)) {
-			t.Errorf("StartedAt(bob's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, bob, t0.Add(time.Minute))
+		uid, started, ok, err = s.AuthenticatedAt(ctx, "hash-bob", t0.Add(10*time.Minute))
+		if err != nil || !ok || uid != bob || !started.Equal(bobAuth) {
+			t.Errorf("AuthenticatedAt(bob's) = %q,%v,%v,%v; want %q,%v,true,nil", uid, started, ok, err, bob, bobAuth)
 		}
-		// Use does not move the start.
+		// Use does not move it.
 		if _, ok := lookup(t, s, "hash-alice", t0.Add(20*time.Minute)); !ok {
 			t.Fatal("alice's session ended early")
 		}
-		if _, started, ok, _ := s.StartedAt(ctx, "hash-alice", t0.Add(21*time.Minute)); !ok || !started.Equal(t0) {
-			t.Errorf("StartedAt after use = %v,%v; want %v,true", started, ok, t0)
+		if _, started, ok, _ := s.AuthenticatedAt(ctx, "hash-alice", t0.Add(21*time.Minute)); !ok || !started.Equal(t0) {
+			t.Errorf("AuthenticatedAt after use = %v,%v; want %v,true", started, ok, t0)
 		}
-		// StartedAt is not use: bob's session, never looked up, idles out.
-		if _, _, ok, _ := s.StartedAt(ctx, "hash-bob", t0.Add(25*time.Minute)); !ok {
+		// AuthenticatedAt is not use: bob's session, never looked up, idles out.
+		if _, _, ok, _ := s.AuthenticatedAt(ctx, "hash-bob", t0.Add(25*time.Minute)); !ok {
 			t.Fatal("bob's session ended before its idle timeout")
 		}
-		if _, _, ok, err := s.StartedAt(ctx, "hash-bob", t0.Add(32*time.Minute)); ok || err != nil {
-			t.Errorf("StartedAt of an idle session = %v,%v; want false,nil", ok, err)
+		if _, _, ok, err := s.AuthenticatedAt(ctx, "hash-bob", t0.Add(32*time.Minute)); ok || err != nil {
+			t.Errorf("AuthenticatedAt of an idle session = %v,%v; want false,nil", ok, err)
 		}
 		if _, ok := lookup(t, s, "hash-bob", t0.Add(32*time.Minute)); ok {
-			t.Error("StartedAt kept an idle session alive")
+			t.Error("AuthenticatedAt kept an idle session alive")
 		}
-		// Dead for Lookup, dead for StartedAt.
+		// Dead for Lookup, dead for AuthenticatedAt.
 		for _, hash := range []string{"hash-nobody", ""} {
-			if _, _, ok, err := s.StartedAt(ctx, hash, t0); ok || err != nil {
-				t.Errorf("StartedAt(%q) = %v,%v; want false,nil", hash, ok, err)
+			if _, _, ok, err := s.AuthenticatedAt(ctx, hash, t0); ok || err != nil {
+				t.Errorf("AuthenticatedAt(%q) = %v,%v; want false,nil", hash, ok, err)
 			}
 		}
-		if _, _, ok, err := s.StartedAt(ctx, "hash-alice", t0.Add(ttl)); ok || err != nil {
-			t.Errorf("StartedAt of an expired session = %v,%v; want false,nil", ok, err)
+		if _, _, ok, err := s.AuthenticatedAt(ctx, "hash-alice", t0.Add(ttl)); ok || err != nil {
+			t.Errorf("AuthenticatedAt of an expired session = %v,%v; want false,nil", ok, err)
 		}
 		if err := s.Revoke(ctx, "hash-alice"); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, ok, _ := s.StartedAt(ctx, "hash-alice", t0.Add(22*time.Minute)); ok {
-			t.Error("StartedAt of a revoked session reported it live")
+		if _, _, ok, _ := s.AuthenticatedAt(ctx, "hash-alice", t0.Add(22*time.Minute)); ok {
+			t.Error("AuthenticatedAt of a revoked session reported it live")
 		}
 	})
 
@@ -259,7 +268,7 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 		_ = s.Create(ctx, "alice-old", alice, t0)
 		_ = s.Create(ctx, "alice-other-device", alice, t0)
 		_ = s.Create(ctx, "bob-1", bob, t0)
-		if err := s.CreateReplacing(ctx, "alice-new", alice, "alice-old", t0); err != nil {
+		if err := s.CreateReplacing(ctx, "alice-new", alice, "alice-old", t0, t0); err != nil {
 			t.Fatal(err)
 		}
 		for hash, want := range map[string]bool{"alice-new": true, "alice-old": false, "alice-other-device": true, "bob-1": true} {
@@ -271,7 +280,7 @@ func RunSessions(t *testing.T, newStore func(t *testing.T, ttl, idle time.Durati
 		// or empty hash an error.
 		for _, previous := range []string{"bob-1", "never-existed", ""} {
 			hash := "alice-after-" + previous
-			if err := s.CreateReplacing(ctx, hash, alice, previous, t0); err != nil {
+			if err := s.CreateReplacing(ctx, hash, alice, previous, t0, t0); err != nil {
 				t.Fatalf("CreateReplacing(previous %q): %v", previous, err)
 			}
 			if uid, ok := lookup(t, s, hash, t0); !ok || uid != alice {

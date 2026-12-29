@@ -47,8 +47,9 @@ it. Blocking somebody there is not enough to lock them out here, see
 [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).
 
 Changing the password, deleting the account, and linking or removing a login of an identity provider ask for the
-password. An account that has none, because it was made through a provider, needs a login from the last 10 minutes
-instead, so an open session alone does none of these.
+password. An account that has none, because it was made through a provider, must have authenticated at the provider
+during the last 10 minutes instead, so a stolen session alone does none of these
+([what that depends on](/docs/oidc/#confirming-changes-without-a-password)).
 
 ## Uploaded exports
 

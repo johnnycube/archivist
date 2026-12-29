@@ -42,12 +42,12 @@ func (s *Sessions) idleCutoff(now time.Time) time.Time {
 }
 
 func (s *Sessions) Create(ctx context.Context, tokenHash, userID string, now time.Time) error {
-	return s.CreateReplacing(ctx, tokenHash, userID, "", now)
+	return s.CreateReplacing(ctx, tokenHash, userID, "", now, now)
 }
 
 // CreateReplacing inserts the session and revokes the previous one — if it is
 // the same user's — in a single statement, hence atomically.
-func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error {
+func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error {
 	// Opportunistic sweep keeps the table from accumulating dead rows.
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= $1 OR last_seen_at <= $2`,
 		now.UTC(), s.idleCutoff(now))
@@ -55,8 +55,9 @@ func (s *Sessions) CreateReplacing(ctx context.Context, tokenHash, userID, previ
 WITH revoked AS (
   DELETE FROM sessions WHERE token_hash = $5 AND user_id = $2 AND token_hash <> $1
 )
-INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES ($1, $2, $3, $4, $3)`,
-		tokenHash, userID, now.UTC(), now.Add(s.ttl).UTC(), previousHash)
+INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, authenticated_at) VALUES ($1, $2, $3, $4, $3, $6)`,
+		tokenHash, userID, now.UTC(), now.Add(s.ttl).UTC(), previousHash,
+		sql.NullTime{Time: authAt.UTC(), Valid: !authAt.IsZero()})
 	return err
 }
 
@@ -88,22 +89,23 @@ func (s *Sessions) Lookup(ctx context.Context, tokenHash string, now time.Time) 
 	return userID, true, nil
 }
 
-// StartedAt reads the session's creation time under Lookup's liveness rule.
-func (s *Sessions) StartedAt(ctx context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
+// AuthenticatedAt reads authenticated_at (NULL = unknown = the zero time)
+// under Lookup's liveness rule.
+func (s *Sessions) AuthenticatedAt(ctx context.Context, tokenHash string, now time.Time) (string, time.Time, bool, error) {
 	var (
-		userID  string
-		started time.Time
+		userID string
+		authAt sql.NullTime
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT user_id, created_at FROM sessions WHERE token_hash=$1 AND expires_at > $2 AND last_seen_at > $3`,
-		tokenHash, now.UTC(), s.idleCutoff(now)).Scan(&userID, &started)
+		`SELECT user_id, authenticated_at FROM sessions WHERE token_hash=$1 AND expires_at > $2 AND last_seen_at > $3`,
+		tokenHash, now.UTC(), s.idleCutoff(now)).Scan(&userID, &authAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", time.Time{}, false, nil
 	}
 	if err != nil {
 		return "", time.Time{}, false, err
 	}
-	return userID, started, true, nil
+	return userID, authAt.Time, true, nil // the zero time when NULL
 }
 
 func (s *Sessions) Revoke(ctx context.Context, tokenHash string) error {

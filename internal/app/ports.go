@@ -260,17 +260,19 @@ type PasswordHasher interface {
 // CreateReplacing is Create plus, in the same atomic step, the revocation of
 // previousHash — but only if that session belongs to userID. A previous hash
 // that is empty, unknown or somebody else's is left alone. It is what a login
-// from a browser that already holds a session uses.
+// from a browser that already holds a session uses. authAt is when the
+// session's holder proved who they are (a password just checked: now; a
+// provider login: the time the provider reports for it); the zero time means
+// unknown. Create is CreateReplacing with no previous session and authAt = now.
 //
-// StartedAt is when a live session was created (the now its Create was given)
-// and whose it is; ok is false exactly when Lookup's would be. Every login
-// creates a session, so this is when its holder last proved who they are. It
-// does not count as use.
+// AuthenticatedAt returns a live session's owner and its authAt (zero when
+// unknown); ok is false exactly when Lookup's would be. It does not count as
+// use.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
-	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error
+	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error
 	Lookup(ctx context.Context, tokenHash string, now time.Time) (userID string, ok bool, err error)
-	StartedAt(ctx context.Context, tokenHash string, now time.Time) (userID string, started time.Time, ok bool, err error)
+	AuthenticatedAt(ctx context.Context, tokenHash string, now time.Time) (userID string, authAt time.Time, ok bool, err error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeUser(ctx context.Context, userID string) error
 }

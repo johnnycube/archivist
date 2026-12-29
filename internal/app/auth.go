@@ -136,11 +136,14 @@ const ReauthWindow = 10 * time.Minute
 //
 //   - An account with a password confirms with Password.
 //   - An account without one (it logs in through an identity provider only)
-//     has no secret to ask for: it confirms by having logged in within
-//     ReauthWindow. SessionToken is the request's session; its age is the
-//     proof, because every login starts a new session. An older one is
-//     ErrReauthRequired — the person logs in through the provider again,
-//     which a thief of the session cookie cannot do.
+//     has no secret to ask for: it confirms by having logged in at the
+//     provider within ReauthWindow. SessionToken is the request's session,
+//     which records when its holder proved who they are
+//     (Sessions.AuthenticatedAt, see oidcAuthTime). Older or unknown is
+//     ErrReauthRequired — the person logs in through the provider again
+//     (OIDCStart with fresh), which a thief of the session cookie cannot
+//     do, and which a provider that honours the request does not do
+//     silently for someone at an unlocked browser either.
 type Confirmation struct {
 	Password     string
 	SessionToken string
@@ -217,7 +220,7 @@ func (a AuthService) SignUp(ctx context.Context, email, password string) (domain
 	if err != nil {
 		return domain.User{}, "", err
 	}
-	token, err := a.startSession(ctx, u.ID, "")
+	token, err := a.startSession(ctx, u.ID, "", clockOrNow(a.Clock))
 	return u, token, err
 }
 
@@ -252,7 +255,7 @@ func (a AuthService) logIn(ctx context.Context, email, password, previousToken s
 	if a.Hasher.NeedsRehash(u.PasswordHash) {
 		u.PasswordHash = a.upgradeHash(ctx, u, password)
 	}
-	token, err := a.startSession(ctx, u.ID, previousToken)
+	token, err := a.startSession(ctx, u.ID, previousToken, clockOrNow(a.Clock))
 	return u, token, err
 }
 
@@ -368,14 +371,15 @@ func hashSessionToken(token string) string {
 
 // startSession creates a session for the user and returns its token, which
 // exists in the clear only in this return value. previousToken ("" = none) is
-// the session it replaces, see logIn.
-func (a AuthService) startSession(ctx context.Context, userID, previousToken string) (string, error) {
+// the session it replaces, see logIn. authAt is when the user proved who
+// they are (zero = unknown), see Sessions.
+func (a AuthService) startSession(ctx context.Context, userID, previousToken string, authAt time.Time) (string, error) {
 	token := newSessionToken()
 	previous := ""
 	if previousToken != "" {
 		previous = hashSessionToken(previousToken)
 	}
-	if err := a.Sessions.CreateReplacing(ctx, hashSessionToken(token), userID, previous, clockOrNow(a.Clock)); err != nil {
+	if err := a.Sessions.CreateReplacing(ctx, hashSessionToken(token), userID, previous, clockOrNow(a.Clock), authAt); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -434,7 +438,9 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
 		return "", err
 	}
-	return a.startSession(ctx, userID, "")
+	// The change was confirmed a moment ago, and the account has a password
+	// from here on: this session's holder is authenticated as of now.
+	return a.startSession(ctx, userID, "", clockOrNow(a.Clock))
 }
 
 // DeleteAccount confirms the request (Confirmation), then removes the user and ALL their
@@ -512,22 +518,29 @@ func (a AuthService) reauthenticate(ctx context.Context, u domain.User, c Confir
 }
 
 // recentLogin reports (nil) that sessionToken is a live session of userID's
-// that started within ReauthWindow, ErrReauthRequired otherwise — also for a
-// missing, unknown or foreign token, and for a session from the future (a
+// whose holder proved who they are within ReauthWindow, ErrReauthRequired
+// otherwise — also for a missing, unknown or foreign token, for a session
+// that does not know when (the zero time), and for a time in the future (a
 // clock that was set back proves nothing).
 func (a AuthService) recentLogin(ctx context.Context, userID, sessionToken string) error {
+	_, err := a.sessionAuthTime(ctx, userID, sessionToken)
+	return err
+}
+
+// sessionAuthTime is recentLogin returning the time it found recent.
+func (a AuthService) sessionAuthTime(ctx context.Context, userID, sessionToken string) (time.Time, error) {
 	if sessionToken == "" {
-		return ErrReauthRequired
+		return time.Time{}, ErrReauthRequired
 	}
 	now := clockOrNow(a.Clock)
-	owner, started, ok, err := a.Sessions.StartedAt(ctx, hashSessionToken(sessionToken), now)
+	owner, authAt, ok, err := a.Sessions.AuthenticatedAt(ctx, hashSessionToken(sessionToken), now)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if !ok || owner != userID || started.After(now) || now.Sub(started) > ReauthWindow {
-		return ErrReauthRequired
+	if !ok || owner != userID || authAt.IsZero() || authAt.After(now) || now.Sub(authAt) > ReauthWindow {
+		return time.Time{}, ErrReauthRequired
 	}
-	return nil
+	return authAt, nil
 }
 
 // deleteUser is DeleteAccount after the password check: steps 1–4 above.

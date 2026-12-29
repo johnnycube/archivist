@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/domain"
 )
@@ -28,16 +29,24 @@ type OIDCClaims struct {
 	// person. Only a verified email may attach a login to an existing account.
 	EmailVerified bool
 	Name          string
+	// AuthTime is when the person authenticated at the provider (the ID
+	// token's auth_time), which may be long before this login: a provider
+	// with a session of its own logs people in without asking again. Zero
+	// when the provider does not say.
+	AuthTime time.Time
 }
 
 // OIDCProvider is the driven port to one OpenID Connect provider.
 type OIDCProvider interface {
 	// AuthCodeURL is where the browser is sent to log in. state comes back as
 	// a query parameter and nonce inside the ID token; verifier is the PKCE
-	// secret whose challenge goes into the URL.
-	AuthCodeURL(state, nonce, verifier, redirectURL string) string
+	// secret whose challenge goes into the URL. fresh asks the provider to
+	// authenticate the person now instead of relying on its own session
+	// (max_age=0), and to report when it did (auth_time).
+	AuthCodeURL(state, nonce, verifier, redirectURL string, fresh bool) string
 	// Exchange redeems the authorization code, verifies the ID token
 	// (signature, audience, expiry, nonce) and returns its claims.
+	// OIDCClaims.AuthTime is taken from the verified token only.
 	Exchange(ctx context.Context, code, verifier, nonce, redirectURL string) (OIDCClaims, error)
 }
 
@@ -73,6 +82,11 @@ type OIDCState struct {
 	State    string
 	Nonce    string
 	Verifier string
+	// Fresh records that the attempt asked the provider to authenticate the
+	// person anew (OIDCStart with fresh). It only decides what a login
+	// WITHOUT an auth_time claim counts as (oidcAuthTime); a reported
+	// auth_time is believed whatever this says.
+	Fresh bool
 	// LinkUserID is set when the attempt attaches the provider to the
 	// signed-in user (OIDCStartLink) instead of logging in. The transport
 	// keeps it in an unsigned cookie, so it is only ever COMPARED with the
@@ -126,14 +140,49 @@ func (a AuthService) oidcProvider(id string) (OIDCProviderConfig, bool) {
 // OIDCStart begins a login with provider id: the URL to send the browser to,
 // and the attempt's secrets, which the transport must hand back unchanged to
 // OIDCFinish. redirectURL is this server's callback as the transport derives
-// it; a configured RedirectURL wins over it.
-func (a AuthService) OIDCStart(id, redirectURL string) (string, OIDCState, error) {
+// it; a configured RedirectURL wins over it. fresh asks the provider to
+// authenticate the person anew: the login that confirms a sensitive change
+// of an account without a password (Confirmation).
+func (a AuthService) OIDCStart(id, redirectURL string, fresh bool) (string, OIDCState, error) {
 	p, ok := a.oidcProvider(id)
 	if !ok {
 		return "", OIDCState{}, ErrOIDCUnknownProvider
 	}
-	st := OIDCState{Provider: id, State: newSessionToken(), Nonce: newSessionToken(), Verifier: newSessionToken()}
-	return p.Provider.AuthCodeURL(st.State, st.Nonce, st.Verifier, p.redirect(redirectURL)), st, nil
+	st := OIDCState{Provider: id, State: newSessionToken(), Nonce: newSessionToken(), Verifier: newSessionToken(), Fresh: fresh}
+	return p.Provider.AuthCodeURL(st.State, st.Nonce, st.Verifier, p.redirect(redirectURL), fresh), st, nil
+}
+
+// oidcClockSkew is how far ahead of this server's clock a provider's
+// auth_time may be and still count as "now".
+const oidcClockSkew = time.Minute
+
+// oidcAuthTime is when a provider login proved who the person is — what the
+// new session records (Sessions) and Confirmation later asks about.
+//
+//   - The provider reports it (auth_time): that time, whether or not the
+//     attempt asked for a fresh login. A provider that kept its own session
+//     reports an old one, and the login then confirms nothing — which is the
+//     point: somebody at an unlocked browser gets through the provider
+//     without typing anything.
+//   - It reports a time ahead of this server's clock: now within
+//     oidcClockSkew, unknown beyond it.
+//   - It reports none. For an attempt that asked for a fresh login, now: the
+//     provider was asked to authenticate the person and gives no way to
+//     check that it did, so its own session decides (the documented limit
+//     for providers without auth_time). For any other login, unknown.
+func oidcAuthTime(st OIDCState, c OIDCClaims, now time.Time) time.Time {
+	switch at := c.AuthTime; {
+	case at.IsZero() && st.Fresh:
+		return now
+	case at.IsZero():
+		return time.Time{}
+	case at.After(now.Add(oidcClockSkew)):
+		return time.Time{}
+	case at.After(now):
+		return now
+	default:
+		return at
+	}
 }
 
 // OIDCStartLink begins attaching provider id to the signed-in user userID;
@@ -160,7 +209,7 @@ func (a AuthService) OIDCStartLink(ctx context.Context, id, userID string, confi
 	if err := a.reauthenticate(ctx, u, confirm); err != nil {
 		return "", OIDCState{}, err
 	}
-	authURL, st, err := a.OIDCStart(id, redirectURL)
+	authURL, st, err := a.OIDCStart(id, redirectURL, false)
 	st.LinkUserID = userID
 	return authURL, st, err
 }
@@ -182,8 +231,24 @@ func (a AuthService) OIDCFinish(ctx context.Context, st OIDCState, state, code, 
 	if err != nil {
 		return domain.User{}, "", err
 	}
-	token, err := a.startSession(ctx, u.ID, previousToken)
-	return u, token, err
+	token, err := a.startSession(ctx, u.ID, previousToken, oidcAuthTime(st, claims, clockOrNow(a.Clock)))
+	if err != nil {
+		return domain.User{}, "", err
+	}
+	// The identity may have been removed between its lookup and the session
+	// (UnlinkLogin revokes the user's sessions right after the removal, and
+	// this one may have come a moment later): a login through an identity
+	// that is no longer the user's must not leave a session behind.
+	if still, ok, err := a.Users.ByIdentity(ctx, p.ID, claims.Subject); err != nil || !ok || still.ID != u.ID {
+		if rerr := a.Sessions.Revoke(ctx, hashSessionToken(token)); rerr != nil {
+			return domain.User{}, "", rerr
+		}
+		if err != nil {
+			return domain.User{}, "", err
+		}
+		return domain.User{}, "", ErrOIDCState
+	}
+	return u, token, nil
 }
 
 // OIDCFinishLink completes an attempt OIDCStartLink began: the asserted
@@ -259,13 +324,20 @@ func (a AuthService) LinkedLogins(ctx context.Context, userID string) ([]LinkedL
 }
 
 // UnlinkLogin removes the external login (provider, subject) from the user,
-// confirmed like every sensitive change (Confirmation). ErrNotFound when it
-// is not one of the user's; ErrLastLogin when it is the only way left to log
-// in (no password, no other login at a configured provider).
+// confirmed like every sensitive change (Confirmation). ErrLastLogin when it
+// is the only way left to log in (no password, no other login at a
+// configured provider).
 //
 // Whoever logged in through the removed login may still hold a session, so
 // every session of the user is revoked; the returned token is a fresh one
 // for the caller, as after a password change.
+//
+// It is idempotent: what holds afterwards is that (provider, subject) does
+// not open this account and that no older session exists. A login that is
+// not (or no longer) the user's is therefore no error — the sessions are
+// revoked all the same, so a call that removed the login but failed before
+// revoking is completed by repeating it. Nothing of another user's is
+// touched, and the answer does not tell whether the login existed.
 func (a AuthService) UnlinkLogin(ctx context.Context, userID string, confirm Confirmation, provider, subject string) (string, error) {
 	u, ok, err := a.Users.ByID(ctx, userID)
 	if err != nil {
@@ -277,17 +349,22 @@ func (a AuthService) UnlinkLogin(ctx context.Context, userID string, confirm Con
 	if err := a.reauthenticate(ctx, u, confirm); err != nil {
 		return "", err
 	}
-	removed, err := a.Users.UnlinkIdentity(ctx, userID, provider, subject, a.oidcProviderIDs())
-	if err != nil {
-		return "", err
+	// What the caller's new session records: a password was checked just
+	// now; without one, the login that confirmed this call — the session is
+	// replaced, the login is not repeated, so the window does not start over.
+	authAt := clockOrNow(a.Clock)
+	if u.PasswordHash == "" {
+		if authAt, err = a.sessionAuthTime(ctx, u.ID, confirm.SessionToken); err != nil {
+			return "", err
+		}
 	}
-	if !removed {
-		return "", ErrNotFound
+	if _, err := a.Users.UnlinkIdentity(ctx, userID, provider, subject, a.oidcProviderIDs()); err != nil {
+		return "", err
 	}
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
 		return "", err
 	}
-	return a.startSession(ctx, userID, "")
+	return a.startSession(ctx, userID, "", authAt)
 }
 
 func (a AuthService) oidcProviderIDs() []string {

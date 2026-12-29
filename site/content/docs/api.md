@@ -64,13 +64,14 @@ not send the cookie over HTTP.
 | `POST /api/auth/logins/unlink` | `{"provider", "subject", "password"}`, removes one of them and ends the other logins |
 | `GET /api/auth/options` | whether sign-up is open, and the identity providers; no login needed |
 | `GET /api/auth/oidc` | the identity providers; no login needed |
-| `GET /api/auth/oidc/{id}/start` | starts a login there, meant for the browser |
+| `GET /api/auth/oidc/{id}/start` | starts a login there, meant for the browser; `?fresh=1` asks the provider to authenticate you again |
 | `GET /api/auth/oidc/{id}/callback` | where the provider sends the browser back; not for scripts |
 | `POST /api/auth/oidc/{id}/link` | `{"password"}`, returns the `url` that links the provider to your account |
 
 Changing the password, deleting the account, and linking or removing a login need the account's password. An account
-without a password must have logged in during the last 10 minutes instead. If the login is older, the answer is `403`
-with `"code": "reauth_required"`: log in through the provider again and repeat the request.
+without a password must have authenticated at its provider during the last 10 minutes instead. If that is longer ago,
+the answer is `403` with `"code": "reauth_required"`: log in through `start?fresh=1` and repeat the request. Removing a
+login answers `200` also when the login was not linked to your account.
 
 ## Imports
 

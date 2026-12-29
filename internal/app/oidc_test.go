@@ -9,6 +9,7 @@ import (
 	"github.com/johnnycube/archivist/internal/adapters/crypto"
 	"github.com/johnnycube/archivist/internal/adapters/memory"
 	"github.com/johnnycube/archivist/internal/app"
+	"github.com/johnnycube/archivist/internal/domain"
 )
 
 // fakeIDP is an app.OIDCProvider that hands out fixed claims and records what
@@ -16,10 +17,12 @@ import (
 type fakeIDP struct {
 	claims   app.OIDCClaims
 	err      error
+	fresh    bool // what the last AuthCodeURL was asked
 	exchange struct{ code, verifier, nonce, redirect string }
 }
 
-func (f *fakeIDP) AuthCodeURL(state, nonce, verifier, redirectURL string) string {
+func (f *fakeIDP) AuthCodeURL(state, nonce, verifier, redirectURL string, fresh bool) string {
+	f.fresh = fresh
 	return "https://idp.example/auth?state=" + state + "&nonce=" + nonce + "&v=" + verifier + "&r=" + redirectURL
 }
 
@@ -40,7 +43,7 @@ func newOIDCApp(t *testing.T, idp *fakeIDP, cfg app.OIDCProviderConfig) (*app.Ap
 // start runs OIDCStart and returns the state the browser would carry.
 func start(t *testing.T, a *app.App) app.OIDCState {
 	t.Helper()
-	u, st, err := a.Auth.OIDCStart("idp", "https://app.example/cb")
+	u, st, err := a.Auth.OIDCStart("idp", "https://app.example/cb", false)
 	if err != nil || u == "" || st.State == "" || st.Nonce == "" || st.Verifier == "" {
 		t.Fatalf("OIDCStart = %q, %+v, %v", u, st, err)
 	}
@@ -48,7 +51,8 @@ func start(t *testing.T, a *app.App) app.OIDCState {
 }
 
 func TestOIDCFirstLoginCreatesAccountAndSession(t *testing.T) {
-	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "New@Example.com", EmailVerified: true}}
+	// The provider says the person authenticated just now.
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "New@Example.com", EmailVerified: true, AuthTime: time.Now().Add(-time.Second)}}
 	a, store := newOIDCApp(t, idp, app.OIDCProviderConfig{AutoSignup: true, LinkByEmail: true})
 	st := start(t, a)
 	u, token, err := a.Auth.OIDCFinish(context.Background(), st, st.State, "code-1", "https://app.example/cb", "")
@@ -246,7 +250,7 @@ func TestOIDCRefusals(t *testing.T) {
 	if _, _, err := a.Auth.OIDCFinish(ctx, app.OIDCState{Provider: "idp"}, "", "c", "r", ""); !errors.Is(err, app.ErrOIDCState) {
 		t.Errorf("empty state = %v; want ErrOIDCState", err)
 	}
-	if _, _, err := a.Auth.OIDCStart("nope", "r"); !errors.Is(err, app.ErrOIDCUnknownProvider) {
+	if _, _, err := a.Auth.OIDCStart("nope", "r", false); !errors.Is(err, app.ErrOIDCUnknownProvider) {
 		t.Errorf("unknown provider = %v", err)
 	}
 	idp.err = errors.New("invalid_grant")
@@ -265,7 +269,7 @@ func TestOIDCRefusals(t *testing.T) {
 func TestOIDCConfiguredRedirectWinsAndProvidersAreListed(t *testing.T) {
 	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@example.com", EmailVerified: true}}
 	a, _ := newOIDCApp(t, idp, app.OIDCProviderConfig{AutoSignup: true, RedirectURL: "https://public.example/api/auth/oidc/idp/callback"})
-	u, st, err := a.Auth.OIDCStart("idp", "http://internal/cb")
+	u, st, err := a.Auth.OIDCStart("idp", "http://internal/cb", false)
 	if err != nil || !contains(u, "r=https://public.example/api/auth/oidc/idp/callback") {
 		t.Errorf("auth url = %q, %v; want the configured redirect", u, err)
 	}
@@ -336,22 +340,28 @@ func TestLinkingALoginNeedsThePassword(t *testing.T) {
 	}
 }
 
-// providerLogin logs in through the fake provider and returns the session.
-func providerLogin(t *testing.T, a *app.App) (userID, token string) {
+// providerLogin logs in through the fake provider, which reports authTime as
+// the moment the person authenticated there (zero = it reports none), and
+// returns the session. fresh is OIDCStart's.
+func providerLogin(t *testing.T, a *app.App, idp *fakeIDP, authTime time.Time, fresh bool) (userID, token string) {
 	t.Helper()
-	st := start(t, a)
-	u, token, err := a.Auth.OIDCFinish(context.Background(), st, st.State, "code", "https://app.example/cb", "")
+	idp.claims.AuthTime = authTime
+	u, st, err := a.Auth.OIDCStart("idp", "https://app.example/cb", fresh)
+	if err != nil || u == "" || idp.fresh != fresh || st.Fresh != fresh {
+		t.Fatalf("OIDCStart(fresh=%v) = %q, %+v, %v (provider asked fresh=%v)", fresh, u, st, err, idp.fresh)
+	}
+	user, token, err := a.Auth.OIDCFinish(context.Background(), st, st.State, "code", "https://app.example/cb", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return u.ID, token
+	return user.ID, token
 }
 
 func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 	ctx := context.Background()
 	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "sso@example.com", EmailVerified: true}}
 	a, store, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{AutoSignup: true})
-	uid, token := providerLogin(t, a)
+	uid, token := providerLogin(t, a, idp, clock.Now(), false)
 	_, otherToken, err := a.Auth.SignUp(ctx, "other@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
@@ -380,6 +390,12 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 				t.Errorf("%s, %s = %v; want ErrReauthRequired", when, name, err)
 			}
 		}
+		if u, ok, _ := store.Users.ByID(ctx, uid); !ok || u.PasswordHash != "" {
+			t.Fatalf("%s: a refused change had an effect: %+v, %v", when, u, ok)
+		}
+		if ids, _ := store.Users.Identities(ctx, uid); len(ids) != 1 {
+			t.Fatalf("%s: a refused change touched the logins: %+v", when, ids)
+		}
 	}
 	// What does not prove a recent login of THIS account: no session, a
 	// made-up one, somebody else's (fresh) one, and any password at all.
@@ -398,12 +414,38 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 	if _, ok, _ := a.Auth.Authenticate(ctx, token); !ok {
 		t.Error("the session itself must outlive the window")
 	}
-	if u, ok, _ := store.Users.ByID(ctx, uid); !ok || u.PasswordHash != "" {
-		t.Fatalf("a refused change had an effect: %+v, %v", u, ok)
+
+	// A new session is not a new login: what counts is when the PROVIDER
+	// authenticated the person. Its own session lets them through silently…
+	longAgo := clock.Now().Add(-time.Hour)
+	_, token = providerLogin(t, a, idp, longAgo, false)
+	refused("after a silent provider login", app.Confirmation{SessionToken: token})
+	// …also when a fresh login was asked for and the provider ignored that.
+	_, token = providerLogin(t, a, idp, longAgo, true)
+	refused("after a provider that ignored max_age", app.Confirmation{SessionToken: token})
+	// A provider that does not say when confirms nothing on an ordinary login,
+	_, token = providerLogin(t, a, idp, time.Time{}, false)
+	refused("after a login without auth_time", app.Confirmation{SessionToken: token})
+	// and a time from the future (beyond clock skew) is not believed.
+	_, token = providerLogin(t, a, idp, clock.Now().Add(5*time.Minute), true)
+	refused("after a login from the future", app.Confirmation{SessionToken: token})
+
+	// A provider clock slightly ahead counts as now, not as the future.
+	_, token = providerLogin(t, a, idp, clock.Now().Add(30*time.Second), false)
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, app.Confirmation{SessionToken: token}, "r"); err != nil {
+		t.Errorf("auth_time 30 s ahead = %v; want it confirmed", err)
+	}
+	clock.Advance(app.ReauthWindow + time.Second)
+	refused("the window after a skewed login", app.Confirmation{SessionToken: token})
+
+	// A provider without auth_time, asked for a fresh login: taken at its word.
+	_, token = providerLogin(t, a, idp, time.Time{}, true)
+	if _, _, err := a.Auth.OIDCStartLink(ctx, "idp", uid, app.Confirmation{SessionToken: token}, "r"); err != nil {
+		t.Errorf("fresh login without auth_time = %v; want it confirmed", err)
 	}
 
-	// A new login confirms; the account's only login still cannot be removed.
-	_, token = providerLogin(t, a)
+	// A fresh login confirms; the account's only login still cannot be removed.
+	_, token = providerLogin(t, a, idp, clock.Now(), true)
 	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrLastLogin) {
 		t.Errorf("unlinking the only login = %v; want ErrLastLogin", err)
 	}
@@ -414,16 +456,41 @@ func TestPasswordlessAccountConfirmsByARecentLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first password after a fresh login: %v", err)
 	}
-	// With a password, the session's age confirms nothing any more.
+	// With a password, the login's age confirms nothing any more.
 	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
 		t.Errorf("fresh session without the password = %v; want ErrInvalidCredentials", err)
+	}
+}
+
+// Removing a login replaces the session; that must not start the window over.
+func TestUnlinkLoginDoesNotRenewTheConfirmationWindow(t *testing.T) {
+	ctx := context.Background()
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "sso@example.com", EmailVerified: true}}
+	a, store, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{AutoSignup: true})
+	uid, token := providerLogin(t, a, idp, clock.Now(), true)
+	for _, sub := range []string{"s2", "s3"} {
+		if err := store.Users.LinkIdentity(ctx, uid, "idp", sub, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.Advance(6 * time.Minute)
+	token, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(6 * time.Minute) // 12 minutes after the login, 6 after the unlink
+	if _, err := a.Auth.UnlinkLogin(ctx, uid, app.Confirmation{SessionToken: token}, "idp", "s3"); !errors.Is(err, app.ErrReauthRequired) {
+		t.Errorf("12 minutes after the login = %v; want ErrReauthRequired", err)
+	}
+	if ids, _ := store.Users.Identities(ctx, uid); len(ids) != 2 {
+		t.Errorf("identities = %+v; want s1 and s3", ids)
 	}
 }
 
 func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 	ctx := context.Background()
 	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@idp.example", EmailVerified: true}}
-	a, store, _ := newOIDCClockApp(t, idp, app.OIDCProviderConfig{})
+	a, store, clock := newOIDCClockApp(t, idp, app.OIDCProviderConfig{})
 	me, token, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
@@ -433,10 +500,7 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirm := app.Confirmation{Password: "password123"}
-	st, err := func() (app.OIDCState, error) {
-		_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, confirm, "r")
-		return st, err
-	}()
+	_, st, err := a.Auth.OIDCStartLink(ctx, "idp", me.ID, confirm, "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,11 +527,8 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 	}
 
 	// Somebody who logged in through the linked login holds a session.
-	_, viaProvider := providerLogin(t, a)
+	_, viaProvider := providerLogin(t, a, idp, clock.Now(), false)
 
-	if _, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "theirs"); !errors.Is(err, app.ErrNotFound) {
-		t.Errorf("unlinking another account's login = %v; want ErrNotFound", err)
-	}
 	if _, err := a.Auth.UnlinkLogin(ctx, me.ID, app.Confirmation{Password: "wrong-password"}, "idp", "s1"); !errors.Is(err, app.ErrInvalidCredentials) {
 		t.Errorf("wrong password = %v; want ErrInvalidCredentials", err)
 	}
@@ -475,11 +536,31 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 		t.Fatal("a refused unlink ended a session")
 	}
 
+	// Naming another account's login, or none: nothing of theirs is touched
+	// and the answer is the same as for a removal.
+	token2, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "theirs")
+	if err != nil {
+		t.Fatalf("unlinking a login that is not mine = %v; want the idempotent answer", err)
+	}
+	if u, ok, _ := store.Users.ByIdentity(ctx, "idp", "theirs"); !ok || u.ID != other.ID {
+		t.Fatal("another account's identity was removed")
+	}
+	if uid, ok, _ := a.Auth.Authenticate(ctx, otherToken); !ok || uid != other.ID {
+		t.Fatal("another account's session was revoked")
+	}
+	if ids, _ := store.Users.Identities(ctx, me.ID); len(ids) != 2 {
+		t.Fatalf("my logins after a no-op unlink = %+v", ids)
+	}
+	if _, ok, _ := a.Auth.Authenticate(ctx, token); ok {
+		t.Error("the no-op unlink left my old session alive (a repeated call must complete a half-done one)")
+	}
+	_, viaProvider = providerLogin(t, a, idp, clock.Now(), false)
+
 	fresh, err := a.Auth.UnlinkLogin(ctx, me.ID, confirm, "idp", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, old := range map[string]string{"the provider's": viaProvider, "the caller's old": token} {
+	for name, old := range map[string]string{"the provider's": viaProvider, "the caller's old": token2} {
 		if _, ok, _ := a.Auth.Authenticate(ctx, old); ok {
 			t.Errorf("%s session survived the unlink", name)
 		}
@@ -487,18 +568,61 @@ func TestUnlinkLoginRevokesEverySessionAndKeepsOthersLogins(t *testing.T) {
 	if uid, ok, _ := a.Auth.Authenticate(ctx, fresh); !ok || uid != me.ID {
 		t.Errorf("the returned session = %q, %v; want the caller's", uid, ok)
 	}
-	if uid, ok, _ := a.Auth.Authenticate(ctx, otherToken); !ok || uid != other.ID {
-		t.Error("another account's session was revoked")
-	}
 	if _, ok, _ := store.Users.ByIdentity(ctx, "idp", "s1"); ok {
 		t.Error("the identity is still linked")
-	}
-	if u, ok, _ := store.Users.ByIdentity(ctx, "idp", "theirs"); !ok || u.ID != other.ID {
-		t.Error("another account's identity was removed")
 	}
 	// The provider no longer opens the account.
 	st2 := start(t, a)
 	if _, _, err := a.Auth.OIDCFinish(ctx, st2, st2.State, "c", "https://app.example/cb", ""); err == nil {
 		t.Error("the removed login still logs in")
+	}
+}
+
+// vanishingIdentity is a Users whose identity is removed right after a login
+// looked it up: the race between OIDCFinish and UnlinkLogin.
+type vanishingIdentity struct {
+	app.Users
+	lookups int
+}
+
+func (v *vanishingIdentity) ByIdentity(ctx context.Context, provider, subject string) (domain.User, bool, error) {
+	v.lookups++
+	u, ok, err := v.Users.ByIdentity(ctx, provider, subject)
+	if ok && v.lookups == 1 {
+		if _, err := v.UnlinkIdentity(ctx, u.ID, provider, subject, nil); err != nil {
+			return domain.User{}, false, err
+		}
+	}
+	return u, ok, err
+}
+
+func TestOIDCLoginThroughALoginRemovedMeanwhileLeavesNoSession(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+	sessions := &recordingSessions{Sessions: store.Sessions}
+	users := &vanishingIdentity{Users: store.Users}
+	idp := &fakeIDP{claims: app.OIDCClaims{Subject: "s1", Email: "me@example.com", EmailVerified: true}}
+	a := app.New(app.Deps{
+		Users: users, Sessions: sessions, Hasher: crypto.Hasher{},
+		OIDC: []app.OIDCProviderConfig{{ID: "idp", Name: "IdP", Provider: idp}},
+	})
+	me, _, err := a.Auth.SignUp(ctx, "me@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Users.LinkIdentity(ctx, me.ID, "idp", "s1", ""); err != nil {
+		t.Fatal(err)
+	}
+	before := len(sessions.hashes)
+	st := start(t, a)
+	u, token, err := a.Auth.OIDCFinish(ctx, st, st.State, "c", "https://app.example/cb", "")
+	if !errors.Is(err, app.ErrOIDCState) || token != "" || u.ID != "" {
+		t.Fatalf("OIDCFinish = %+v, %q, %v; want ErrOIDCState and nothing else", u, token, err)
+	}
+	if len(sessions.hashes) != before+1 {
+		t.Fatalf("sessions created = %d; the test expects the one that is then revoked", len(sessions.hashes)-before)
+	}
+	if _, ok, _ := store.Sessions.Lookup(ctx, sessions.hashes[len(sessions.hashes)-1], time.Now()); ok {
+		t.Error("the login through a removed identity left a live session")
 	}
 }

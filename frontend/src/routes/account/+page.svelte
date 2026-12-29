@@ -94,8 +94,10 @@
     return e.message;
   }
 
-  // The providers this account can log in through again.
-  $: reauthProviders = providers.filter((p) => logins.some((l) => l.provider === p.id));
+  // The providers this account can log in through again; all of them when
+  // the linked logins could not be read.
+  $: linkedProviders = providers.filter((p) => logins.some((l) => l.provider === p.id));
+  $: reauthProviders = linkedProviders.length ? linkedProviders : providers;
 
   const linkedDate = (iso) => {
     const d = new Date(iso);
@@ -222,9 +224,11 @@
           minutes.
         </p>
         {#each reauthProviders as p (p.id)}
-          <a class="relogin" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start'}>
+          <a class="relogin" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start?fresh=1'}>
             Continue with {p.name}
           </a>
+        {:else}
+          <p class="muted note">Log out, log in again, and come back to this page.</p>
         {/each}
       </div>
     {/if}

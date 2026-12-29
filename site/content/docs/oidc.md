@@ -72,6 +72,20 @@ For Google that is everyone with a Google account, so set `ARCHIVIST_OIDC_GOOGLE
 An account that came from a provider has no password until its owner sets one on the account page. Passwords stay
 possible for the others; there is no setting that removes the password form.
 
+## Confirming changes without a password
+
+An account without a password confirms a first password, a new or removed login and the deletion of the archive by a
+recent authentication at the provider. Archivist reads the time from the provider (`auth_time` in the ID token) and
+accepts 10 minutes. For the confirmation it sends the browser to the provider with `max_age=0`, which tells the provider
+to ask for the credentials again.
+
+- Keycloak, Authentik and other providers that implement both: a browser you left open cannot confirm anything, because
+  the provider asks for your credentials.
+- A provider that reports no `auth_time`: Archivist cannot check, and takes the time of the new login. If you are still
+  logged in at the provider, that login needs no credentials. A stolen session of Archivist alone still confirms nothing.
+- A provider that reports an old `auth_time` although it was asked to authenticate again: nothing is confirmed. Give the
+  account a password with `admin reset-password`, and it confirms with that.
+
 ## What the provider does not control
 
 The provider decides who can log in through it. Everything after that is up to Archivist:

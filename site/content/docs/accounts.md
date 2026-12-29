@@ -66,9 +66,11 @@ The section **Linked logins** shows every login that opens the account, with the
 day it was linked. Remove one you do not recognise: that also signs out all other sessions. The last login of an account
 without a password cannot be removed.
 
-An account that was made through a provider has no password. There the page asks for none, but the login must be no
-older than 10 minutes. After that the page asks you to log in through the provider again, and then to repeat the change.
-An open session alone is not enough to set a password, link a login or delete the archive.
+An account that was made through a provider has no password. There the page asks for none, but you must have
+authenticated at the provider during the last 10 minutes. Otherwise the page asks you to log in through the provider
+again, and then to repeat the change. A stolen session alone is not enough to set a password, link a login or delete the
+archive. How well this protects a browser you left open depends on the provider, see
+[Confirming changes without a password](/docs/oidc/#confirming-changes-without-a-password).
 
 A login ends 30 days after it began or after 14 days without use. Both times are
 [settings](/docs/configuration/#logins).

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func newProvider(t *testing.T, f *fakeIDP) *oidc.Provider {
 
 func TestAuthCodeURLCarriesStateNonceAndChallenge(t *testing.T) {
 	p := newProvider(t, newFakeIDP(t))
-	u, err := url.Parse(p.AuthCodeURL("state-1", "nonce-1", "verifier-123456789012345678901234567890123", "https://app.example/cb"))
+	u, err := url.Parse(p.AuthCodeURL("state-1", "nonce-1", "verifier-123456789012345678901234567890123", "https://app.example/cb", false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +136,65 @@ func TestAuthCodeURLCarriesStateNonceAndChallenge(t *testing.T) {
 	}
 	if !strings.HasSuffix(u.Path, "/auth") {
 		t.Errorf("path = %q, want the authorization endpoint", u.Path)
+	}
+	if q.Has("max_age") {
+		t.Errorf("an ordinary login asks for max_age=%q", q.Get("max_age"))
+	}
+	// A fresh login asks the provider to authenticate now.
+	fresh, err := url.Parse(p.AuthCodeURL("s", "n", "verifier-123456789012345678901234567890123", "https://app.example/cb", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fresh.Query().Get("max_age"); got != "0" {
+		t.Errorf("fresh login: max_age = %q, want 0", got)
+	}
+	if fresh.Query().Get("state") != "s" || fresh.Query().Get("code_challenge") == "" {
+		t.Errorf("fresh login lost state or challenge: %s", fresh.RawQuery)
+	}
+}
+
+func TestExchangeReadsAuthTimeFromTheIDTokenOnly(t *testing.T) {
+	at := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		claim any
+		want  time.Time
+	}{
+		"a number":          {at.Unix(), at},
+		"a quoted number":   {strconv.FormatInt(at.Unix(), 10), at},
+		"absent":            {nil, time.Time{}},
+		"zero":              {0, time.Time{}},
+		"negative":          {-5, time.Time{}},
+		"a fraction":        {1.5, time.Time{}},
+		"not a number":      {"yesterday", time.Time{}},
+		"a boolean":         {true, time.Time{}},
+		"an object":         {map[string]any{"t": 1}, time.Time{}},
+		"beyond int64":      {"99999999999999999999999", time.Time{}},
+		"a number as float": {float64(at.Unix()), at},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeIDP(t)
+			f.idTokenClaims = map[string]any{"nonce": "n", "email": "me@example.com"}
+			if tc.claim != nil {
+				f.idTokenClaims["auth_time"] = tc.claim
+			}
+			// Userinfo is not signed for this login: its auth_time must not count.
+			f.info = map[string]any{"sub": "subject-1", "auth_time": at.Add(time.Hour).Unix()}
+			c, err := newProvider(t, f).Exchange(context.Background(), "good-code", "v", "n", "https://app.example/cb")
+			if err != nil {
+				t.Fatalf("a login must not fail over auth_time: %v", err)
+			}
+			if !c.AuthTime.Equal(tc.want) {
+				t.Errorf("AuthTime = %v, want %v", c.AuthTime, tc.want)
+			}
+		})
+	}
+	// Also when the email comes from userinfo.
+	f := newFakeIDP(t)
+	f.idTokenClaims = map[string]any{"nonce": "n", "auth_time": at.Unix()}
+	f.info = map[string]any{"sub": "subject-1", "email": "me@example.com", "auth_time": at.Add(time.Hour).Unix()}
+	c, err := newProvider(t, f).Exchange(context.Background(), "good-code", "v", "n", "https://app.example/cb")
+	if err != nil || !c.AuthTime.Equal(at) || c.Email != "me@example.com" {
+		t.Errorf("with userinfo: %+v, %v; want the ID token's auth_time", c, err)
 	}
 }
 

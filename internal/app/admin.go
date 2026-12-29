@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/johnnycube/archivist/internal/domain"
@@ -83,16 +84,20 @@ func (s AdminService) UnlinkLogins(ctx context.Context, email string) (int, erro
 		return 0, err
 	}
 	n := 0
+	var unlinkErr error
 	for _, id := range ids {
 		removed, err := s.Auth.Users.UnlinkIdentity(ctx, u.ID, id.Provider, id.Subject, nil)
 		if err != nil {
-			return n, err
+			unlinkErr = err
+			break
 		}
 		if removed {
 			n++
 		}
 	}
-	return n, s.Auth.Sessions.RevokeUser(ctx, u.ID)
+	// Also when the loop stopped early: whoever used a login that IS gone
+	// must not keep a session.
+	return n, errors.Join(unlinkErr, s.Auth.Sessions.RevokeUser(ctx, u.ID))
 }
 
 // Users lists every account with what it holds.

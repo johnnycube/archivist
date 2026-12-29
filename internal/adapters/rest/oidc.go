@@ -16,6 +16,8 @@ import (
 // in between, the attempt's secrets (state, nonce, PKCE verifier) live in a
 // short-lived cookie, so a callback is accepted only by the browser that
 // started it. Failures end on the login page with ?auth_error=<code>.
+// /start?fresh=1 asks the provider to authenticate the person anew: the login
+// that confirms a sensitive change of an account without a password.
 //
 // Linking a provider to the signed-in account starts with POST
 // /api/auth/oidc/{id}/link (a session and the CSRF check, so no other site can
@@ -40,6 +42,8 @@ type oidcAttempt struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
+	// Fresh is app.OIDCState.Fresh.
+	Fresh bool `json:"f,omitempty"`
 	// Link is the user a link attempt was started for ("" = a login). The
 	// cookie is not signed: the callback only compares it with the session.
 	Link string `json:"l,omitempty"`
@@ -75,7 +79,7 @@ func (s *Server) handleOIDCProviders(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	authURL, st, err := s.App.Auth.OIDCStart(id, s.oidcRedirectURL(r, id))
+	authURL, st, err := s.App.Auth.OIDCStart(id, s.oidcRedirectURL(r, id), r.URL.Query().Get("fresh") == "1")
 	if errors.Is(err, app.ErrOIDCUnknownProvider) {
 		httpError(w, http.StatusNotFound, "unknown identity provider")
 		return
@@ -93,7 +97,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 // setOIDCAttempt stores the attempt's secrets in the attempt cookie; false
 // means the response has been written (an error).
 func (s *Server) setOIDCAttempt(w http.ResponseWriter, r *http.Request, st app.OIDCState) bool {
-	raw, err := json.Marshal(oidcAttempt{Provider: st.Provider, State: st.State, Nonce: st.Nonce, Verifier: st.Verifier, Link: st.LinkUserID})
+	raw, err := json.Marshal(oidcAttempt{Provider: st.Provider, State: st.State, Nonce: st.Nonce, Verifier: st.Verifier, Fresh: st.Fresh, Link: st.LinkUserID})
 	if err != nil {
 		s.serverError(w, r, err)
 		return false
@@ -205,7 +209,8 @@ func (s *Server) handleLogins(w http.ResponseWriter, r *http.Request) {
 
 // handleLoginUnlink removes one linked login. Every session of the account
 // ends with it (whoever used that login may hold one); this browser gets a
-// fresh one.
+// fresh one. Idempotent, like the use case: a login that is not the
+// account's is answered the same way.
 func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 	uid := r.Context().Value(userKey).(string)
 	var req struct {
@@ -222,9 +227,6 @@ func (s *Server) handleLoginUnlink(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, app.ErrLastLogin):
 		httpError(w, http.StatusConflict, "this is the only way to log in to the account; set a password or link another login first")
-		return
-	case errors.Is(err, app.ErrNotFound):
-		httpError(w, http.StatusNotFound, "no such linked login")
 		return
 	case err != nil:
 		s.serverError(w, r, err)
@@ -311,7 +313,7 @@ func (s *Server) oidcAttempt(r *http.Request) (app.OIDCState, bool) {
 	if err := json.Unmarshal(raw, &a); err != nil || a.State == "" || a.Verifier == "" || a.Nonce == "" {
 		return app.OIDCState{}, false
 	}
-	return app.OIDCState{Provider: a.Provider, State: a.State, Nonce: a.Nonce, Verifier: a.Verifier, LinkUserID: a.Link}, true
+	return app.OIDCState{Provider: a.Provider, State: a.State, Nonce: a.Nonce, Verifier: a.Verifier, Fresh: a.Fresh, LinkUserID: a.Link}, true
 }
 
 func (s *Server) oidcCookieName() string {
