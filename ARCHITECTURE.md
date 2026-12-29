@@ -30,13 +30,13 @@ source is implemented as its own isolated **provider package**.
 | Data model | `users`, `accounts` (unique per user/source/label), `events`, `event_targets`, `media`, `import_jobs`, `sessions`, `auth_failures`; threading via `thread_external_id` / `parent_external_id` | `raw_records`, `import_bundles`, `sync_runs`, `threads`, `tags`, `event_tags`, `encryption_keys`, `secrets`: created by migration 0001, never used, dropped again by 0006 (wherever they were empty); `EVENT_PARTICIPANT` never existed |
 | Reprocessing | Re-run providers over the write-once original ZIP | Re-normalizing from stored raw records |
 | Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, per-day histogram, PostgreSQL full-text search (`simple` config), media streaming | Meilisearch/Typesense, facets on connection/participants/tags/targets, thread and cross-source "activity" views |
-| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0012, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; MinIO in compose, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
+| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0026, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
 | Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)) | MFA/TOTP, WebAuthn, password reset by email, breached-password check |
 | Secrets | Nothing to protect yet: no API keys or OAuth tokens are stored | Envelope encryption (§9) |
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
 | Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
-| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; non-root container | Audit log, read-only container filesystem (the image itself carries an SBOM and provenance) |
+| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; the image carries an SBOM and provenance and is signed keyless with cosign, `deploy/deploy.sh` verifies that signature and deploys the verified digest; non-root container with a read-only root filesystem and no capabilities in `docker-compose.yml` | Audit log |
 
 ---
 
@@ -462,7 +462,19 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > `import_claim_seq` (fair round-robin claims) · 0011 `auth_failures` (shared
 > login throttle) · 0012 `events_timeline_order_idx` on
 > `(user_id, COALESCE(occurred_at,'-infinity') DESC, id DESC)` — the keyset
-> timeline page and the collapse window were a seq scan + sort without it.
+> timeline page and the collapse window were a seq scan + sort without it ·
+> 0013 `user_identities` (OIDC logins linked to a user) · 0014
+> `users.email_verified` (ADR 0014) · 0015 `import_jobs.cancel_requested` ·
+> 0016 indexes on `media.event_id` and the accounts' foreign key · 0017
+> `import_job_blobs` (the per-import media ledger) · 0018 events unique per
+> `(user_id, account_id, source_id, external_id)` (ADR 0015) · 0019
+> `events.import_run` (a completed run sweeps what it did not write) · 0020
+> search vector built from a bounded prefix of the text · 0021 `position` on
+> media and targets · 0022 timeline-ordered indexes per filter dimension ·
+> 0023 media under content keys (ADR 0017) · 0024 per-user search index
+> (optional `btree_gin`, ADR 0018) · 0025 `import_jobs.media_by_path` (jobs
+> from before 0023 release their path-keyed copies) · 0026
+> `sessions.authenticated_at` and the pending link attempt (ADR 0019).
 
 ```mermaid
 erDiagram
@@ -811,9 +823,12 @@ allows `'unsafe-inline'` (Svelte sets style attributes).
 
 **Supply chain** — *Implemented:* deps pinned by `go.sum` (not vendored;
 `go mod verify` in `make tidy` and in the image build, `-mod=readonly`);
-`make audit` (govulncheck, `npm audit`, license allowlists, gitleaks, knip) runs in CI on every push and weekly; non-root
-container. *Not implemented:* running that scan in CI, Dependabot, SBOM,
-read-only container filesystem.
+`make audit` (govulncheck, `npm audit`, license allowlists, gitleaks, knip) runs in CI on every push and weekly;
+Renovate keeps actions, base images and dependencies current; the released
+image carries an SBOM and build provenance and is signed keyless with cosign
+(`deploy/deploy.sh` verifies the signature and deploys the verified digest);
+non-root container, in `docker-compose.yml` with a read-only root filesystem
+and no capabilities. *Not implemented:* an audit log.
 
 ---
 
@@ -861,7 +876,7 @@ archivist/
                        #   src/lib/exportGuides.js drives /help/exports, the
                        #   footer, the import-form hints and docs/exports.md
                        #   (scripts/gen-export-docs.mjs, `make export-docs`)
-  migrations/          # goose SQL, 0001–0012 (§6)
+  migrations/          # goose SQL, 0001–0026 (§6)
   docs/                # platforms.md, exports.md (generated), reddit.md
   Dockerfile  docker-compose.yml  Makefile
 ```
