@@ -17,7 +17,7 @@ func clearEnv(t *testing.T) {
 		"SEED_DEMO", "COOKIE_SECURE", "TRUST_PROXY", "SESSION_TTL", "ALLOW_SIGNUP", "MAX_UPLOAD_MB",
 		"MAX_ACTIVE_IMPORTS", "MAX_USER_ARCHIVE_GB", "BLOB_S3_ENDPOINT", "BLOB_S3_BUCKET",
 		"BLOB_S3_ACCESS_KEY", "BLOB_S3_SECRET_KEY", "BLOB_S3_REGION", "BLOB_S3_SSE",
-		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
+		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "API_RATE_LIMIT", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
 		"IMPORT_TIMEOUT", "MAX_IMPORT_EVENTS", "PUBLIC_URL", "ARCHIVIST_OIDC_PROVIDERS",
 	} {
 		t.Setenv(k, "")
@@ -349,5 +349,23 @@ func TestNewBlobsProtectsTheStore(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o700 {
 		t.Errorf("mode %o, want 700", got)
+	}
+}
+
+func TestConfigAPIRateLimit(t *testing.T) {
+	for v, want := range map[string]int{"": 1200, "0": 0, "300": 300} {
+		clearEnv(t)
+		t.Setenv("API_RATE_LIMIT", v)
+		c, err := loadConfig()
+		if err != nil || c.APIRate != want {
+			t.Errorf("API_RATE_LIMIT=%q: APIRate = %d, %v; want %d", v, c.APIRate, err, want)
+		}
+	}
+	for _, bad := range []string{"-1", "many", "1.5"} {
+		clearEnv(t)
+		t.Setenv("API_RATE_LIMIT", bad)
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "API_RATE_LIMIT") {
+			t.Errorf("API_RATE_LIMIT=%s: err = %v; want it refused by name", bad, err)
+		}
 	}
 }

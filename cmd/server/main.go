@@ -111,11 +111,16 @@ func main() {
 	srv.MaxAge = int(cfg.SessionTTL / time.Second)
 	srv.TrustedProxies = cfg.TrustedProxies
 	srv.TrustedOrigins = cfg.TrustedOrigins
+	srv.APIRate = cfg.APIRate
 	srv.Metrics = stats
 	srv.MetricsToken = cfg.MetricsToken
 	srv.Version = version
-	// /readyz: the database ping (a pool round trip) plus the blob store's
-	// cached probe (one HEAD per probeTTL at most, however often it is asked).
+	// /readyz is open to anybody: both probes are cached, so however often it
+	// is asked, the database sees one ping per dbProbeTTL and the blob store
+	// one HEAD per probeTTL.
+	if dbReady != nil {
+		dbReady = newCachedProbe("database", dbProbeTTL, dbReady).check
+	}
 	srv.Ready = readiness(dbReady, blobsReady)
 
 	httpSrv := &http.Server{
@@ -123,6 +128,7 @@ func main() {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10, // the default is 1 MiB per connection; nothing here needs it
 		// No ReadTimeout/WriteTimeout: they would cut off multi-GB uploads and
 		// media streams. Request bodies get their deadline per route instead
 		// (rest.Server.BodyTimeout / UploadIdleTimeout).

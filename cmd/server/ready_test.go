@@ -65,3 +65,27 @@ func TestReadinessJoinsProbes(t *testing.T) {
 		t.Errorf("err = %v, want both failures reported", err)
 	}
 }
+
+// A caller that hangs up must not decide what everybody is told for the next
+// ttl: the probe does not run under the caller's context.
+func TestCachedProbeIsNotCancelledByItsCaller(t *testing.T) {
+	p := newCachedProbe("database", time.Minute, func(ctx context.Context) error { return ctx.Err() })
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.check(gone); err != nil {
+		t.Errorf("probe run for a caller that hung up = %v; want the dependency's own verdict", err)
+	}
+	if err := p.check(context.Background()); err != nil {
+		t.Errorf("the cached verdict = %v; want healthy", err)
+	}
+	// It is still bounded: a probe that hangs ends at its own deadline.
+	slow := newCachedProbe("database", time.Minute, func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok {
+			return errors.New("no deadline")
+		}
+		return nil
+	})
+	if err := slow.check(context.Background()); err != nil {
+		t.Errorf("probe context: %v", err)
+	}
+}

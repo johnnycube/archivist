@@ -29,6 +29,7 @@ type config struct {
 
 	CookieSecure   bool
 	TrustedProxies int      // reverse proxies appending to X-Forwarded-For; 0 = ignore the header
+	APIRate        int      // requests to /api/ per client and minute; 0 = no limit
 	TrustedOrigins []string // extra Origins the CSRF check accepts
 	MetricsToken   string   // "" = /metrics is open
 	SessionTTL     time.Duration
@@ -168,6 +169,14 @@ func loadConfig() (config, error) {
 			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES=%q: want the number of reverse proxies in front of the server (0 = none)", v))
 		}
 		c.TrustedProxies = n
+	}
+	c.APIRate = rest.DefaultAPIRate
+	if v := os.Getenv("API_RATE_LIMIT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Errorf("API_RATE_LIMIT=%q: want the number of API requests one client may make per minute (0 = no limit)", v))
+		}
+		c.APIRate = n
 	}
 	for _, o := range strings.Split(os.Getenv("TRUSTED_ORIGINS"), ",") {
 		if o = strings.TrimSpace(o); o == "" {

@@ -343,6 +343,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `SESSION_IDLE_TTL` | `336h` | A session unused this long ends (at least `15m`; `0` disables; no effect if >= `SESSION_TTL`) |
 | `COOKIE_SECURE` | `1` | `0` only for plain-HTTP local development |
 | `TRUSTED_PROXIES` | `0` | Number of reverse proxies appending to `X-Forwarded-For` |
+| `API_RATE_LIMIT` | `1200` | Requests to `/api/` one client (IP; IPv6 /64) may make per minute, over all routes, after a burst of as many; `0` = no limit. Login and the other credential routes have stricter limits of their own |
 | `TRUSTED_ORIGINS` | unset | Extra origins the CSRF check accepts (comma-separated) |
 | `METRICS_TOKEN` | unset | Bearer token for `/metrics` (at least 16 chars); unset = open |
 | `LOG_FORMAT` | `json` | `json` or `text` |
@@ -506,7 +507,8 @@ Archivist is meant to run on a single node behind an HTTPS reverse proxy.
   deletion is throttled too (10 wrong ones per account in 15 min), so a stolen
   session is no way to guess it.
 - **Request hardening**: token-bucket rate limits per client IP (IPv6 per /64)
-  on auth and import routes; CSRF protection with
+  on auth and import routes, and one over the whole API (`API_RATE_LIMIT`);
+  `Cache-Control: no-store` on API responses; CSRF protection with
   `net/http.CrossOriginProtection`; HSTS (HTTPS only), COOP,
   `X-Frame-Options`, `Permissions-Policy` and `nosniff` headers; a 30 s
   request-body deadline and a 2 min idle timeout for uploads; `/readyz` and

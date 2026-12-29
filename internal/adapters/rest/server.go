@@ -71,6 +71,11 @@ type Server struct {
 	// after UploadIdleTimeout without progress. 0 = no deadline.
 	BodyTimeout       time.Duration
 	UploadIdleTimeout time.Duration
+	// APIRate is how many requests to /api/ one client (IP, IPv6 /64) may
+	// make per minute, over all routes; 0 = no limit. It is the backstop
+	// under the per-route limits: every request with a session cookie costs
+	// a session lookup, signed in or not, and nothing else bounds those.
+	APIRate int
 
 	ipLimiter *limiterStore // keyed by route group + client IP
 	csp       string        // Content-Security-Policy header, see buildCSP
@@ -84,6 +89,7 @@ func New(a *app.App, secure bool) *Server {
 		MaxAge:      int(app.DefaultSessionTTL / time.Second),
 		Version:     "dev",
 		BodyTimeout: DefaultBodyTimeout, UploadIdleTimeout: DefaultUploadIdleTimeout,
+		APIRate:   DefaultAPIRate,
 		ipLimiter: newLimiterStore(maxLimiterKeys),
 	}
 }
@@ -93,7 +99,8 @@ type ctxKey int
 const userKey ctxKey = 1
 
 // Handler wires all routes and the middleware chain
-// (observability → CSRF → security headers → body deadline → mux).
+// (observability → security headers → CSRF → API rate limit → body deadline → mux;
+// the headers come first so that a CSRF rejection carries them too).
 // It panics on a malformed TrustedOrigins entry: that is a configuration
 // error, and serving without the origin the operator asked for would only
 // fail later and less clearly.
@@ -140,7 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
 	mux.Handle("/", webui.Handler())
-	return s.withObservability(csrf.Handler(s.withCommonHeaders(s.withBodyDeadline(mux))))
+	return s.withObservability(s.withCommonHeaders(csrf.Handler(s.withAPILimit(s.withBodyDeadline(mux)))))
 }
 
 // ---- auth ----
