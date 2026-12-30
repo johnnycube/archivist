@@ -82,12 +82,12 @@ func TestImportTakeoutYouTube(t *testing.T) {
 
 	checkCoverage(t, events, cov, enPerType)
 	// search-history.json and My Activity/YouTube/MyActivity.json each repeat a
-	// watch record verbatim.
-	if cov.Duplicates != 2 {
-		t.Errorf("Duplicates = %d, want 2", cov.Duplicates)
+	// watch record verbatim; My Contacts repeats a card of All Contacts.
+	if cov.Duplicates != 3 {
+		t.Errorf("Duplicates = %d, want 3", cov.Duplicates)
 	}
-	if cov.Mapped != 35 || cov.Generic != 6 {
-		t.Errorf("Mapped/Generic members = %d/%d, want 35/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
+	if cov.Mapped != 38 || cov.Generic != 6 {
+		t.Errorf("Mapped/Generic members = %d/%d, want 38/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
 	}
 
 	// Watch history: prefix stripped, channel kept, re-watch is its own event.
@@ -191,6 +191,8 @@ func TestImportLocalizedTakeout(t *testing.T) {
 	events, cov := importFixture(t, "de")
 
 	checkCoverage(t, events, cov, map[string]int{
+		"google.calendar.event":        1,
+		"google.contacts.contact":      1,
 		"google.youtube.watch":         2,
 		"google.youtube.comment":       1,
 		"google.youtube.subscribe":     1,
@@ -284,7 +286,7 @@ func TestMatch(t *testing.T) {
 		"Takeout/Google Photos/Photos from 2024/metadata.json":                                 false,
 		"Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                                  false,
 		"Takeout/Mail/All mail Including Spam and Trash.mbox":                                  false,
-		"Takeout/Calendar/Personal.ics":                                                        false,
+		"Takeout/Calendar/Personal.ics":                                                        true,
 		"Takeout/Google Play Store/subscriptions/subscriptions.csv":                            false,
 		"Takeout/YouTube und YouTube Music/Verlauf/Irgendwas.json":                             true,
 		"Takeout/YouTube and YouTube Music/video metadata/comments.json":                       false,

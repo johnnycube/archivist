@@ -60,18 +60,24 @@ Choose the source **Google Takeout** and select all files `takeout-…-001.zip`,
 | Location History, Timeline | `google.location.visit`, `google.location.trip`, `google.location.point` |
 | Maps, Maps (your places), Saved | `google.maps.saved`, `google.maps.review` |
 | Keep | `google.keep.note` |
+| Calendar | `google.calendar.event` with place, people and description |
+| Contacts | `google.contacts.contact` with addresses, numbers and notes |
 | Google Chat, Hangouts | `google.chat.message`, `google.hangouts.message` |
 | Google Photos | `google.photos.photo` with date, place, people and the picture |
 
 ## What stays unread
 
-Gmail, Calendar, Contacts, Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are kept as
+Gmail, Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are kept as
 `google.unknown`, one entry per file. So do not request Gmail for Archivist.
 
 - Archivist keeps your questions to Gemini, as `google.gemini.prompt`. Answers that are in the export are not read and not
   searchable; they are only in the stored ZIP.
 - Takeout writes each Keep note twice. The JSON file becomes the note, the HTML file beside it a `google.unknown`.
 - Your YouTube subscriptions and the places in your saved lists have no date and come at the end of the timeline.
+- A recurring appointment is one event at its first date, with the rule in its details. An occurrence you moved or changed
+  is an event of its own. Appointments that are still to come are at the top of the timeline.
+- Contacts have no date in the export and come at the end of the timeline. A contact you edited between two exports is
+  there twice, as it was and as it is; so are the appointments of a calendar you renamed.
 - Pages you visited appear twice if you export both Chrome and My Activity for Chrome.
 - The time of a Google Chat message is read from an English sentence. In other languages the message has no date.
 - A photo whose file Takeout renamed, for example to `IMG_0001(1).jpg`, appears without its picture.

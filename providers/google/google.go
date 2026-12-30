@@ -19,10 +19,11 @@
 //   - Keep notes (google.keep.note), see keep.go;
 //   - Google Chat (google.chat.message) and classic Hangouts
 //     (google.hangouts.message), see chat.go;
-//   - Google Photos sidecar JSON (google.photos.photo), see photos.go.
+//   - Google Photos sidecar JSON (google.photos.photo), see photos.go;
+//   - Calendar (google.calendar.event), see calendar.go, and Contacts
+//     (google.contacts.contact), see contacts.go.
 //
-// Everything else — Gmail (mbox), Calendar (ics), Contacts (vcf), Drive files,
-// Fit, Pay, Tasks, … — is left to the importer's generic capture and surfaces
+// Everything else — Gmail (mbox), Drive files, Fit, Pay, Tasks, … — is left to the importer's generic capture and surfaces
 // as google.unknown, one event per member, never dropped.
 //
 // # Choose JSON in Takeout
@@ -144,6 +145,9 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			{Type: "google.hangouts.message", Category: domain.CategoryMessage, HasBody: true},
 			// Photos
 			{Type: "google.photos.photo", Category: domain.CategoryMedia, HasBody: true},
+			// Calendar, Contacts
+			{Type: "google.calendar.event", Category: domain.CategoryOther, HasBody: true},
+			{Type: "google.contacts.contact", Category: domain.CategoryConnection, HasBody: true},
 			{Type: "google.unknown", Category: domain.CategoryOther},
 		},
 	}
@@ -196,6 +200,8 @@ func (p *Provider) Extractors() []provider.Extractor {
 		chatEx{},
 		hangoutsEx{},
 		photoMetaEx{},
+		calendarEx{},
+		contactsEx{},
 		csvEx{kind: "comment", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", commentStems) }},
 		csvEx{kind: "subscription", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", subscriptionStem) }},
 		playlistEx{},
@@ -384,6 +390,9 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 	if err != nil {
 		ev := unknown(base, raw, "", nil)
 		meta(ev, "error", err.Error())
+		if raw.Kind == "calendar_entry" || raw.Kind == "contact" {
+			meta(ev, "content", string(unreadComponent(raw.Payload)))
+		}
 		return one(ev), nil
 	}
 	return evs, nil
@@ -415,6 +424,12 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeMapsFeature(base, raw)
 	case "saved_list":
 		return normalizeSavedList(base, raw)
+	case "calendar_entry":
+		return normalizeCalendarEntry(base, raw)
+	case "calendar_unread", "contact_unread":
+		return one(unknown(base, raw, "", map[string]string{"content": string(raw.Payload)})), nil
+	case "contact":
+		return normalizeContact(base, raw)
 	case "keep_note":
 		return normalizeKeepNote(base, raw)
 	case "chat_message":
@@ -691,7 +706,7 @@ func unknown(base domain.Event, raw provider.RawRecord, title string, fields map
 	ev.Type, ev.Category = "google.unknown", domain.CategoryOther
 	ev.Title = firstNonEmpty(title, "Unrecognized Google record")
 	ev.ExternalID = "g.unknown:" + short(raw.Kind+"\x00"+string(raw.Payload))
-	meta(ev, "member", raw.Member)
+	meta(ev, "member", clip(raw.Member, 1000)) // of many records of one file, each has it
 	meta(ev, "kind", raw.Kind)
 	for k, v := range fields {
 		meta(ev, headerKey(k), v)

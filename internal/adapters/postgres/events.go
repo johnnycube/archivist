@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -125,11 +126,12 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 // twice in one statement, so repeats of an upsert key collapse — the last one
 // wins, as sequential saves would have it. kept are the events of the rows.
 //
-// The key is the CLEANED (NUL-free) source and external id — what the row
-// will hold: ids that differ only by NUL bytes are one row, and keying on the
-// raw ids would send both and fail the whole statement.
+// The key is the source and external id as the row will hold them, without NUL
+// and with what is no UTF-8 replaced (as JSON does): ids that differ only by
+// that are one row, and keying on the raw ids would send both and fail the
+// whole statement.
 func batchRows(evs []domain.Event) (rows []batchRow, kept []domain.Event) {
-	key := func(ev domain.Event) string { return clean(ev.SourceID) + "\x00" + clean(ev.ExternalID) }
+	key := func(ev domain.Event) string { return stored(ev.SourceID) + "\x00" + stored(ev.ExternalID) }
 	last := make(map[string]int, len(evs))
 	for i, ev := range evs {
 		last[key(ev)] = i
@@ -141,7 +143,7 @@ func batchRows(evs []domain.Event) (rows []batchRow, kept []domain.Event) {
 			continue
 		}
 		row := batchRow{
-			SourceID: clean(ev.SourceID), ExternalID: clean(ev.ExternalID),
+			SourceID: stored(ev.SourceID), ExternalID: stored(ev.ExternalID),
 			Type: clean(ev.Type), Category: clean(string(ev.Category)),
 			Actor: clean(ev.Actor), Title: clean(ev.Title), Body: clean(ev.Body),
 			ThreadExternalID: optStr(ev.ThreadExternalID), ParentExternalID: optStr(ev.ParentExternalID),
@@ -293,6 +295,14 @@ func clean(s string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, "\x00", "")
+}
+
+// stored is the text as it comes back when it was written through JSON.
+func stored(s string) string {
+	if s = clean(s); utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 func optStr(s string) *string {

@@ -387,6 +387,8 @@ func google(g *gen) {
 		g.add(ev)
 	}
 
+	googleCalendar(g, base)
+
 	// ---- Chat and Hangouts ----
 	for _, space := range []struct {
 		name   string
@@ -487,4 +489,36 @@ func google(g *gen) {
 		Title:    `Unmapped export data: Takeout/Timeline/Timeline.json ("userLocationProfile.frequentPlaces", 3 records)`,
 		Metadata: map[string]any{"member": "Takeout/Timeline/Timeline.json", "key": "userLocationProfile.frequentPlaces", "count": 3},
 	})
+}
+
+// googleCalendar adds appointments and the address book, which has no dates.
+func googleCalendar(g *gen, base func(typ string, cat domain.Category, at time.Time) domain.Event) {
+	for i := range 40 {
+		a := []struct{ title, place, body string }{
+			{"Choir rehearsal", "Community hall", "Bring the folder with the Christmas songs."},
+			{"Dentist", "Main St 12", "Bring the insurance card."},
+			{"Sprint review", "", "Demo: the import of a new source."},
+			{"Dinner with Max", "Trattoria da Anna", "Table for four, booked under Jane."},
+			{"Bike service", "Bike shop", "Rear wheel, again."},
+			{"Train to Hamburg", "Central station", "Seat 42, coach 7"},
+		}[i%6]
+		at := g.since(2017).Truncate(30 * time.Minute)
+		ev := base("google.calendar.event", domain.CategoryOther, at)
+		ev.ExternalID, ev.Title, ev.Body = fmt.Sprintf("g.calendar:%s:seed-%d@example.com", short("Jane"), i), a.title, a.body
+		ev.Metadata["calendar"], ev.Metadata["status"], ev.Metadata["end"] = "Jane", "confirmed", rfc3339(at.Add(90*time.Minute))
+		if a.place != "" {
+			ev.Metadata["location"] = a.place
+		}
+		if a.title == "Choir rehearsal" {
+			ev.Metadata["recurrence"] = "FREQ=WEEKLY;COUNT=10"
+		}
+		g.add(ev)
+	}
+	for _, p := range cast {
+		ev := base("google.contacts.contact", domain.CategoryConnection, time.Time{})
+		ev.ExternalID, ev.Title = "g.contact:"+short(p.Name), p.Name
+		ev.Body = g.pick([]string{"Prefers a call.", "Met at the choir.", "Back from holiday in August.", "Has the spare key."})
+		ev.Metadata["phones"], ev.Metadata["emails"] = []string{p.Phone}, []string{p.Handle + "@example.com"}
+		g.add(ev)
+	}
 }
