@@ -147,7 +147,7 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	// occurrences of a recurring one share its UID.
 	uid := props.raw("UID")
 	if uid == "" || strings.ContainsRune(uid, utf8.RuneError) { // damaged ids may be alike
-		uid = short(e.Data)
+		uid = short(withoutStamp(e.Data))
 	}
 	ev.ExternalID = "g.calendar:" + short(calendar) + ":" + uid
 	if occurrence := props.raw("RECURRENCE-ID"); occurrence != "" {
@@ -155,6 +155,17 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 		meta(ev, "occurrence_of", uid)
 	}
 	return one(ev), nil
+}
+
+// withoutStamp is the entry without the time it was exported at.
+func withoutStamp(data string) string {
+	var b strings.Builder
+	for line := range strings.Lines(data) {
+		if name, _, _ := parseProperty(line); name != "DTSTAMP" {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 // calendarDetails adds where an appointment is, with whom and how often.

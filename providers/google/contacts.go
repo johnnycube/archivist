@@ -130,7 +130,9 @@ func kindsOf(card properties) map[string]string {
 	for _, p := range card["X-ABLABEL"] {
 		if p.group != "" {
 			// The names the app offers are written _$!<Home>!$_.
-			kinds[p.group] = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(textValue(p.value)), "_$!<"), ">!$_")
+			// Bounded, as any number of lines may be in the group and each
+			// gets the name.
+			kinds[p.group] = clip(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(textValue(p.value)), "_$!<"), ">!$_"), 100)
 		}
 	}
 	return kinds
@@ -158,7 +160,7 @@ func withKind(ps []property, kinds map[string]string, text func(string) string) 
 
 func kindOf(p property, kinds map[string]string) string {
 	var is []string
-	for _, t := range strings.Split(strings.ToLower(strings.Join(p.all("TYPE"), ",")), ",") {
+	for _, t := range strings.Split(strings.ToLower(strings.Join(append(p.all("TYPE"), p.all("X-SERVICE-TYPE")...), ",")), ",") {
 		if t != "" && t != "internet" && t != "voice" { // every address, every number
 			is = append(is, t)
 		}

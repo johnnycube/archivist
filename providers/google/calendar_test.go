@@ -2,6 +2,7 @@ package google
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -208,6 +209,9 @@ func TestCalendarText(t *testing.T) {
 	if a := read1("UID:\xff", "SUMMARY:a"); a.ExternalID == read1("UID:\xfe", "SUMMARY:b").ExternalID {
 		t.Errorf("two appointments have the id %q", a.ExternalID)
 	}
+	if a, b := read1("DTSTAMP:20240101T000000Z", "SUMMARY:a"), read1("DTSTAMP:20250101T000000Z", "SUMMARY:a"); a.ExternalID != b.ExternalID {
+		t.Error("the time of the export changes the id of an appointment")
+	}
 	// "Local" is the time zone of the server, not of the calendar.
 	ev = read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:Pacific/Kiritimati\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Local:20240704T140000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")[0]
 	if !ev.OccurredAt.Equal(time.Date(2024, 7, 4, 0, 0, 0, 0, time.UTC)) {
@@ -226,9 +230,9 @@ func TestContactText(t *testing.T) {
 // What a number or an address is for stays with it.
 func TestContactKinds(t *testing.T) {
 	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nTEL;TYPE=CELL:1\r\nTEL;TYPE=\"WORK,FAX\";TYPE=pref:2\r\nitem1.EMAIL:a@example.com\r\nitem1.X-ABLabel:Boat\r\n"+
-		"item2.ADR:;;Main St;;;;\r\nitem2.X-ABLabel:_$!<Other>!$_\r\nEND:VCARD\r\n")[0]
+		"item2.ADR:;;Main St;;;;\r\nitem2.X-ABLabel:_$!<Other>!$_\r\nIMPP;X-SERVICE-TYPE=Skype:foo\r\nEND:VCARD\r\n")[0]
 	if fmt.Sprint(ev.Metadata["phones"]) != "[1 (cell) 2 (work, fax, pref)]" || fmt.Sprint(ev.Metadata["emails"]) != "[a@example.com (Boat)]" ||
-		fmt.Sprint(ev.Metadata["addresses"]) != "[Main St (Other)]" || ev.Title != "a@example.com" {
+		fmt.Sprint(ev.Metadata["addresses"]) != "[Main St (Other)]" || fmt.Sprint(ev.Metadata["chat"]) != "[foo (skype)]" || ev.Title != "a@example.com" {
 		t.Errorf("contact = %+v", ev)
 	}
 }
@@ -295,6 +299,38 @@ func TestWholeDayWithoutMidnight(t *testing.T) {
 		at := ev.OccurredAt.In(l)
 		if at.Format("20060102") != day || at.Add(-time.Second).Format("20060102") == day {
 			t.Errorf("%s: %s begins at %v", zone, day, at)
+		}
+	}
+}
+
+// What an event says is no more than a few times what its entry says: nothing
+// long is repeated for every line. (Entries of 64 KiB, so that a mistake costs
+// some 100 MB and not the machine.)
+func TestEntriesDoNotGrow(t *testing.T) {
+	long := strings.Repeat("x", 32<<10)
+	for name, c := range map[string]struct{ member, begin, line, end string }{
+		"name of a number":  {"Contacts/a.vcf", "BEGIN:VCARD\r\nitem1.X-ABLabel:" + long + "\r\n", "item1.TEL:%d\r\n", "END:VCARD\r\n"},
+		"name of a place":   {"Contacts/a.vcf", "BEGIN:VCARD\r\nitem1.X-ABLabel:" + long + "\r\n", "item1.ADR:;;%d\r\n", "END:VCARD\r\n"},
+		"no group":          {"Contacts/a.vcf", "BEGIN:VCARD\r\nX-ABLabel:" + long + "\r\n", "TEL:%d\r\n", "END:VCARD\r\n"},
+		"guests":            {"Calendar/a.ics", "BEGIN:VEVENT\r\nSUMMARY:" + long + "\r\n", "ATTENDEE;CN=a:%d\r\n", "END:VEVENT\r\n"},
+		"many appointments": {"Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-CALNAME:" + long + "\r\n", "BEGIN:VEVENT\r\nUID:%d\r\nEND:VEVENT\r\n", "END:VCALENDAR\r\n"},
+	} {
+		var b strings.Builder
+		b.WriteString(c.begin)
+		for i := 0; b.Len() < 64<<10; i++ {
+			fmt.Fprintf(&b, c.line, i)
+		}
+		b.WriteString(c.end)
+		size := 0
+		for _, ev := range read(t, c.member, b.String()) {
+			meta, err := json.Marshal(ev.Metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			size += len(ev.Title) + len(ev.Body) + len(meta)
+		}
+		if size > 16*b.Len() {
+			t.Errorf("%s: %d bytes became %d", name, b.Len(), size)
 		}
 	}
 }
