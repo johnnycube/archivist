@@ -735,7 +735,7 @@ type Jobs interface {
 	// running, or was changed since seen, its UpdatedAt when the caller began
 	// to delete what belongs to it (a run in between stored some of it again).
 	// JobHasMedia: its ledger has blobs no other job of the user refers to.
-	// left are their keys, sorted; the job has them under their UndeletedPath
+	// left are their keys, sorted, the first of them when there are many; the job has them under their UndeletedPath
 	// only from now on, for the caller to delete the blobs, ForgetBlobs and
 	// call Delete again. What another job has as undeleted is no reference: it
 	// is being deleted there.

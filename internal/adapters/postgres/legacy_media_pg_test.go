@@ -180,3 +180,73 @@ func TestAnImportAndItsUserDeletedAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// Two exports of one account hold the same events, in different orders.
+func TestAnImportDeletedWhileAnotherWritesItsEvents(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	events := postgres.NewEvents(db)
+	u := env.NewUser(t)
+	account := env.NewAccount(t, u, "reddit")
+	batch := make([]domain.Event, 500)
+	for i := range batch {
+		batch[i] = domain.Event{SourceID: "reddit", ExternalID: "post:" + strconv.Itoa(1000+i), Type: "reddit.post", Category: domain.CategoryContent}
+	}
+	reversed := slices.Clone(batch)
+	slices.Reverse(reversed)
+	for round := range 20 {
+		a, b := env.NewJob(t, u), env.NewJob(t, u)
+		// The last ones first, so that they are not stored in the order of their ids.
+		for _, part := range [][]domain.Event{batch[250:], batch[:250]} {
+			if _, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: a}, part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		var saveErr, deleteErr error
+		wg.Go(func() { _, saveErr = events.SaveBatch(ctx, u, account, app.ImportRun{JobID: b}, reversed) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * time.Millisecond)
+			_, deleteErr = events.DeleteByImport(ctx, u, a)
+		})
+		wg.Wait()
+		if saveErr != nil || deleteErr != nil {
+			t.Fatalf("round %d: saving: %v, deleting: %v", round, saveErr, deleteErr)
+		}
+		if n, err := events.DeleteByImport(ctx, u, b); err != nil || n != len(batch) {
+			t.Fatalf("round %d: the second import has %d events, %v; want %d", round, n, err, len(batch))
+		}
+	}
+}
+
+// More files than one step takes.
+func TestAnImportWithManyFilesIsDeletedInSteps(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	jobs := postgres.NewJobs(db)
+	u := env.NewUser(t)
+	id := env.NewJob(t, u)
+	media := make([]app.JobBlob, 10_001)
+	for i := range media {
+		n := strconv.Itoa(i)
+		media[i] = app.JobBlob{Path: "s/" + n, Key: "s/sha256/" + n, Bytes: 1}
+	}
+	if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := jobs.Get(ctx, u, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{10_000, 1, 0} {
+		outcome, left, err := jobs.Delete(ctx, u, id, job.UpdatedAt)
+		if err != nil || len(left) != want || (outcome == app.JobDeleted) != (want == 0) {
+			t.Fatalf("Delete = %v with %d keys, %v; want %d", outcome, len(left), err, want)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, id, left); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

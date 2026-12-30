@@ -406,14 +406,15 @@ ORDER BY b.path`, userID, jobID); err != nil {
 }
 
 // takeMedia moves the job's entries of blobs no other job of the user refers to
-// under their UndeletedPath and returns their keys, sorted.
+// under their UndeletedPath and returns their keys, sorted: takeAtOnce of them at
+// most, since nothing else gets at the user's ledgers meanwhile.
 func takeMedia(ctx context.Context, tx *sql.Tx, userID, jobID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 SELECT b.key, max(b.bytes) FROM import_job_blobs b
 WHERE b.user_id=$1 AND b.job_id=$2
   AND NOT EXISTS (SELECT 1 FROM import_job_blobs o
                   WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2 AND `+referring+`)
-GROUP BY b.key ORDER BY b.key COLLATE "C"`, userID, jobID)
+GROUP BY b.key ORDER BY b.key COLLATE "C" LIMIT $3`, userID, jobID, takeAtOnce)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +443,8 @@ DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND key = ANY($3::te
 	_, err = upsertLedger(ctx, tx, userID, jobID, payload)
 	return keys, err
 }
+
+const takeAtOnce = 10_000
 
 // referring is the condition for an entry o of a ledger to refer to its blob:
 // not one that is being deleted.

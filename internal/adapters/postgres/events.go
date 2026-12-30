@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,24 +126,23 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 
 // batchRows turns events into rows. ON CONFLICT cannot touch the same row
 // twice in one statement, so repeats of an upsert key collapse — the last one
-// wins, as sequential saves would have it. kept are the events of the rows.
+// wins, as sequential saves would have it. kept are the events of the rows. Both
+// are sorted by the key, bytewise: the order everything that locks more than one
+// event locks them in (deleteOwned), or two of them could end in a deadlock.
 //
 // The key is the source and external id as the row will hold them, without NUL
 // and with what is no UTF-8 replaced (as JSON does): ids that differ only by
 // that are one row, and keying on the raw ids would send both and fail the
 // whole statement.
 func batchRows(evs []domain.Event) (rows []batchRow, kept []domain.Event) {
-	key := func(ev domain.Event) string { return stored(ev.SourceID) + "\x00" + stored(ev.ExternalID) }
-	last := make(map[string]int, len(evs))
+	last := make(map[string]int, len(evs)) // key → index of the last event with it
 	for i, ev := range evs {
-		last[key(ev)] = i
+		last[stored(ev.SourceID)+"\x00"+stored(ev.ExternalID)] = i
 	}
 	rows = make([]batchRow, 0, len(last))
 	kept = make([]domain.Event, 0, len(last))
-	for i, ev := range evs {
-		if last[key(ev)] != i {
-			continue
-		}
+	for _, key := range slices.Sorted(maps.Keys(last)) {
+		ev := evs[last[key]]
 		row := batchRow{
 			SourceID: stored(ev.SourceID), ExternalID: stored(ev.ExternalID),
 			Type: clean(ev.Type), Category: clean(string(ev.Category)),
@@ -264,14 +265,7 @@ func (s *Events) SweepImport(ctx context.Context, userID string, run app.ImportR
 	if !isUUID(run.JobID) || run.RunID == "" {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM events WHERE user_id=$1 AND import_job_id=$2 AND import_run IS DISTINCT FROM $3`,
-		userID, run.JobID, run.RunID)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return s.deleteOwned(ctx, userID, run.JobID, run.RunID)
 }
 
 // DeleteByImport removes the events an import owns (targets and media cascade).
@@ -279,13 +273,34 @@ func (s *Events) DeleteByImport(ctx context.Context, userID, importJobID string)
 	if !isUUID(importJobID) {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM events WHERE user_id=$1 AND import_job_id=$2`, userID, importJobID)
+	return s.deleteOwned(ctx, userID, importJobID, "")
+}
+
+// deleteOwned deletes the events of an import, but for those the run keepRun
+// wrote ("" for none). It locks them first, in the order of batchRows: another import may be writing
+// the same events. Those it has taken over by then are not deleted.
+func (s *Events) deleteOwned(ctx context.Context, userID, jobID, keepRun string) (int, error) {
+	const owned = `user_id=$1 AND import_job_id=$2 AND ($3='' OR import_run IS DISTINCT FROM $3)`
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	if _, err := tx.ExecContext(ctx, `
+SELECT count(*) FROM (
+  SELECT 1 FROM events WHERE `+owned+`
+  ORDER BY source_id COLLATE "C", external_id COLLATE "C" FOR UPDATE) AS locked`, userID, jobID, keepRun); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM events WHERE `+owned, userID, jobID, keepRun)
 	if err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
-	return int(n), err
+	if err != nil {
+		return 0, err
+	}
+	return int(n), tx.Commit()
 }
 
 // clean drops NUL bytes, which neither text nor jsonb can hold; exports do
