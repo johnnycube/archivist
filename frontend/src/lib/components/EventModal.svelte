@@ -6,9 +6,12 @@
   import { api } from '#lib/api.js';
   import { applyAnnotation, changed, noteProblem } from '#lib/annotations.js';
   import { hasThread } from '#lib/threads.js';
+  import { tagProblem, withTag, withoutTag } from '#lib/tags.js';
   export let event;
   // The timeline already shows this event's conversation: no button to it.
   export let inThread = false;
+  // The account's tags ([{tag, events}]), offered while typing one.
+  export let knownTags = [];
   const dispatch = createEventDispatcher();
 
   // What the user adds: a star and a note. The form starts from the event
@@ -27,6 +30,8 @@
     favourite = !!ev?.favourite;
     note = ev?.note || '';
     noteError = '';
+    newTag = '';
+    tagError = '';
   }
   $: sync(event);
   $: dirty = changed(event, favourite, note);
@@ -34,7 +39,7 @@
   // send(ev, change) saves one part and puts the server's answer — the whole
   // annotation, also what another tab changed meanwhile — on ev: the event
   // that was open when it started, whatever is open when the answer comes.
-  async function send(ev, change) {
+  async function send(ev, change, part = 'note') {
     saving = true;
     try {
       const a = await api.annotate(ev.id, change);
@@ -42,7 +47,10 @@
       dispatch('annotated', ev);
       return a;
     } catch (e) {
-      if (shown.id === ev.id) noteError = e.message;
+      // Beside the field it is about.
+      if (shown.id !== ev.id) return null;
+      if (part === 'tags') tagError = e.message;
+      else noteError = e.message;
       return null;
     } finally {
       saving = false;
@@ -55,6 +63,30 @@
     const ev = event;
     const a = await send(ev, { favourite: !favourite });
     if (a && shown.id === ev.id) favourite = !!a.favourite;
+  }
+
+  // Tags are saved one change at a time, as the whole set the event then
+  // has; the list shown is the event's own, which the answer updates.
+  let newTag = '';
+  let tagError = '';
+  async function setTags(ev, tags) {
+    tagError = '';
+    const a = await send(ev, { tags }, 'tags');
+    return !!a;
+  }
+  async function addTag() {
+    const ev = event;
+    if (saving || !newTag.trim()) return;
+    tagError = tagProblem(newTag, ev.tags || []);
+    if (tagError) return;
+    if ((await setTags(ev, withTag(ev.tags, newTag))) && shown.id === ev.id) newTag = '';
+  }
+  function tagKey(e) {
+    // Enter and the comma end a tag; a comma is never part of one.
+    // Not while an input method composes: its Enter confirms a character.
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== ',')) return;
+    e.preventDefault();
+    addTag();
   }
 
   async function saveNote() {
@@ -177,6 +209,37 @@
           {/if}
         </div>
       {/if}
+      <div class="mytags">
+        <label for="ev-tag">Your tags</label>
+        <div class="taglist">
+          {#each event.tags || [] as tag (tag)}
+            <span class="tag">
+              {tag}<button
+                class="x"
+                disabled={saving}
+                aria-label={'Remove the tag ' + tag}
+                title="Remove this tag"
+                on:click={() => setTags(event, withoutTag(event.tags, tag))}
+              >
+                ×
+              </button>
+            </span>
+          {/each}
+          <input
+            id="ev-tag"
+            list="ev-known-tags"
+            bind:value={newTag}
+            on:keydown={tagKey}
+            placeholder="Add a tag, then Enter"
+            autocomplete="off"
+          />
+          <datalist id="ev-known-tags">
+            {#each knownTags as t (t.tag)}<option value={t.tag}></option>{/each}
+          </datalist>
+          <button disabled={saving || !newTag.trim()} on:click={addTag}>Add</button>
+        </div>
+        {#if tagError}<div class="err" style="margin:4px 0 0">{tagError}</div>{/if}
+      </div>
       <div class="mynote">
         <label for="ev-note">Your note</label>
         <textarea
@@ -214,9 +277,47 @@
     color: #f5c451;
     border-color: #f5c451;
   }
+  .mytags {
+    margin: 14px 0 0;
+  }
+  .taglist {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .taglist input {
+    flex: 1 1 140px;
+    min-width: 120px;
+    font: inherit;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px 2px 9px;
+    border-radius: 999px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .tag .x {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    padding: 0 5px;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .tag .x:hover {
+    color: var(--danger);
+  }
   .mynote {
     margin: 14px 0 10px;
   }
+  .mytags label,
   .mynote label {
     display: block;
     font-size: 12px;

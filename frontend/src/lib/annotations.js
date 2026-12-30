@@ -1,5 +1,5 @@
 // Helpers of what a user adds to an event: a favourite mark and a note
-// (POST /api/events/{id}/annotation).
+// (POST /api/events/{id}/annotation). Its tags: tags.js.
 
 // The server's limit for a note, in bytes of UTF-8 (app.MaxNoteBytes).
 export const MAX_NOTE_BYTES = 4096;
@@ -34,5 +34,7 @@ export function applyAnnotation(event, a) {
   else delete event.favourite;
   if (a && a.note) event.note = a.note;
   else delete event.note;
+  if (a && Array.isArray(a.tags) && a.tags.length) event.tags = a.tags;
+  else delete event.tags;
   return event;
 }

@@ -20,9 +20,8 @@ var ErrBadNote = errors.New("a note is at most 4096 bytes of text")
 // (Deps.Annotations nil and Deps.Events is not one).
 var ErrAnnotationsUnavailable = errors.New("annotations are not available on this server")
 
-// ErrNoAnnotationChange is a change that names neither the mark nor the
-// note.
-var ErrNoAnnotationChange = errors.New("nothing to change: give favourite, note or both")
+// ErrNoAnnotationChange is a change that names no part.
+var ErrNoAnnotationChange = errors.New("nothing to change: give favourite, note or tags")
 
 // Annotate changes what the user added to one of their events and returns
 // what the event has afterwards. favourite and note are changed
@@ -30,20 +29,29 @@ var ErrNoAnnotationChange = errors.New("nothing to change: give favourite, note 
 // never touches its note (and the other way round), whatever the caller
 // last saw. A note is kept as written but for surrounding white space; ""
 // removes it. ErrNotFound for an event the user does not have.
-func (s TimelineService) Annotate(ctx context.Context, userID, eventID string, favourite *bool, note *string) (domain.Annotation, error) {
+//
+// Tags replace the event's tags as a set and are normalized first
+// (NormalizeTags, ErrBadTags); an empty set removes them.
+func (s TimelineService) Annotate(ctx context.Context, userID, eventID string, change AnnotationChange) (domain.Annotation, error) {
 	if s.Annotations == nil {
 		return domain.Annotation{}, ErrAnnotationsUnavailable
 	}
-	if favourite == nil && note == nil {
+	if change.Favourite == nil && change.Note == nil && change.Tags == nil {
 		return domain.Annotation{}, ErrNoAnnotationChange
 	}
-	change := AnnotationChange{Favourite: favourite}
-	if note != nil {
-		text := strings.TrimSpace(*note)
+	if change.Note != nil {
+		text := strings.TrimSpace(*change.Note)
 		if len(text) > MaxNoteBytes || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 			return domain.Annotation{}, ErrBadNote
 		}
 		change.Note = &text
+	}
+	if change.Tags != nil {
+		tags, err := NormalizeTags(*change.Tags)
+		if err != nil {
+			return domain.Annotation{}, err
+		}
+		change.Tags = &tags
 	}
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()

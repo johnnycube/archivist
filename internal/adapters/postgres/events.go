@@ -777,6 +777,9 @@ func buildFilter(q app.Query) (string, []any, int) {
 	if q.Favourites {
 		where += favouriteFilter
 	}
+	if len(q.Tags) > 0 {
+		add(tagFilter, pq.Array(q.Tags))
+	}
 	if strings.TrimSpace(q.Search) != "" {
 		add(" AND search_vector @@ plainto_tsquery('simple', $%d)", q.Search)
 	}

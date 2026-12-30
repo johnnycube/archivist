@@ -48,14 +48,17 @@ type StoredEvent struct {
 	Event
 }
 
-// Annotation is what a user adds to one of their events: a favourite mark
-// and a note. The zero value is "nothing added".
+// Annotation is what a user adds to one of their events: a favourite mark,
+// a note and tags. The zero value is "nothing added".
 type Annotation struct {
 	Favourite bool
 	Note      string
+	// Tags are the user's labels, normalized (app.NormalizeTags): lower
+	// case, no duplicates, sorted.
+	Tags []string
 	// UpdatedAt is when it was last changed (zero for none).
 	UpdatedAt time.Time
 }
 
 // Empty reports whether there is nothing to store.
-func (a Annotation) Empty() bool { return !a.Favourite && a.Note == "" }
+func (a Annotation) Empty() bool { return !a.Favourite && a.Note == "" && len(a.Tags) == 0 }

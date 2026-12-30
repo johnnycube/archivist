@@ -1,6 +1,7 @@
 package rest_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -146,5 +147,116 @@ func TestAnnotationsOverHTTP(t *testing.T) {
 	}
 	if fav := decodeBody[annotatedPage](t, request(h, "GET", "/api/events?favourite=1", "", nil, c)); fav.Total != 0 {
 		t.Errorf("favourites after clearing = %d", fav.Total)
+	}
+}
+
+func TestTagsOverHTTP(t *testing.T) {
+	store := memory.NewStore(memory.Options{})
+	deps := newDeps(t)
+	deps.Users, deps.Sessions, deps.Accounts, deps.Events, deps.Jobs = store.Users, store.Sessions, store.Accounts, store.Events, store.Jobs
+	a := app.New(deps)
+	h := rest.New(a, false).Handler()
+	c := signup(t, h)
+	if rec := upload(t, h, c, "reddit", zipBytes(t)); rec.Code != http.StatusAccepted {
+		t.Fatalf("upload = %d %s", rec.Code, rec.Body.String())
+	}
+	drain(t, a)
+	type tagged struct {
+		ID   string   `json:"id"`
+		Tags []string `json:"tags"`
+	}
+	type page struct {
+		Events []tagged `json:"events"`
+		Total  int      `json:"total"`
+	}
+	all := decodeBody[page](t, request(h, "GET", "/api/events?limit=50", "", nil, c))
+	if len(all.Events) < 3 {
+		t.Fatalf("%d events", len(all.Events))
+	}
+	first, second := all.Events[0].ID, all.Events[1].ID
+	url := func(id string) string { return "/api/events/" + id + "/annotation" }
+
+	if rec := request(h, "GET", "/api/tags", "", nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tags": []`) {
+		t.Errorf("no tags = %d %s", rec.Code, rec.Body.String())
+	}
+	rec := request(h, "POST", url(first), `{"tags":["  Holiday ","to READ","holiday","<b>x</b>"]}`, nil, c)
+	got := decodeBody[tagged](t, rec)
+	if rec.Code != 200 || strings.Join(got.Tags, "|") != "<b>x</b>|holiday|to read" {
+		t.Fatalf("tagging = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(h, "POST", url(second), `{"tags":["holiday"],"favourite":true}`, nil, c); rec.Code != 200 {
+		t.Fatalf("tags with a star = %d %s", rec.Code, rec.Body.String())
+	}
+	// A star alone leaves the tags; the answer has them.
+	if rec := request(h, "POST", url(first), `{"favourite":true}`, nil, c); !strings.Contains(rec.Body.String(), `"to read"`) {
+		t.Errorf("a star dropped the tags: %s", rec.Body.String())
+	}
+	// On the event wherever it is read.
+	if one := decodeBody[tagged](t, request(h, "GET", "/api/events/"+first, "", nil, c)); len(one.Tags) != 3 {
+		t.Errorf("the event = %+v", one)
+	}
+	if exp := request(h, "GET", "/api/export/events?tag=to%20read", "", nil, c); strings.Count(exp.Body.String(), `"tags":[`) != 1 || !strings.Contains(exp.Body.String(), `"to read"`) {
+		t.Errorf("the export by tag:\n%.400s", exp.Body.String())
+	}
+	// The list and the filter, which takes a tag in any case.
+	tags := request(h, "GET", "/api/tags", "", nil, c).Body.String()
+	if strings.Count(tags, `"tag":`) != 3 || !strings.Contains(tags, `"events": 2`) {
+		t.Errorf("tags = %s", tags)
+	}
+	for qs, want := range map[string]int{
+		"tag=holiday": 2, "tag=HOLIDAY": 2, "tag=%20Holiday%20": 2, "tag=to%20read": 1, "tag=to%20read,holiday": 2,
+		"tag=nothing": 0, "tag=holiday&favourite=1": 2, "tag=to%20read&favourite=1": 1, "tag=": len(all.Events), "tag=,": len(all.Events),
+	} {
+		if p := decodeBody[page](t, request(h, "GET", "/api/events?limit=50&"+qs, "", nil, c)); p.Total != want {
+			t.Errorf("%s: total %d; want %d", qs, p.Total, want)
+		}
+	}
+	if rec := request(h, "GET", "/api/events/histogram?tag=holiday", "", nil, c); rec.Code != 200 {
+		t.Errorf("histogram by tag = %d", rec.Code)
+	}
+	if rec := request(h, "GET", "/api/events?collapse=1&tag=holiday", "", nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"total": 2`) {
+		t.Errorf("collapsed by tag = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Refusals: nothing is stored of a set with one bad tag.
+	long := strings.Repeat("a", app.MaxTagBytes+1)
+	many := `"t0"` + strings.Repeat(`,"t`, 0)
+	for i := 1; i <= app.MaxTagsPerEvent; i++ {
+		many += `,"t` + strings.Repeat("x", i) + `"`
+	}
+	for name, body := range map[string]string{
+		"an empty tag": `{"tags":["fine",""]}`, "a comma": `{"tags":["a,b"]}`, "too long": `{"tags":["` + long + `"]}`,
+		"a control character": `{"tags":["a\u0007b"]}`, "too many": `{"tags":[` + many + `]}`, "not a list": `{"tags":"holiday"}`,
+		"not strings": `{"tags":[1,2]}`,
+	} {
+		if rec := request(h, "POST", url(first), body, nil, c); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s; want 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	if one := decodeBody[tagged](t, request(h, "GET", "/api/events/"+first, "", nil, c)); len(one.Tags) != 3 {
+		t.Errorf("after the refusals the event = %+v", one)
+	}
+	// A filter of the most tags at their longest is not too long a parameter.
+	full := make([]string, app.MaxFilterTags)
+	for i := range full {
+		full[i] = fmt.Sprintf("%0*d", app.MaxTagBytes, i)
+	}
+	if rec := request(h, "GET", "/api/events?tag="+strings.Join(full, ","), "", nil, c); rec.Code != 200 {
+		t.Errorf("a filter of %d long tags = %d %.120s", len(full), rec.Code, rec.Body.String())
+	}
+	for _, qs := range []string{"tag=" + long, "tag=a%07b", "tag=" + strings.Join(full, ",") + ",one-more"} {
+		if rec := request(h, "GET", "/api/events?"+qs, "", nil, c); rec.Code != http.StatusBadRequest {
+			t.Errorf("%.20s = %d; want 400", qs, rec.Code)
+		}
+	}
+	// [] removes them; null is "unchanged", and alone it is no change.
+	if rec := request(h, "POST", url(second), `{"tags":[]}`, nil, c); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tags": []`) {
+		t.Errorf("removing = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(h, "POST", url(first), `{"tags":null}`, nil, c); rec.Code != http.StatusBadRequest {
+		t.Errorf("tags null alone = %d; want 400", rec.Code)
+	}
+	if rec := request(h, "GET", "/api/tags", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("tags without a session = %d", rec.Code)
 	}
 }

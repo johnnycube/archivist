@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/{id}/cancel", s.requireUser(s.handleImportCancel))
 	mux.Handle("DELETE /api/imports/{id}", s.requireUser(s.handleImportDelete))
 	mux.Handle("GET /api/connections", s.requireUser(s.handleConnections))
+	mux.Handle("GET /api/tags", s.requireUser(s.handleTags))
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
 	mux.Handle("GET /api/events/{id}", s.requireUser(s.handleEvent))
@@ -834,6 +835,10 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 			return app.Query{}, err
 		}
 	}
+	// Room for the most tags a filter takes, each at its longest.
+	if err := checkText("tag", p.Get("tag"), app.MaxFilterTags*(app.MaxTagBytes+1)); err != nil {
+		return app.Query{}, err
+	}
 	if len(p.Get("q")) > maxSearchBytes {
 		return app.Query{}, errBadParam{fmt.Sprintf("q is too long: at most %d bytes", maxSearchBytes)}
 	}
@@ -851,6 +856,14 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 		q.Favourites = true
 	default:
 		return q, errBadParam{"bad favourite: want 1 or 0"}
+	}
+	if tags := csv(p.Get("tag")); len(tags) > 0 {
+		// The same rules as for setting them, so that what was set is found.
+		norm, err := app.NormalizeTagFilter(tags)
+		if err != nil {
+			return q, errBadParam{fmt.Sprintf("bad tag: at most %d tags, each as a tag can be set", app.MaxFilterTags)}
+		}
+		q.Tags = norm
 	}
 	if id := p.Get("thread"); id != "" {
 		if uuid.Validate(id) != nil || len(id) != 36 {
