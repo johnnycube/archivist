@@ -151,6 +151,7 @@ try {
   execFileSync('go', ['build', '-o', join(work, 'archivist'), './cmd/server'], { cwd: join(site, '..'), stdio: 'inherit' });
   await new Promise((done, failed) => provider.once('error', failed).listen(port + 1, '127.0.0.1', done));
   // Whoever answers on the port must be the server started here: it gets an account and the exports.
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the server on this machine
   if (await fetch(app).then(() => true, () => false)) throw new Error(`port ${port} is in use`);
   server = spawn(join(work, 'archivist'), {
     cwd: work,
@@ -173,6 +174,7 @@ try {
     }
   });
   await until('the start of the server', async () => {
+    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the server on this machine
     return (await fetch(`${app}/readyz`)).ok;
   });
   browser = await chromium.launch(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {});
