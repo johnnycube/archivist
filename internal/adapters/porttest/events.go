@@ -256,6 +256,18 @@ func RunEventRepository(t *testing.T, factory func(t *testing.T) (app.EventRepos
 		}
 	})
 
+	t.Run("SaveBatch takes ids a store cannot tell apart", func(t *testing.T) {
+		repo, env := factory(t)
+		who := newTenant(t, env)
+		// NUL and what is no UTF-8 may be dropped or replaced: whether these are
+		// one event or several is the store's, but the batch is saved.
+		mustBatch(t, repo, who.user, who.account, env.NewJob(t, who.user),
+			post("x\xff", day(1), "1", ""), post("x\xfe", day(1), "2", ""), post("y", day(1), "3", ""), post("y\x00", day(1), "4", ""), post("ok", day(2), "ok", ""))
+		if p := timeline(t, repo, app.Query{UserID: who.user}); p.Total < 3 || p.Events[0].Title != "ok" {
+			t.Errorf("total = %d, first = %+v", p.Total, p.Events)
+		}
+	})
+
 	t.Run("DeleteByImport removes only what the import still owns", func(t *testing.T) {
 		repo, env := factory(t)
 		who, stranger := newTenant(t, env), newTenant(t, env)

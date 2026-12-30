@@ -349,6 +349,9 @@ func productDirIs(member string, names []string) bool {
 	return len(dirs) > 0 && contains(names, dirs[0])
 }
 
+// clip cuts a text after n bytes, between two characters.
+func clip(s string, n int) string { return strings.ToValidUTF8(s[:min(len(s), n)], "") }
+
 // unreadComponent is the record of something that is no readable entry.
 func unreadComponent(data []byte) []byte {
 	return bytes.ToValidUTF8(data[:min(len(data), maxStrayBytes)], []byte("\ufffd"))

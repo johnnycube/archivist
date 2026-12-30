@@ -95,7 +95,7 @@ func onlyZone(c component) bool {
 // calendarName bounds the name, which every appointment carries: a long one
 // would be stored as often as there are appointments.
 func calendarName(s string) string {
-	return strings.TrimSpace(strings.ToValidUTF8(s[:min(len(s), 200)], ""))
+	return strings.TrimSpace(clip(s, 200))
 }
 
 func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
@@ -129,6 +129,8 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	}
 	if end, _ := calendarTime(props.first("DTEND"), zone); !end.IsZero() {
 		meta(ev, "end", end.Format(time.RFC3339))
+	} else {
+		meta(ev, "end", props.raw("DTEND"))
 	}
 	meta(ev, "duration", props.raw("DURATION"))
 	calendar := firstNonEmpty(e.Calendar, calendarName(strings.TrimSuffix(path.Base(raw.Member), path.Ext(raw.Member))))

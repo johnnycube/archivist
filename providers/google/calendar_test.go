@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
@@ -192,8 +193,12 @@ func TestCalendarText(t *testing.T) {
 	if ev.Metadata["organizer"] != "Doe; Jane: MD <jane@example.com>" {
 		t.Errorf("organizer = %v", ev.Metadata["organizer"])
 	}
+	if ev = read1("DTEND:soon"); ev.Metadata["end"] != "soon" {
+		t.Errorf("end = %v", ev.Metadata["end"])
+	}
 	// "Local" is the time zone of the server, not of the calendar.
-	if ev = read1("DTSTART;TZID=Local:20240704T100000"); !ev.OccurredAt.Equal(time.Date(2024, 7, 4, 10, 0, 0, 0, time.UTC)) {
+	ev = read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:Pacific/Kiritimati\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Local:20240704T140000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")[0]
+	if !ev.OccurredAt.Equal(time.Date(2024, 7, 4, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("OccurredAt = %v", ev.OccurredAt)
 	}
 }
@@ -208,6 +213,9 @@ func TestContactText(t *testing.T) {
 
 // What nothing shows is listed as it is written.
 func TestContactOther(t *testing.T) {
+	if o := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nKEY:"+strings.Repeat("k", 5000)+"\r\nEND:VCARD\r\n")[0].Metadata["other"].([]string); len(o[0]) != 1000 {
+		t.Errorf("a long line is not bounded: %d bytes", len(o[0]))
+	}
 	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nORG:\r\nORG:A\r\nORG:B\r\nitem1.X-ABDATE:20200101\r\nitem1.X-ABLabel:Anniversary\r\nEND:VCARD\r\n")[0]
 	if ev.Metadata["organization"] != "A" || fmt.Sprint(ev.Metadata["other"]) != "[ORG:B item1.X-ABDATE:20200101 item1.X-ABLabel:Anniversary]" {
 		t.Errorf("contact = %+v", ev)
@@ -222,6 +230,12 @@ func TestContactIDs(t *testing.T) {
 	}
 	if id("BDAY:2000-01-01\r\n") == id("NOTE:x\r\n") {
 		t.Error("two contacts of one name and number have the same id")
+	}
+	if id("UID:7\r\nNOTE:x\r\n") != id("UID:7\r\n") {
+		t.Error("the id of the card is not used")
+	}
+	if a := id("UID:\xff\r\n"); a == id("UID:\xfe\r\n") || !utf8.ValidString(a) {
+		t.Errorf("a damaged id is used: %q", a)
 	}
 	if id("NOTE:x\r\nPHOTO:https://a\r\nCATEGORIES:a\r\n") != id("PHOTO:https://b\r\nNOTE:x\r\n") {
 		t.Error("the picture or a label changes the id of a contact")

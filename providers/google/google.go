@@ -703,7 +703,7 @@ func unknown(base domain.Event, raw provider.RawRecord, title string, fields map
 	ev.Type, ev.Category = "google.unknown", domain.CategoryOther
 	ev.Title = firstNonEmpty(title, "Unrecognized Google record")
 	ev.ExternalID = "g.unknown:" + short(raw.Kind+"\x00"+string(raw.Payload))
-	meta(ev, "member", raw.Member)
+	meta(ev, "member", clip(raw.Member, 1000)) // of many records of one file, each has it
 	meta(ev, "kind", raw.Kind)
 	for k, v := range fields {
 		meta(ev, headerKey(k), v)

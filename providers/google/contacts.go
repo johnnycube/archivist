@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
@@ -70,7 +71,11 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	} else if photo != "" {
 		metaAny(ev, "photo_in_archive", true) // the picture itself
 	}
-	ev.ExternalID = "g.contact:" + firstNonEmpty(card.raw("UID"), contactID(string(raw.Payload)))
+	uid := card.raw("UID")
+	if uid == "" || !utf8.ValidString(uid) { // the store would make damaged ids alike
+		uid = contactID(string(raw.Payload))
+	}
+	ev.ExternalID = "g.contact:" + uid
 	return one(ev), nil
 }
 
@@ -91,7 +96,8 @@ func contactID(card string) string {
 	return short(id.String())
 }
 
-// Of the fields an event shows, these with all their values, those only once.
+// Of the fields an event shows, these with all their values (N only makes up for
+// a missing FN), those only once.
 var (
 	listedContactFields = []string{"BEGIN", "END", "VERSION", "PRODID", "REV", "N", "EMAIL", "TEL", "IMPP", "URL", "ADR", "CATEGORIES", "NOTE"}
 	singleContactFields = []string{"UID", "FN", "NICKNAME", "ORG", "TITLE", "BDAY", "PHOTO"}
@@ -110,7 +116,7 @@ func otherLines(card string) []string {
 		case contains(singleContactFields, name) && (!shown[name] || strings.TrimSpace(p.value) == ""):
 			shown[name] = shown[name] || strings.TrimSpace(p.value) != ""
 		default:
-			out = append(out, line)
+			out = append(out, clip(line, 1000)) // a key or a logo is no reason to lose the rest
 		}
 	}
 	return out
