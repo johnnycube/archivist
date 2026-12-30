@@ -237,7 +237,8 @@ func (s TimelineService) Media(ctx context.Context, userID, eventID string, idx 
 	path := ev.SourceID + "/" + ev.Media[idx].BlobKey
 	key := path
 	if s.Jobs != nil {
-		k, ok, err := s.Jobs.MediaKey(ctx, userID, ev.ImportJobID, path)
+		// Imports from before LedgerPath may have recorded a long path as it is.
+		k, ok, err := s.Jobs.MediaKey(ctx, userID, ev.ImportJobID, LedgerPath(ev.SourceID, ev.Media[idx].BlobKey), path)
 		if err != nil {
 			return nil, "", err
 		}

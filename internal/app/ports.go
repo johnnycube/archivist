@@ -674,8 +674,8 @@ type ImportObserver interface {
 	ImportFinished(source, outcome string, duration time.Duration, events int)
 }
 
-// JobBlob is one media member a job's run stored: Path is "<source>/<archive
-// member path>" — what events refer to — and Key the content-addressed key the
+// JobBlob is one media member a job's run stored: Path is its LedgerPath —
+// what events refer to — and Key the content-addressed key the
 // blob lies under (MediaKey), Bytes its size.
 type JobBlob struct {
 	Path  string
@@ -740,21 +740,27 @@ type Jobs interface {
 	RequestCancel(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
 	// RecordBlobs notes what a run of the user's job stored (the job's
 	// ledger): per path, the key and size. Recording a path again replaces its
-	// key and size; a job that is not the user's records nothing. Ledger
-	// entries go with the job row. orphaned are the keys the replaced entries
-	// had that no ledger entry of the user refers to any more — blobs to
-	// delete (a reprocess moving media recorded under its path, before
-	// content addressing, to its content key). Never nil.
-	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []string, err error)
+	// key and size, also within one call: of entries with the same path the
+	// last one counts. A job that is not the user's records nothing. Ledger
+	// entries go with the job row. orphaned are the blobs to delete: the keys
+	// (each once, with its size; no Path) the replaced entries had that no
+	// ledger entry of the user refers to any more. The same step gives each an
+	// entry under its UndeletedPath, so none is lost sight of when the answer
+	// or the deletion fails; ForgetBlobs removes it. Never nil.
+	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []JobBlob, err error)
+	// ForgetBlobs removes the entries the user's job has under the
+	// UndeletedPath of the keys: their blobs are deleted. It touches no other.
+	ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error
 	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
 	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
 	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)
-	// MediaKey resolves path ("<source>/<member path>") to the key its blob
-	// lies under: in the ledger of the user's job jobID, else in the ledger of
-	// the user's most recent job that recorded the path; ok is false when no
-	// job of the user did (media stored before the ledger existed, seeded
-	// media).
-	MediaKey(ctx context.Context, userID, jobID, path string) (key string, ok bool, err error)
+	// MediaKey resolves a file to the key its blob lies under. paths are the
+	// names it may be recorded by (its LedgerPath; its path as it is, by an
+	// earlier version), the preferred one first. It is looked for by all of
+	// them in the ledger of the user's job jobID, then in the ledger of the
+	// user's most recent job that recorded one; ok is false when no job of the
+	// user did (media stored before the ledger existed, seeded media).
+	MediaKey(ctx context.Context, userID, jobID string, paths ...string) (key string, ok bool, err error)
 	// ReleaseLegacyMedia follows a completed run of the user's job. If the
 	// job's earlier runs stored media under its path (before content
 	// addressing: an import older than migration 0025), it returns the paths

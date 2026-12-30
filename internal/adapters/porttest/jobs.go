@@ -724,7 +724,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if err != nil || base.BlobBytes != 0 {
 			t.Fatalf("Usage before recording = %+v, %v", base, err)
 		}
-		record := func(user, job string, blobs ...app.JobBlob) []string {
+		record := func(user, job string, blobs ...app.JobBlob) []app.JobBlob {
 			t.Helper()
 			orphaned, err := jobs.RecordBlobs(ctx, user, job, blobs)
 			if err != nil || orphaned == nil {
@@ -762,6 +762,21 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		} {
 			if got, ok, err := jobs.MediaKey(ctx, c.user, c.job, c.path); err != nil || !ok || got != c.want {
 				t.Errorf("MediaKey(%s) = %q, %v, %v; want %q", c.path, got, ok, err, c.want)
+			}
+		}
+		// By several names: the job's own entry comes before another job's,
+		// whichever name it has; within a job the first name counts.
+		for _, c := range []struct {
+			job, want string
+			paths     []string
+		}{
+			{a.ID, "s/sha256/ccc", []string{"s/other-name.jpg", "s/only-a.jpg"}},
+			{b.ID, "s/sha256/aaa", []string{"s/only-a.jpg", "s/other-name.jpg"}},
+			{b.ID, "s/sha256/bbb", []string{"s/IMG-1.jpg", "s/other-name.jpg"}},
+			{b.ID, "s/sha256/aaa", []string{"s/other-name.jpg", "s/IMG-1.jpg"}},
+		} {
+			if got, ok, err := jobs.MediaKey(ctx, u, c.job, c.paths...); err != nil || !ok || got != c.want {
+				t.Errorf("MediaKey(%v) = %q, %v, %v; want %q", c.paths, got, ok, err, c.want)
 			}
 		}
 		for _, c := range []struct{ user, job, path string }{
@@ -817,7 +832,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		orphaned, err := jobs.RecordBlobs(ctx, u, a.ID, []app.JobBlob{
 			{Path: "s/x.jpg", Key: "s/sha256/x", Bytes: 3}, {Path: "s/y.jpg", Key: "s/sha256/y", Bytes: 4},
 		})
-		if err != nil || !slices.Equal(orphaned, []string{"s/x.jpg"}) {
+		if err != nil || !slices.Equal(orphaned, []app.JobBlob{{Key: "s/x.jpg", Bytes: 3}}) {
 			t.Errorf("RecordBlobs (remap) = %v, %v; want [s/x.jpg]", orphaned, err)
 		}
 		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/x" {
@@ -825,6 +840,54 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		}
 		if orphaned, _ := jobs.RecordBlobs(ctx, u, a.ID, []app.JobBlob{{Path: "s/x.jpg", Key: "s/sha256/x", Bytes: 3}}); len(orphaned) != 0 {
 			t.Errorf("recording the same key again orphaned %v", orphaned)
+		}
+	})
+
+	t.Run("of entries with the same path in one call the last counts and the others' keys are reported", func(t *testing.T) {
+		jobs, env := factory(t)
+		u, other := env.NewUser(t), env.NewUser(t)
+		a := newJob(t, jobs, u, 0)
+		entries := []app.JobBlob{
+			{Path: "s/x.jpg", Key: "s/sha256/one", Bytes: 1},
+			{Path: "s/kept.jpg", Key: "s/sha256/kept", Bytes: 10},
+			{Path: "s/x.jpg", Key: "s/sha256/kept", Bytes: 10}, // replaced too, but kept.jpg has it
+			{Path: "s/x.jpg", Key: "s/sha256/two", Bytes: 2},
+			{Path: "s/x.jpg", Key: "s/sha256/one", Bytes: 1},
+			{Path: "s/x.jpg", Key: "s/sha256/three", Bytes: 3},
+		}
+		if orphaned, err := jobs.RecordBlobs(ctx, other, a.ID, entries); err != nil || orphaned == nil || len(orphaned) != 0 {
+			t.Errorf("another user's RecordBlobs = %#v, %v; want empty", orphaned, err)
+		}
+		orphaned, err := jobs.RecordBlobs(ctx, u, a.ID, entries)
+		if err != nil || !slices.Equal(orphaned, []app.JobBlob{{Key: "s/sha256/one", Bytes: 1}, {Key: "s/sha256/two", Bytes: 2}}) {
+			t.Errorf("RecordBlobs = %v, %v; want one (1) and two (2)", orphaned, err)
+		}
+		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/three" {
+			t.Errorf("MediaKey = %q, want the last entry's", got)
+		}
+		// The replaced ones count, and belong to the job, until they are gone.
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 16 {
+			t.Errorf("BlobBytes = %d, want 16 (one and two are not deleted yet)", use.BlobBytes)
+		}
+		for _, c := range []struct{ user, job string }{{other, a.ID}, {u, unknownID}, {u, malformedID}, {malformedID, a.ID}} {
+			if err := jobs.ForgetBlobs(ctx, c.user, c.job, []string{"s/sha256/one"}); err != nil {
+				t.Errorf("ForgetBlobs(%q, %q) = %v", c.user, c.job, err)
+			}
+		}
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 16 {
+			t.Errorf("BlobBytes = %d, want 16: another user, or for another job, removed an entry", use.BlobBytes)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, a.ID, []string{"s/sha256/one", "s/sha256/kept", "s/never"}); err != nil {
+			t.Error(err)
+		}
+		if got, err := jobs.ExclusiveBlobs(ctx, u, a.ID); err != nil || !slices.Equal(got, []string{"s/sha256/kept", "s/sha256/three", "s/sha256/two"}) {
+			t.Errorf("ExclusiveBlobs = %v, %v; want all but one", got, err)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, a.ID, []string{"s/sha256/two"}); err != nil {
+			t.Error(err)
+		}
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 13 {
+			t.Errorf("BlobBytes = %d, want 13", use.BlobBytes)
 		}
 	})
 

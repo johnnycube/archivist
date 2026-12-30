@@ -2,7 +2,10 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,5 +105,40 @@ func TestReleaseLegacyMedia(t *testing.T) {
 	record(b, app.JobBlob{Path: "whatsapp/IMG-1.jpg", Key: "whatsapp/sha256/1b", Bytes: 1})
 	if got := release(u, b); !slices.Equal(got, []string{"whatsapp/IMG-1.jpg"}) {
 		t.Errorf("released %v; want IMG-1", got)
+	}
+}
+
+// Paths that are the same only once stored (what is no UTF-8 is replaced) are
+// one entry, not a statement the database refuses.
+func TestRecordBlobsWithPathsThatAreNoUTF8(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	jobs := postgres.NewJobs(db)
+	u := env.NewUser(t)
+	job := env.NewJob(t, u)
+	orphaned, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{
+		{Path: "s/caf\xe9.jpg", Key: "s/sha256/1", Bytes: 1}, {Path: "s/caf\xe8.jpg", Key: "s/sha256/2", Bytes: 2}, {Path: "s/y.jpg", Key: "s/sha256/3", Bytes: 4},
+	})
+	if err != nil || len(orphaned) != 1 || orphaned[0] != (app.JobBlob{Key: "s/sha256/1", Bytes: 1}) {
+		t.Fatalf("RecordBlobs = %v, %v; want [s/sha256/1]", orphaned, err)
+	}
+	if got, ok, err := jobs.MediaKey(ctx, u, job, app.LedgerPath("s", "caf\xe9.jpg")); err != nil || !ok || got != "s/sha256/2" {
+		t.Errorf("MediaKey = %q, %v, %v; want the last entry's", got, ok, err)
+	}
+	// The longest path LedgerPath gives fits the index, whatever is in it.
+	random := make([]byte, 4000)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	name := hex.EncodeToString(random)
+	for !strings.HasSuffix(app.LedgerPath("whatsapp", name), name) {
+		name = name[1:]
+	}
+	for _, name := range []string{name, strings.Repeat(name, 20)} {
+		path := app.LedgerPath("whatsapp", name)
+		if _, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{{Path: path, Key: "s/sha256/9", Bytes: 9}}); err != nil {
+			t.Errorf("a path of %d bytes (name of %d): %v", len(path), len(name), err)
+		}
 	}
 }

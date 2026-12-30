@@ -217,10 +217,10 @@ func (j *Jobs) Stats(context.Context) (app.JobStats, error) {
 
 // RecordBlobs sets the job's ledger entries if the job is the user's, and
 // reports the keys the replaced entries had that nothing refers to any more.
-func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
+func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	orphaned := []string{}
+	orphaned := []app.JobBlob{}
 	if job, ok := j.m[jobID]; !ok || job.UserID != userID || len(blobs) == 0 {
 		return orphaned, nil
 	}
@@ -229,23 +229,39 @@ func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.
 		ledger = map[string]ledgerEntry{}
 		j.blobs[jobID] = ledger
 	}
-	replaced := map[string]bool{}
+	replaced := map[string]int64{} // key → size
 	for _, b := range blobs {
 		if old, ok := ledger[b.Path]; ok && old.key != b.Key {
-			replaced[old.key] = true
+			replaced[old.key] = old.bytes
 		}
 		ledger[b.Path] = ledgerEntry{key: b.Key, bytes: b.Bytes}
 	}
 	if len(replaced) > 0 {
 		inUse := j.userBlobs(userID)
-		for k := range replaced {
+		for k, size := range replaced {
 			if _, used := inUse[k]; !used {
-				orphaned = append(orphaned, k)
+				orphaned = append(orphaned, app.JobBlob{Key: k, Bytes: size})
 			}
 		}
-		sort.Strings(orphaned)
+		sort.Slice(orphaned, func(a, b int) bool { return orphaned[a].Key < orphaned[b].Key })
+	}
+	for _, b := range orphaned {
+		ledger[app.UndeletedPath(b.Key)] = ledgerEntry{key: b.Key, bytes: b.Bytes}
 	}
 	return orphaned, nil
+}
+
+// ForgetBlobs removes the entries of blobs that are deleted.
+func (j *Jobs) ForgetBlobs(_ context.Context, userID, jobID string, keys []string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
+		return nil
+	}
+	for _, k := range keys {
+		delete(j.blobs[jobID], app.UndeletedPath(k))
+	}
+	return nil
 }
 
 // ReleaseLegacyMedia returns none: this store never held media stored by path.
@@ -281,13 +297,13 @@ func (j *Jobs) ExclusiveBlobs(_ context.Context, userID, jobID string) ([]string
 	return keys, nil
 }
 
-// MediaKey looks the path up in the job's ledger, then in the user's most
-// recent job that recorded it.
-func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, bool, error) {
+// MediaKey looks the paths up in the job's ledger, then in the user's most
+// recent job that recorded one.
+func (j *Jobs) MediaKey(_ context.Context, userID, jobID string, paths ...string) (string, bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if job, ok := j.m[jobID]; ok && job.UserID == userID {
-		if e, ok := j.blobs[jobID][path]; ok {
+		if e, ok := firstEntry(j.blobs[jobID], paths); ok {
 			return e.key, true, nil
 		}
 	}
@@ -295,7 +311,7 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 	key, found := "", false
 	for id, ledger := range j.blobs {
 		job := j.m[id]
-		e, ok := ledger[path]
+		e, ok := firstEntry(ledger, paths)
 		if !ok || job.UserID != userID {
 			continue
 		}
@@ -304,6 +320,15 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 		}
 	}
 	return key, found, nil
+}
+
+func firstEntry(ledger map[string]ledgerEntry, paths []string) (ledgerEntry, bool) {
+	for _, p := range paths {
+		if e, ok := ledger[p]; ok {
+			return e, true
+		}
+	}
+	return ledgerEntry{}, false
 }
 
 func (j *Jobs) Claim(_ context.Context) (domain.ImportJob, bool, error) {
