@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -295,4 +296,50 @@ func TestMediaWithALongPathIsServed(t *testing.T) {
 		}
 		_ = rc.Close()
 	}
+}
+
+// lostAnswer stores a file and fails: the answer of the store did not arrive.
+type lostAnswer struct{ *memBlobs }
+
+func (b lostAnswer) Put(ctx context.Context, userID, key string, r io.Reader) error {
+	if err := b.memBlobs.Put(ctx, userID, key, r); err != nil {
+		return err
+	}
+	if strings.Contains(key, "/sha256/") {
+		return errors.New("connection reset")
+	}
+	return nil
+}
+
+func TestMediaTheStoreDidNotConfirmIsRecorded(t *testing.T) {
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	a.Worker.Blobs = lostAnswer{blobs}
+	if job := runMedia(t, a, blobs, zipInOrder(t, [2]string{"x.jpg", "123"}), 3, 1); job.Status != domain.JobError {
+		t.Errorf("status = %s", job.Status)
+	}
+}
+
+// flakyJobs fails to record a number of times.
+type flakyJobs struct {
+	app.Jobs
+	fail *int
+}
+
+func (j flakyJobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
+	if *j.fail > 0 {
+		*j.fail--
+		return nil, errors.New("connection reset")
+	}
+	return j.Jobs.RecordBlobs(ctx, userID, jobID, blobs)
+}
+
+func TestMediaIsRecordedWhenTheDatabaseFailsForAMoment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blobs := newMemBlobs()
+		a := newImportApp(t, blobs)
+		fail := 2
+		a.Worker.Jobs = flakyJobs{a.Worker.Jobs, &fail}
+		runMedia(t, a, blobs, zipInOrder(t, [2]string{"x.jpg", "123"}), 3, 1)
+	})
 }

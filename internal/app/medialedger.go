@@ -37,9 +37,10 @@ func LedgerPath(source, member string) string {
 const undeletedSource = "undeleted"
 
 // mediaLedger records what a run stores (Jobs.RecordBlobs) — what the storage
-// quota counts and DeleteJob cleans up after — in batches as the run goes, so
-// a crash of the server loses at most one, and deletes the blobs that entries
-// replaced in it leave unreferenced.
+// quota counts and DeleteJob cleans up after — in batches as the run goes, and
+// deletes the blobs that entries replaced in it leave unreferenced. A batch is
+// lost only when the server crashes, or the database is still down when the run
+// has ended (settle); reprocessing the import records it then.
 type mediaLedger struct {
 	jobs    Jobs
 	blobs   Blobs
@@ -56,22 +57,28 @@ func (l *mediaLedger) add(ctx context.Context, b JobBlob) error {
 	return nil
 }
 
+// addUnsure notes a blob the store said it could not take: it may have it all
+// the same, when only its answer was lost. No file refers to the entry; it is
+// there so that the blob counts, and is deleted with the import.
+func (l *mediaLedger) addUnsure(b JobBlob) {
+	b.Path = LedgerPath(undeletedSource, b.Key)
+	l.pending = append(l.pending, b)
+}
+
 // record writes the pending entries and deletes the blobs nothing refers to
-// after it. One that cannot be deleted goes back into the ledger, pending
-// again: it counts, and is deleted with the import.
+// after it. One that cannot be deleted goes back into the ledger: it counts,
+// and is deleted with the import.
 func (l *mediaLedger) record(ctx context.Context) error {
-	if len(l.pending) == 0 {
-		return nil
+	for len(l.pending) > 0 { // at most twice: an entry put back replaces none
+		orphaned, err := l.jobs.RecordBlobs(ctx, l.job.UserID, l.job.ID, l.pending)
+		if err != nil {
+			// The entries stay: settle (which a cancellation does not stop)
+			// tries again. A blob in no ledger would be counted nowhere and
+			// deleted with nothing.
+			return serverFault{err}
+		}
+		l.pending = append(l.pending[:0], l.remove(ctx, orphaned)...)
 	}
-	orphaned, err := l.jobs.RecordBlobs(ctx, l.job.UserID, l.job.ID, l.pending)
-	if err != nil {
-		// The entries stay: settle (which a cancellation does not stop)
-		// tries again. A blob in no ledger would be counted nowhere and
-		// deleted with nothing.
-		return serverFault{err}
-	}
-	l.pending = l.pending[:0]
-	l.pending = append(l.pending, l.remove(ctx, orphaned)...)
 	return nil
 }
 
@@ -96,11 +103,19 @@ func (l *mediaLedger) remove(ctx context.Context, orphaned []JobBlob) (kept []Jo
 	return nil
 }
 
-// settle ends the run: it records what is pending, and what the deletions that
-// follow from it leave. ctx must not end with the run's.
+// settleWaits are the pauses before settle tries again.
+var settleWaits = []time.Duration{time.Second, 5 * time.Second}
+
+// settle ends the run: it records what is pending, and tries again when the
+// database fails for a moment. ctx must not end with the run's.
 func (l *mediaLedger) settle(ctx context.Context) error {
-	if err := l.record(ctx); err != nil {
-		return err
+	err := l.record(ctx)
+	for _, wait := range settleWaits {
+		if err == nil {
+			return nil
+		}
+		time.Sleep(wait)
+		err = l.record(ctx)
 	}
-	return l.record(ctx)
+	return err
 }
