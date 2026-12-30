@@ -181,6 +181,39 @@ func TestAnImportAndItsUserDeletedAtOnce(t *testing.T) {
 	}
 }
 
+// The same for its events, which are not stored in the order they are locked in.
+func TestTheEventsOfAnImportAndItsUserDeletedAtOnce(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	events, users := postgres.NewEvents(db), postgres.NewUsers(db)
+	batches := make([][]domain.Event, 12)
+	for i := range 6000 {
+		b := len(batches) - 1 - i/500
+		batches[b] = append(batches[b], domain.Event{SourceID: "reddit", ExternalID: "post:" + strconv.Itoa(10_000+i), Type: "reddit.post", Category: domain.CategoryContent})
+	}
+	for round := range 8 {
+		u := env.NewUser(t)
+		account, job := env.NewAccount(t, u, "reddit"), env.NewJob(t, u)
+		for _, batch := range batches {
+			if _, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: job}, batch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		var eventsErr, userErr error
+		wg.Go(func() { _, eventsErr = events.DeleteByImport(ctx, u, job) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * 3 * time.Millisecond) // into the other's transaction
+			userErr = users.Delete(ctx, u)
+		})
+		wg.Wait()
+		if eventsErr != nil || userErr != nil {
+			t.Fatalf("round %d: deleting the events: %v, the user: %v", round, eventsErr, userErr)
+		}
+	}
+}
+
 // Two exports of one account hold the same events, in different orders.
 func TestAnImportDeletedWhileAnotherWritesItsEvents(t *testing.T) {
 	db := emptyDB(t)

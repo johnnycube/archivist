@@ -587,21 +587,29 @@ func (j *Jobs) Delete(ctx context.Context, userID, id string, seen time.Time) (a
 
 // beginLedger begins a transaction that is the only one to change the ledgers of
 // the user's jobs, or to delete one, until it ends: whether a blob is still
-// referred to is a question about all of them. An entry's foreign key locks the
-// user's row, so that is taken before any other: the deletion of the user has it
-// first too, and goes on to the jobs and their ledgers from there.
+// referred to is a question about all of them.
 func (j *Jobs) beginLedger(ctx context.Context, userID string) (*sql.Tx, error) {
-	tx, err := j.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, j.db, userID)
 	if err != nil {
 		return nil, err
 	}
-	for _, lock := range []string{
-		`SELECT 1 FROM users WHERE id=$1::uuid FOR KEY SHARE`,
-		`SELECT pg_advisory_xact_lock(hashtextextended('import_job_blobs:' || $1, 0))`,
-	} {
-		if _, err := tx.ExecContext(ctx, lock, userID); err != nil {
-			return nil, errors.Join(err, tx.Rollback())
-		}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('import_job_blobs:' || $1, 0))`, userID); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
+	}
+	return tx, nil
+}
+
+// beginForUser begins a transaction that locks many rows of the user, or some
+// in more than one table. It keeps the user from being deleted, and that
+// deletion, which locks the user's row and then all there is of theirs in an
+// order of its own, waits for it or is over: in between lies a deadlock.
+func beginForUser(ctx context.Context, db *sql.DB, userID string) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id=$1::uuid FOR KEY SHARE`, userID); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
 	}
 	return tx, nil
 }

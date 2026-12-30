@@ -106,7 +106,7 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 	if err != nil {
 		return nil, fmt.Errorf("encode batch: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, s.db, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,8 +127,9 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 // batchRows turns events into rows. ON CONFLICT cannot touch the same row
 // twice in one statement, so repeats of an upsert key collapse — the last one
 // wins, as sequential saves would have it. kept are the events of the rows. Both
-// are sorted by the key, bytewise: the order everything that locks more than one
-// event locks them in (deleteOwned), or two of them could end in a deadlock.
+// are sorted by the key, bytewise: the order deleteOwned locks events in too, or
+// the two could end in a deadlock. (The deletion of a user has another order;
+// see beginForUser.)
 //
 // The key is the source and external id as the row will hold them, without NUL
 // and with what is no UTF-8 replaced (as JSON does): ids that differ only by
@@ -281,7 +282,7 @@ func (s *Events) DeleteByImport(ctx context.Context, userID, importJobID string)
 // the same events. Those it has taken over by then are not deleted.
 func (s *Events) deleteOwned(ctx context.Context, userID, jobID, keepRun string) (int, error) {
 	const owned = `user_id=$1 AND import_job_id=$2 AND ($3='' OR import_run IS DISTINCT FROM $3)`
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, s.db, userID)
 	if err != nil {
 		return 0, err
 	}
