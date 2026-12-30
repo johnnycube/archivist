@@ -243,6 +243,7 @@ type note struct {
 	Closed       text            `json:"closed"`
 	Quote        ref             `json:"quote"`
 	QuoteURI     ref             `json:"quoteUri"`
+	VotersCount  json.RawMessage `json:"votersCount"`
 }
 
 type attachment struct {
@@ -251,6 +252,7 @@ type attachment struct {
 	URL       refs `json:"url"`
 	Href      text `json:"href"`
 	Name      text `json:"name"`
+	Summary   text `json:"summary"` // the description of an avatar or header
 }
 
 // address is where the attachment is: the first of its URLs.
@@ -289,6 +291,7 @@ type actor struct {
 	ID                text       `json:"id"`
 	Name              text       `json:"name"`
 	PreferredUsername text       `json:"preferredUsername"`
+	Webfinger         text       `json:"webfinger"`
 	Summary           text       `json:"summary"`
 	URL               ref        `json:"url"`
 	Published         text       `json:"published"`
@@ -503,6 +506,10 @@ func statusPoll(ev *domain.Event, n note) {
 	if end := firstNonEmpty(string(n.EndTime), string(n.Closed)); end != "" {
 		poll["ends_at"] = end
 	}
+	var voters *int64 // not the sum of the votes where several options may be chosen
+	if json.Unmarshal(n.VotersCount, &voters) == nil && voters != nil {
+		poll["voters"] = *voters
+	}
 	ev.Metadata["poll"] = poll
 	if !strings.HasPrefix(ev.Title, "CW: ") {
 		ev.Title = "Poll"
@@ -595,18 +602,29 @@ func profileFields(rows list) (fields []map[string]string, links []string) {
 	return fields, links
 }
 
+// profileHandle is the account's handle: as the archive says it (webfinger,
+// since Mastodon 4.6: the domain of handles need not be the server's host), or
+// put together from its address.
+func profileHandle(a actor) string {
+	if user, domain, ok := strings.Cut(strings.TrimPrefix(string(a.Webfinger), "@"), "@"); ok && user != "" && domain != "" {
+		return "@" + user + "@" + domain
+	}
+	if h := handle(string(a.ID)); h != "" || a.PreferredUsername == "" {
+		return h
+	}
+	who := "@" + string(a.PreferredUsername)
+	if h := host(string(a.ID)); h != "" {
+		who += "@" + h
+	}
+	return who
+}
+
 func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	var a actor
 	if err := json.Unmarshal(raw.Payload, &a); err != nil || (a.ID == "" && a.PreferredUsername == "") {
 		return unknown(raw, "actor without an id")
 	}
-	who := handle(string(a.ID))
-	if who == "" && a.PreferredUsername != "" {
-		who = "@" + string(a.PreferredUsername)
-		if h := host(string(a.ID)); h != "" {
-			who += "@" + h
-		}
-	}
+	who := profileHandle(a)
 	ev := domain.Event{
 		SourceID: sourceID, ExternalID: "profile:" + firstNonEmpty(string(a.ID), string(a.PreferredUsername)),
 		Type: "mastodon.profile", Category: domain.CategoryProfile,
@@ -625,10 +643,15 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 		ev.Metadata["fields"] = fields
 	}
 	setList(&ev, "links", links)
+	var alts []string // by position, like the media
 	for _, img := range []attachment{a.Icon, a.Image} {
 		if m, ok := media(raw.Member, img.address(), string(img.MediaType)); ok {
 			ev.Media = append(ev.Media, m)
+			alts = append(alts, firstNonEmpty(string(img.Summary), string(img.Name)))
 		}
+	}
+	if strings.Join(alts, "") != "" {
+		ev.Metadata["media_descriptions"] = alts
 	}
 	return []domain.Event{ev}
 }
@@ -1020,9 +1043,18 @@ func set(ev *domain.Event, key, value string) {
 	}
 }
 
+// setList sets the values, each once, in their order.
 func setList(ev *domain.Event, key string, values []string) {
-	if len(values) > 0 {
-		ev.Metadata[key] = values
+	seen := make(map[string]bool, len(values))
+	var once []string
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			once = append(once, v)
+		}
+	}
+	if len(once) > 0 {
+		ev.Metadata[key] = once
 	}
 }
 

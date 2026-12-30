@@ -143,7 +143,7 @@ func TestStatuses(t *testing.T) {
 	}
 	poll := byID(t, events, "status:"+ada+"/statuses/106")
 	if poll.Title != "Poll" || poll.Body != "Tabs or spaces?\n\n• Tabs (3)\n• Spaces (4)" ||
-		fmt.Sprint(poll.Metadata["poll"]) != "map[ends_at:2024-03-07T14:00:00Z multiple:false options:[map[name:Tabs votes:3] map[name:Spaces votes:4]]]" {
+		fmt.Sprint(poll.Metadata["poll"]) != "map[ends_at:2024-03-07T14:00:00Z multiple:false options:[map[name:Tabs votes:3] map[name:Spaces votes:4]] voters:7]" {
 		t.Errorf("poll = %+v\nbody %q", poll, poll.Body)
 	}
 }
@@ -516,5 +516,34 @@ func TestMediaOfPrefixedStorage(t *testing.T) {
 		if err != nil || len(events) != 1 || len(events[0].Media) != 1 || len(keys) != 1 || events[0].Media[0].BlobKey != keys[0] {
 			t.Errorf("%s: stored %v, events %+v, %v", member, keys, events, err)
 		}
+	}
+}
+
+// What Mastodon 4.6 adds to the profile, and the voters of a poll.
+func TestProfileOfMastodon46AndVoters(t *testing.T) {
+	one := func(kind, payload string) domain.Event {
+		t.Helper()
+		evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: kind, Payload: []byte(payload), Member: "actor.json"})
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("Normalize = %v, %v", evs, err)
+		}
+		return evs[0]
+	}
+	ev := one("profile", `{"id":"https://social.example.com/users/ada","webfinger":"ada@example.com","preferredUsername":"ada",
+		"icon":{"type":"Image","summary":"me on a boat","url":"avatar.png"},"image":{"type":"Image","url":"header.png"}}`)
+	if ev.Actor != "@ada@example.com" || ev.Title != "Mastodon profile · @ada@example.com" || fmt.Sprintf("%q", ev.Metadata["media_descriptions"]) != `["me on a boat" ""]` {
+		t.Errorf("profile = %+v", ev)
+	}
+	if ev := one("profile", `{"id":"https://social.example.com/users/ada","webfinger":"nonsense"}`); ev.Actor != "@ada@social.example.com" {
+		t.Errorf("actor = %q", ev.Actor)
+	}
+	poll := one("activity", `{"type":"Create","object":{"id":"https://x.example/1","votersCount":3,"content":"<a href=\"https://b.example/\">b</a>",
+		"anyOf":[{"name":"a","replies":{"totalItems":2}},{"name":"b","replies":{"totalItems":3}}],"attachment":[{"type":"Link","href":"https://b.example/"}]}}`)
+	if poll.Metadata["poll"].(map[string]any)["voters"] != int64(3) || fmt.Sprint(poll.Metadata["links"]) != "[https://b.example/]" {
+		t.Errorf("poll = %+v", poll.Metadata)
+	}
+	hidden := one("activity", `{"type":"Create","object":{"id":"https://x.example/2","votersCount":null,"oneOf":[{"name":"a"}]}}`)
+	if v, ok := hidden.Metadata["poll"].(map[string]any)["voters"]; ok {
+		t.Errorf("voters = %v, want none", v)
 	}
 }

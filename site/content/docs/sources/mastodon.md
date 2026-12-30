@@ -41,8 +41,10 @@ Pictures, videos and audio of your posts are stored with them, with the descript
 - Likes and bookmarks have no date in the archive. They are at the end of the timeline, below everything that has one,
   and each links to the post it is about.
 - A boost links to the boosted post; its text is not in the archive.
-- Follows, followers, lists, mutes and blocks are not part of the archive. The CSV files Mastodon offers for them on the
-  same page are not read.
+- Follows, followers, lists, mutes and blocks are not part of the archive. The CSV files Mastodon offers on the same page
+  for some of them are not read.
+- On a server whose handles use another domain than its web address (`@you@example.com` at `social.example.com`), posts
+  and boosts show the web address: the archive does not say the other one with them.
 - Mastodon writes a ZIP since version 4.2. An older server delivers a `.tar.gz`: unpack it and pack its files into a ZIP
   before you upload it.
 - Other software that speaks ActivityPub writes archives of its own; only Mastodon's has been considered.
