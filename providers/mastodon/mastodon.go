@@ -36,7 +36,6 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -179,8 +178,8 @@ func (t *text) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// list is a list of objects, or the one object that stands for a list of
-// one (ActivityPub allows both; Mastodon writes lists).
+// list is a list of objects, or the one object (or address) that stands for a
+// list of one (ActivityPub allows both; Mastodon writes lists).
 type list []json.RawMessage
 
 func (l *list) UnmarshalJSON(b []byte) error {
@@ -189,7 +188,7 @@ func (l *list) UnmarshalJSON(b []byte) error {
 		*l = many
 		return nil
 	}
-	if len(b) > 0 && b[0] == '{' {
+	if len(b) > 0 && (b[0] == '{' || b[0] == '"') {
 		*l = list{append(json.RawMessage(nil), b...)}
 	}
 	return nil
@@ -429,7 +428,8 @@ func statusDetails(ev *domain.Event, raw provider.RawRecord, n note) {
 	set(ev, "edited_at", string(n.Updated))
 	set(ev, "quote", firstNonEmpty(string(n.Quote), string(n.QuoteURI)))
 	statusPoll(ev, n)
-	statusAttachments(ev, raw, n.Attachment)
+	content, _, _ := statusText(n)
+	statusAttachments(ev, raw, n.Attachment, labelledLinks(content))
 	statusTags(ev, n.Tag)
 }
 
@@ -507,22 +507,22 @@ func statusPoll(ev *domain.Event, n note) {
 	ev.Body = strings.TrimLeft(ev.Body+"\n\n"+strings.Join(lines, "\n"), "\n")
 }
 
-func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list) {
-	var links, alts, missing []string
+// statusAttachments adds the media of a status and, to the links its text
+// hides behind a label, the ones attached to it.
+func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list, links []string) {
+	var alts, missing []string
 	for _, rawAtt := range list {
 		var a attachment
-		if json.Unmarshal(rawAtt, &a) != nil {
-			continue
+		if json.Unmarshal(rawAtt, &a) != nil { // not an object: the address alone
+			_ = a.URL.UnmarshalJSON(rawAtt)
 		}
-		if a.Type == "Link" {
-			if u := webURL(firstNonEmpty(string(a.Href), a.address())); u != "" {
-				links = append(links, u)
-			}
+		if u := webURL(firstNonEmpty(string(a.Href), a.address())); a.Type == "Link" && u != "" {
+			links = append(links, u)
 			continue
 		}
 		m, ok := media(raw.Member, a.address(), string(a.MediaType))
 		if !ok { // nothing to show, but what it was is kept
-			if what := firstNonEmpty(string(a.Name), a.address()); what != "" {
+			if what := firstNonEmpty(string(a.Name), a.address(), string(a.Href)); what != "" {
 				missing = append(missing, what)
 			}
 			continue
@@ -576,6 +576,22 @@ func normalizeMark(raw provider.RawRecord, prefix, typ string, cat domain.Catego
 	return []domain.Event{ev}
 }
 
+// profileFields are the rows of a profile, in order (two may have the same
+// name), and the links their values hide behind a label.
+func profileFields(rows list) (fields []map[string]string, links []string) {
+	for _, row := range rows {
+		var f struct {
+			Name  text `json:"name"`
+			Value text `json:"value"`
+		}
+		if json.Unmarshal(row, &f) == nil && (f.Name != "" || f.Value != "") {
+			fields = append(fields, map[string]string{"name": string(f.Name), "value": plain(string(f.Value))})
+			links = append(links, labelledLinks(string(f.Value))...)
+		}
+	}
+	return fields, links
+}
+
 func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	var a actor
 	if err := json.Unmarshal(raw.Payload, &a); err != nil || (a.ID == "" && a.PreferredUsername == "") {
@@ -600,19 +616,12 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	set(&ev, "url", webURL(string(a.URL)))
 	set(&ev, "username", string(a.PreferredUsername))
 	set(&ev, "display_name", string(a.Name))
-	fields := map[string]string{}
-	for _, rawField := range a.Attachment {
-		var f struct {
-			Name  text `json:"name"`
-			Value text `json:"value"`
-		}
-		if json.Unmarshal(rawField, &f) == nil && f.Name != "" {
-			fields[string(f.Name)] = plain(string(f.Value))
-		}
-	}
+	fields, links := profileFields(a.Attachment)
+	links = append(labelledLinks(string(a.Summary)), links...)
 	if len(fields) > 0 {
 		ev.Metadata["fields"] = fields
 	}
+	setList(&ev, "links", links)
 	for _, img := range []attachment{a.Icon, a.Image} {
 		if m, ok := media(raw.Member, img.address(), string(img.MediaType)); ok {
 			ev.Media = append(ev.Media, m)
@@ -826,7 +835,7 @@ func startTag(b *strings.Builder, z *html.Tokenizer) (raw bool) {
 		if !strings.HasSuffix(b.String(), "\n"+bullet) { // <li><p>: the item goes on
 			b.WriteString("\n\n")
 		}
-	case atom.Lookup(tagName) == 0:
+	case !elements[name]:
 		b.WriteString(src)
 	}
 	return false
@@ -840,9 +849,88 @@ func endTag(b *strings.Builder, z *html.Tokenizer) {
 	switch {
 	case blocks[string(name)]:
 		b.WriteString("\n\n") // what follows a block is a paragraph of its own
-	case atom.Lookup(name) == 0:
+	case !elements[string(name)]:
 		b.WriteString(src)
 	}
+}
+
+// elements are the elements of HTML, the obsolete ones included.
+var elements = func() map[string]bool {
+	m := map[string]bool{}
+	for _, name := range strings.Fields(`a abbr acronym address applet area article aside audio b base basefont bdi bdo big blink
+		blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl
+		dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i
+		iframe img input ins kbd label legend li link main map mark marquee math menu meta meter nav nobr noframes noscript object
+		ol optgroup option output p param picture plaintext pre progress q rb rp rt rtc ruby s samp script search section select
+		slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title
+		tr track tt u ul var video wbr xmp`) {
+		m[name] = true
+	}
+	return m
+}()
+
+// labelledLinks are the web addresses a text links to without showing them:
+// "my article" for https://example.org/x. Mastodon writes the address itself
+// as the link's text; software that takes Markdown does not. Mentions and
+// hashtags are links to no address the writer gave.
+func labelledLinks(s string) []string {
+	r := linkReader{seen: map[string]bool{}}
+	z := html.NewTokenizer(strings.NewReader(s))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			r.finish()
+			return r.links
+		case html.TextToken:
+			r.label.Write(z.Text())
+		case html.StartTagToken:
+			if t := z.Token(); t.Data == "a" {
+				r.finish()
+				r.href = linkAddress(t)
+			}
+		case html.EndTagToken:
+			if name, _ := z.TagName(); string(name) == "a" {
+				r.finish()
+			}
+		case html.SelfClosingTagToken, html.CommentToken, html.DoctypeToken:
+			// no part of a link's label
+		}
+	}
+}
+
+// linkReader collects the links whose label does not show their address.
+type linkReader struct {
+	links []string
+	seen  map[string]bool
+	href  string          // of the link being read, "" outside one
+	label strings.Builder // the text since the last link began or ended
+}
+
+func (r *linkReader) finish() {
+	if r.href != "" && !r.seen[r.href] && !strings.Contains(r.label.String(), r.href) {
+		r.seen[r.href] = true
+		r.links = append(r.links, r.href)
+	}
+	r.href = ""
+	r.label.Reset()
+}
+
+// linkAddress is the web address an <a> leads to, "" for a mention or hashtag.
+func linkAddress(t html.Token) string {
+	href := ""
+	for _, attr := range t.Attr {
+		switch attr.Key {
+		case "href":
+			href = webURL(attr.Val)
+		case "class":
+			for _, c := range strings.Fields(attr.Val) {
+				if c == "mention" || c == "hashtag" {
+					return ""
+				}
+			}
+		}
+	}
+	return href
 }
 
 // blocks are the elements whose content stands apart from what surrounds it.

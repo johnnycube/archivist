@@ -171,7 +171,7 @@ func TestBoostsLikesBookmarksProfile(t *testing.T) {
 	profile := byID(t, events, "profile:"+ada)
 	if profile.Title != "Mastodon profile · Ada L." || profile.Body != "Engines, analytical & otherwise." || profile.Actor != "@ada@social.example" ||
 		!profile.OccurredAt.Equal(time.Date(2022, 11, 5, 0, 0, 0, 0, time.UTC)) ||
-		fmt.Sprint(profile.Metadata["fields"]) != "map[Web:ada.example]" || profile.Metadata["url"] != "https://social.example/@ada" {
+		fmt.Sprint(profile.Metadata["fields"]) != "[map[name:Web value:ada.example]]" || profile.Metadata["url"] != "https://social.example/@ada" {
 		t.Errorf("profile = %+v", profile)
 	}
 	if len(profile.Media) != 2 || profile.Media[0].BlobKey != "avatar.png" || profile.Media[1].BlobKey != "header.png" {
@@ -322,6 +322,7 @@ func TestPlain(t *testing.T) {
 		"<ul><li><p>a</p></li><li>b</li></ul>c":                                      "• a\n\n• b\n\nc",
 		"<table><tr><td>a</td><td>b</td></tr></table>":                               " a b",
 		"see <https://example.com/X> or <joe@example.com>":                           "see <https://example.com/X> or <joe@example.com>",
+		"hello <name>, set <type> and <value>":                                       "hello <name>, set <type> and <value>",
 		"a List<String> and </String>":                                               "a List<String> and </String>",
 		"<?php echo 1; ?> <!wow>":                                                    "<?php echo 1; ?> <!wow>",
 		"<!-- a &lt;b&gt; c":                                                         " a <b> c",
@@ -374,9 +375,10 @@ func TestVisibilityAndHandle(t *testing.T) {
 
 // Hostile markup costs a few passes, not one per element.
 func TestPlainIsLinear(t *testing.T) {
-	for _, in := range []string{strings.Repeat("<script>x", 1<<17), strings.Repeat("<p><b>", 1<<17), strings.Repeat("<", 1<<20), strings.Repeat("<style/>", 1<<17), strings.Repeat("<!--", 1<<18)} {
+	for _, in := range []string{strings.Repeat("<script>x", 1<<17), strings.Repeat("<p><b>", 1<<17), strings.Repeat("<", 1<<20), strings.Repeat("<style/>", 1<<17), strings.Repeat("<!--", 1<<18), strings.Repeat(`<a href="https://a.example/">x`, 1<<16)} {
 		start := time.Now()
 		_ = plain(in)
+		_ = labelledLinks(in)
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("plain of %d bytes (%q…) took %s", len(in), in[:16], d)
 		}
@@ -431,5 +433,40 @@ func TestPollWithoutCounts(t *testing.T) {
 	}
 	if fmt.Sprint(ev.Metadata["missing_media"]) != "[a lost picture]" || len(ev.Media) != 1 || ev.Media[0].URL != "https://x.example/a.png" || ev.Metadata["name"] != "A title" {
 		t.Errorf("event = %+v", ev)
+	}
+}
+
+// Nothing a text or a profile links to or lists is lost.
+func TestLabelledLinksAndFields(t *testing.T) {
+	for in, want := range map[string]string{
+		`<p>Read <a href="https://example.org/x?a=1&amp;b=2">my article</a>, <a href="https://example.org/x?a=1&amp;b=2">again</a></p>`:                                                   "[https://example.org/x?a=1&b=2]",
+		`<a href="https://example.org/a-long/article"><span class="invisible">https://</span><span class="ellipsis">example.org/a-lo</span><span class="invisible">ng/article</span></a>`: "[]",
+		`<a href="https://x.example/@bob" class="u-url mention">@<span>bob</span></a> <a class="mention hashtag" href="https://x.example/tags/a" rel="tag">#<span>a</span></a>`:           "[]",
+		`<a href="javascript:alert(1)">x</a><a href="/local">y</a><a>z</a>`:                                                                                                               "[]",
+		`<a href="https://one.example/">one<a href="https://two.example/">two`:                                                                                                            "[https://one.example/ https://two.example/]",
+	} {
+		if got := fmt.Sprint(labelledLinks(in)); got != want {
+			t.Errorf("labelledLinks(%s) = %s, want %s", in, got, want)
+		}
+	}
+	one := func(kind, payload string) domain.Event {
+		t.Helper()
+		evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: kind, Payload: []byte(payload), Member: "outbox.json"})
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("Normalize = %v, %v", evs, err)
+		}
+		return evs[0]
+	}
+	ev := one("activity", `{"type":"Create","object":{"id":"https://x.example/1","content":"<a href=\"https://a.example/\">a</a>",
+		"attachment":["https://x.example/a.png",{"type":"Link","href":"https://b.example/"},{"type":"Link","href":"gemini://c.example/"}]}}`)
+	if fmt.Sprint(ev.Metadata["links"]) != "[https://a.example/ https://b.example/]" || len(ev.Media) != 1 || ev.Media[0].URL != "https://x.example/a.png" ||
+		fmt.Sprint(ev.Metadata["missing_media"]) != "[gemini://c.example/]" {
+		t.Errorf("status = %+v", ev)
+	}
+	prof := one("profile", `{"id":"https://x.example/users/a","summary":"<a href=\"https://c.example/\">c</a>","attachment":[{"name":"Web","value":"one.example"},
+		{"name":"Web","value":"<a href=\"https://two.example/\">two</a>"},{"name":"","value":"nameless"}]}`)
+	if fmt.Sprint(prof.Metadata["fields"]) != "[map[name:Web value:one.example] map[name:Web value:two] map[name: value:nameless]]" ||
+		fmt.Sprint(prof.Metadata["links"]) != "[https://c.example/ https://two.example/]" {
+		t.Errorf("profile = %+v", prof)
 	}
 }

@@ -115,7 +115,7 @@ func mastodonAccount(g *gen) {
 		Media: []domain.Media{g.picture(src, "avatar.png", styleBlocks), g.picture(src, "header.png", styleLandscape)},
 		Metadata: map[string]any{
 			"url": "https://" + host + "/@janedoe", "username": "janedoe", "display_name": self.Name,
-			"fields": map[string]string{"Web": "janedoe.example", "Pronouns": "she/her"},
+			"fields": []map[string]string{{"name": "Web", "value": "janedoe.example"}, {"name": "Pronouns", "value": "she/her"}},
 		},
 	})
 	g.add(domain.Event{
