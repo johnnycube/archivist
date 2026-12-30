@@ -197,9 +197,12 @@
   }
   .cl.selected .hd,
   .hd:focus-visible {
-    outline: none;
     border-radius: 10px;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--src) 35%, transparent);
+  }
+  .hd:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--src) 60%, white);
+    outline-offset: 1px;
   }
   .hd {
     width: 100%;

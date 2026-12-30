@@ -144,8 +144,9 @@
       el?.querySelector('.open, .hd')?.focus({ preventScroll: true });
     } else if (
       sel >= 0 &&
-      // Enter on a button is that button's own (a card's title opens it).
-      (e.key === 'o' || (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON'))
+      // Enter on a control is that control's own (a card's title opens it, a link goes).
+      (e.key === 'o' ||
+        (e.key === 'Enter' && !document.activeElement?.closest('a, button, summary, [tabindex]')))
     ) {
       const it = flat[sel];
       if (!it) return;

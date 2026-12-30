@@ -165,9 +165,14 @@
   }
   .ev.selected,
   .ev:has(.open:focus-visible) {
-    outline: none;
     border-color: color-mix(in srgb, var(--src) 70%, var(--border));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--src) 35%, transparent);
+  }
+  /* The keyboard focus is more than the selection's glow: a line that reads
+     on the background and survives forced colours. */
+  .ev:has(.open:focus-visible) {
+    outline: 2px solid color-mix(in srgb, var(--src) 60%, white);
+    outline-offset: 1px;
   }
   .c {
     flex: 1;

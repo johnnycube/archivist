@@ -114,12 +114,18 @@
   // Opens the element as a modal dialog for as long as it is in the page.
   // The browser gives the focus back only when the dialog is closed while it
   // is still in the page; here it leaves the page, so the action does it.
+  let gone = false; // the dialog left the page: its late close event is no news
   function modal(node) {
+    gone = false;
     const opener = document.activeElement;
     const id = event?.id;
     node.showModal();
+    // Start at the title, not at the first control: that is the favourite
+    // toggle, and a held Enter would switch it.
+    node.querySelector('#ev-title')?.focus();
     return {
       destroy() {
+        gone = true;
         if (node.open) node.close();
         // Opened with the keyboard shortcut, or the list was loaded again
         // behind the dialog: the event's own card, if it is still there.
@@ -157,7 +163,9 @@
 <!-- Escape is taken at the window, wherever the focus is: a key press that is
      cancelled here never becomes the browser's own request to close, which a
      second time would not ask before a typed note is discarded. -->
-<svelte:window on:keydown={(e) => e.key === 'Escape' && event && (e.preventDefault(), close())} />
+<svelte:window
+  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && event && (e.preventDefault(), close())}
+/>
 
 {#if event}
   <!-- A native modal dialog: the browser keeps the focus inside it, makes the
@@ -170,7 +178,7 @@
     aria-labelledby="ev-title"
     style="--src:{p.color}"
     on:cancel={(e) => (e.preventDefault(), close())}
-    on:close={() => dispatch('close')}
+    on:close={() => gone || dispatch('close')}
     on:click|self={() => close()}
   >
     <div class="card inner">
@@ -190,7 +198,7 @@
           {favourite ? '★' : '☆'} Favourite
         </button>
       </div>
-      <h2 id="ev-title">{event.title || '(no title)'}</h2>
+      <h2 id="ev-title" tabindex="-1">{event.title || '(no title)'}</h2>
       <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
       {#if event.media && event.media.length}
         {#if isImage(event.media[0]) && mediaUrl(event, 0) && !imgBroken}
@@ -401,6 +409,9 @@
   h2 {
     margin: 8px 0;
     font-size: 18px;
+  }
+  h2:focus {
+    outline: none; /* focused by the dialog on opening, never by Tab */
   }
   .body {
     white-space: pre-wrap;
