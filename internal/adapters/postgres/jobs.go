@@ -255,7 +255,8 @@ ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.
 	return res.RowsAffected()
 }
 
-// ForgetBlobs removes the entries of blobs that are deleted.
+// ForgetBlobs removes the entries of blobs that are deleted. Not in the middle
+// of a Delete, which would write back what it had read of them.
 func (j *Jobs) ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error {
 	if len(keys) == 0 || !isUUID(userID) || !isUUID(jobID) {
 		return nil
@@ -264,9 +265,16 @@ func (j *Jobs) ForgetBlobs(ctx context.Context, userID, jobID string, keys []str
 	for i, k := range keys {
 		paths[i] = app.UndeletedPath(k)
 	}
-	_, err := j.db.ExecContext(ctx, `
-DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND path = ANY($3::text[])`, userID, jobID, pq.Array(paths))
-	return err
+	tx, err := j.beginLedger(ctx, userID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND path = ANY($3::text[])`, userID, jobID, pq.Array(paths)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // unreferenced are those of the keys (with their sizes) no ledger entry of the
@@ -574,7 +582,7 @@ func (j *Jobs) Delete(ctx context.Context, userID, id string, seen time.Time) (a
 	return app.JobDeleted, nil, tx.Commit()
 }
 
-// beginLedger begins a transaction that is the only one to add to the ledgers of
+// beginLedger begins a transaction that is the only one to change the ledgers of
 // the user's jobs, or to delete one, until it ends: whether a blob is still
 // referred to is a question about all of them. An entry's foreign key locks the
 // user's row, so that is taken before any other: the deletion of the user has it

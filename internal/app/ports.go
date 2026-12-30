@@ -740,8 +740,8 @@ type Jobs interface {
 	// call Delete again. What another job has as undeleted is no reference: it
 	// is being deleted there.
 	//
-	// All of it is one atomic step, for a user also with RecordBlobs: of two
-	// jobs that share a blob and are deleted at once the second learns of it.
+	// All of it is one atomic step, for a user also with RecordBlobs and
+	// ForgetBlobs: of two jobs that share a blob and are deleted at once the second learns of it.
 	Delete(ctx context.Context, userID, id string, seen time.Time) (outcome JobDeletion, left []string, err error)
 	// RequestCancel cancels the user's job, atomically with the status check:
 	// a queued job becomes an error job with domain.JobCancelledMessage at

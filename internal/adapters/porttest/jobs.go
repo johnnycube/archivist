@@ -1,8 +1,10 @@
 package porttest
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -959,6 +961,45 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 			_, _, _ = deleteJob(t, jobs, u, a.ID)
 			if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 0 {
 				t.Fatalf("round %d: %d bytes left", round, use.BlobBytes)
+			}
+		}
+	})
+
+	t.Run("a job deleted twice at once is deleted", func(t *testing.T) {
+		jobs, env := factory(t)
+		u := env.NewUser(t)
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		media := make([]app.JobBlob, 1000)
+		for i := range media {
+			n := strconv.Itoa(i)
+			media[i] = app.JobBlob{Path: "s/" + n, Key: "s/sha256/" + n, Bytes: 1}
+		}
+		for round := range 3 {
+			job := newJob(t, jobs, u, 0)
+			if _, err := jobs.RecordBlobs(ctx, u, job.ID, media); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for i := range errs {
+				wg.Go(func() {
+					time.Sleep(time.Duration(i*round) * 5 * time.Millisecond)
+					for errs[i] == nil {
+						outcome, left, err := jobs.Delete(ctx, u, job.ID, job.UpdatedAt)
+						if err == nil && outcome != app.JobHasMedia {
+							return
+						}
+						errs[i] = errors.Join(err, jobs.ForgetBlobs(ctx, u, job.ID, left))
+					}
+				})
+			}
+			wg.Wait()
+			if err := errors.Join(errs...); err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+			if _, ok, err := jobs.Get(ctx, u, job.ID); ok || err != nil {
+				t.Fatalf("round %d: the job is still there (%v)", round, err)
 			}
 		}
 	})
