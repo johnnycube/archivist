@@ -200,7 +200,7 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 	if err != nil {
 		return nil, err
 	}
-	tx, err := j.db.BeginTx(ctx, nil)
+	tx, err := j.beginLedger(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -397,29 +397,21 @@ ORDER BY b.path`, userID, jobID); err != nil {
 	return paths, tx.Commit()
 }
 
-// ExclusiveBlobs lists the job's keys no other job of the user recorded.
-func (j *Jobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
-	keys := []string{}
-	if !isUUID(userID) || !isUUID(jobID) {
-		return keys, nil
-	}
-	rows, err := j.db.QueryContext(ctx, `
-SELECT DISTINCT b.key FROM import_job_blobs b
+// exclusiveBlobs are the keys of a job no other job of the user recorded and $3
+// (may be NULL) does not have.
+const exclusiveBlobs = `
+SELECT DISTINCT b.key COLLATE "C" FROM import_job_blobs b
 WHERE b.user_id=$1 AND b.job_id=$2
   AND NOT EXISTS (SELECT 1 FROM import_job_blobs o WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2)
-ORDER BY b.key`, userID, jobID)
-	if err != nil {
-		return nil, err
+  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS g WHERE g=b.key)
+ORDER BY 1`
+
+// ExclusiveBlobs lists the job's keys no other job of the user recorded.
+func (j *Jobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
+	if !isUUID(userID) || !isUUID(jobID) {
+		return []string{}, nil
 	}
-	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	return keys, rows.Err()
+	return queryStrings(ctx, j.db, exclusiveBlobs, userID, jobID, pq.Array([]string(nil)))
 }
 
 func (j *Jobs) StagedRefs(ctx context.Context) ([]string, error) {
@@ -519,27 +511,55 @@ RETURNING `+jobCols, userID, id)
 	return job, true, nil
 }
 
-// Delete removes the job unless it is running. The status guard (the SQL form
-// of domain.ImportJob.CanDelete) is part of the DELETE itself, so a worker
-// claiming the job concurrently either wins (busy) or loses (row gone before
-// its Claim sees it) — never both.
-func (j *Jobs) Delete(ctx context.Context, userID, id string) (app.JobDeletion, error) {
-	if !isUUID(id) {
-		return app.JobNotFound, nil
+// Delete removes the job unless it is running or the last to have a blob. The
+// job's row is locked while its status and its ledger are looked at, so a worker
+// claiming the job concurrently either wins (busy) or loses (row gone before its
+// Claim sees it) — never both; beginLedger keeps the user's other jobs from
+// changing what they have meanwhile.
+func (j *Jobs) Delete(ctx context.Context, userID, id string, gone []string) (app.JobDeletion, []string, error) {
+	if !isUUID(userID) || !isUUID(id) {
+		return app.JobNotFound, nil, nil
 	}
-	res, err := j.db.ExecContext(ctx,
-		`DELETE FROM import_jobs WHERE user_id=$1 AND id=$2 AND status <> 'running'`, userID, id)
+	tx, err := j.beginLedger(ctx, userID)
 	if err != nil {
-		return app.JobNotFound, err
+		return app.JobNotFound, nil, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		return app.JobDeleted, nil
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT status FROM import_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&status)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return app.JobNotFound, nil, nil
+	case err != nil:
+		return app.JobNotFound, nil, err
+	case !(domain.ImportJob{Status: domain.JobStatus(status)}).CanDelete():
+		return app.JobBusy, nil, nil
 	}
-	// Nothing deleted: tell "no such job" from "running".
-	if _, ok, err := j.Get(ctx, userID, id); err != nil || !ok {
-		return app.JobNotFound, err
+	left, err := queryStrings(ctx, tx, exclusiveBlobs, userID, id, pq.Array(gone))
+	if err != nil {
+		return app.JobNotFound, nil, err
 	}
-	return app.JobBusy, nil
+	if len(left) > 0 {
+		return app.JobHasMedia, left, nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM import_jobs WHERE user_id=$1 AND id=$2`, userID, id); err != nil {
+		return app.JobNotFound, nil, err
+	}
+	return app.JobDeleted, nil, tx.Commit()
+}
+
+// beginLedger begins a transaction that is the only one to add to the ledgers of
+// the user's jobs, or to delete one, until it ends: whether a blob is still
+// referred to is a question about all of them.
+func (j *Jobs) beginLedger(ctx context.Context, userID string) (*sql.Tx, error) {
+	tx, err := j.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('import_job_blobs:' || $1, 0))`, userID); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
+	}
+	return tx, nil
 }
 
 // RequestCancel is one statement guarded by the status: a queued job is

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -413,5 +414,52 @@ func TestUnconfirmedMediaKeepsItsSize(t *testing.T) {
 		if use, err := a.Import.Jobs.Usage(ctx, "u1"); err != nil || use.BlobBytes != 5 {
 			t.Errorf("run %d: BlobBytes = %d, %v; want 5", i+1, use.BlobBytes, err)
 		}
+	}
+}
+
+// meetingJobs lets every ExclusiveBlobs wait for the other one: both deletions
+// have then seen that the other import has the file too.
+type meetingJobs struct {
+	app.Jobs
+	met *sync.WaitGroup
+}
+
+func (j meetingJobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
+	keys, err := j.Jobs.ExclusiveBlobs(ctx, userID, jobID)
+	j.met.Done()
+	j.met.Wait()
+	return keys, err
+}
+
+func TestTwoImportsWithOneFileDeletedAtOnceLeaveNothing(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	var ids []string
+	for range 2 {
+		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "123"}))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+			t.Fatal(did, err)
+		}
+		ids = append(ids, job.ID)
+	}
+	imports := a.Import
+	met := &sync.WaitGroup{}
+	met.Add(2)
+	imports.Jobs = meetingJobs{imports.Jobs, met}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Go(func() {
+			if _, err := imports.DeleteJob(ctx, "u1", id); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if left := blobs.keys(); len(left) != 0 {
+		t.Errorf("%v survived the deletion of both imports", left)
 	}
 }

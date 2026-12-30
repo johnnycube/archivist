@@ -41,9 +41,7 @@ func UndeletedPath(key string) string { return LedgerPath("undeleted", key) }
 // quota counts and DeleteJob cleans up after — in batches as the run goes, and
 // deletes the blobs that entries replaced in it leave unreferenced. A batch is
 // lost only when the server crashes, or the database is still down when the run
-// has ended (settle); reprocessing the import records it then. Not covered:
-// another import of the user that has the same file and is deleted at the same
-// time (DeleteJob).
+// has ended (settle); reprocessing the import records it then.
 type mediaLedger struct {
 	jobs    Jobs
 	blobs   Blobs

@@ -273,28 +273,36 @@ func (j *Jobs) ReleaseLegacyMedia(context.Context, string, string) ([]string, er
 func (j *Jobs) ExclusiveBlobs(_ context.Context, userID, jobID string) ([]string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.exclusiveBlobs(userID, jobID, nil), nil
+}
+
+// exclusiveBlobs are the job's keys that no other job of the user has and gone
+// does not, sorted; j.mu must be held.
+func (j *Jobs) exclusiveBlobs(userID, jobID string, gone []string) []string {
 	keys := []string{}
 	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
-		return keys, nil
+		return keys
 	}
-	others := map[string]bool{}
+	skip := map[string]bool{}
+	for _, k := range gone {
+		skip[k] = true
+	}
 	for id, ledger := range j.blobs {
 		if id == jobID || j.m[id].UserID != userID {
 			continue
 		}
 		for _, e := range ledger {
-			others[e.key] = true
+			skip[e.key] = true
 		}
 	}
-	seen := map[string]bool{}
 	for _, e := range j.blobs[jobID] {
-		if !others[e.key] && !seen[e.key] {
-			seen[e.key] = true
+		if !skip[e.key] {
+			skip[e.key] = true
 			keys = append(keys, e.key)
 		}
 	}
 	sort.Strings(keys)
-	return keys, nil
+	return keys
 }
 
 // MediaKey looks the paths up in the job's ledger, then in the user's most
@@ -421,19 +429,23 @@ func (j *Jobs) Requeue(_ context.Context, userID, id string) (domain.ImportJob, 
 	return job, true, nil
 }
 
-func (j *Jobs) Delete(_ context.Context, userID, id string) (app.JobDeletion, error) {
+// Delete removes the job unless it is running or the last to have a blob.
+func (j *Jobs) Delete(_ context.Context, userID, id string, gone []string) (app.JobDeletion, []string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	job, ok := j.m[id]
 	if !ok || job.UserID != userID {
-		return app.JobNotFound, nil
+		return app.JobNotFound, nil, nil
 	}
 	if !job.CanDelete() {
-		return app.JobBusy, nil
+		return app.JobBusy, nil, nil
+	}
+	if left := j.exclusiveBlobs(userID, id, gone); len(left) > 0 {
+		return app.JobHasMedia, left, nil
 	}
 	delete(j.m, id)
 	delete(j.blobs, id)
-	return app.JobDeleted, nil
+	return app.JobDeleted, nil, nil
 }
 
 // RequestCancel fails a queued job as cancelled and flags a running one.

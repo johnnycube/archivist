@@ -243,7 +243,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if want := []string{"a/1.zip", "a/2.zip", "b/1.zip", "b/2.zip"}; !slices.Equal(refs, want) {
 			t.Errorf("StagedRefs = %v, want %v whatever the jobs' status", refs, want)
 		}
-		_, _ = jobs.Delete(ctx, bob, done.ID)
+		_, _, _ = jobs.Delete(ctx, bob, done.ID, nil)
 		refs, _ = jobs.StagedRefs(ctx)
 		if slices.Contains(refs, "b/1.zip") || len(refs) != 3 {
 			t.Errorf("StagedRefs after deleting a job = %v, want its ref gone", refs)
@@ -260,7 +260,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 			if _, ok, err := jobs.Requeue(ctx, u, id); ok || err != nil {
 				t.Errorf("Requeue(%q) = %v,%v; want false,nil", id, ok, err)
 			}
-			if out, err := jobs.Delete(ctx, u, id); out != app.JobNotFound || err != nil {
+			if out, _, err := jobs.Delete(ctx, u, id, nil); out != app.JobNotFound || err != nil {
 				t.Errorf("Delete(%q) = %v,%v; want JobNotFound,nil", id, out, err)
 			}
 		}
@@ -282,7 +282,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if _, ok, err := jobs.Requeue(ctx, bob, aj.ID); ok || err != nil {
 			t.Errorf("bob Requeue(alice's job) = %v,%v; want false,nil", ok, err)
 		}
-		if out, err := jobs.Delete(ctx, bob, aj.ID); out != app.JobNotFound || err != nil {
+		if out, _, err := jobs.Delete(ctx, bob, aj.ID, nil); out != app.JobNotFound || err != nil {
 			t.Errorf("bob Delete(alice's job) = %v,%v; want JobNotFound,nil", out, err)
 		}
 		if list, err := jobs.List(ctx, bob, 10); err != nil || len(list) != 0 {
@@ -595,23 +595,23 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		running := newJob(t, jobs, u, 0)
 		queued := newJob(t, jobs, u, time.Minute)
 		claim(t, jobs)
-		if out, err := jobs.Delete(ctx, u, running.ID); err != nil || out != app.JobBusy {
+		if out, _, err := jobs.Delete(ctx, u, running.ID, nil); err != nil || out != app.JobBusy {
 			t.Errorf("Delete(running) = %v,%v; want JobBusy", out, err)
 		}
 		if g := get(t, jobs, u, running.ID); g.Status != domain.JobRunning {
 			t.Errorf("a refused Delete changed the job: %+v", g)
 		}
-		if out, err := jobs.Delete(ctx, u, queued.ID); err != nil || out != app.JobDeleted {
+		if out, _, err := jobs.Delete(ctx, u, queued.ID, nil); err != nil || out != app.JobDeleted {
 			t.Errorf("Delete(queued) = %v,%v; want JobDeleted", out, err)
 		}
 		if _, ok, _ := jobs.Claim(ctx); ok {
 			t.Error("a deleted queued job was still claimed")
 		}
 		_ = jobs.Complete(ctx, running.ID, domain.JobError, 0, nil, "x")
-		if out, err := jobs.Delete(ctx, u, running.ID); err != nil || out != app.JobDeleted {
+		if out, _, err := jobs.Delete(ctx, u, running.ID, nil); err != nil || out != app.JobDeleted {
 			t.Errorf("Delete(finished) = %v,%v; want JobDeleted", out, err)
 		}
-		if out, err := jobs.Delete(ctx, u, running.ID); err != nil || out != app.JobNotFound {
+		if out, _, err := jobs.Delete(ctx, u, running.ID, nil); err != nil || out != app.JobNotFound {
 			t.Errorf("Delete(deleted) = %v,%v; want JobNotFound", out, err)
 		}
 		if _, ok, _ := jobs.Get(ctx, u, running.ID); ok {
@@ -801,8 +801,17 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 
 		// The ledger goes with the job: b's keys are a's alone now if a has them.
 		_ = jobs.Complete(ctx, b.ID, domain.JobDone, 0, nil, "")
-		if out, err := jobs.Delete(ctx, u, b.ID); err != nil || out != app.JobDeleted {
-			t.Fatalf("Delete(b) = %v, %v", out, err)
+		// … but not while it alone has a blob nobody has deleted yet.
+		for _, gone := range [][]string{nil, {"s/sha256/aaa", "s/never"}} {
+			if out, left, err := jobs.Delete(ctx, u, b.ID, gone); err != nil || out != app.JobHasMedia || !slices.Equal(left, []string{"s/sha256/bbb"}) {
+				t.Errorf("Delete(b, %v) = %v, %v, %v; want JobHasMedia with bbb", gone, out, left, err)
+			}
+		}
+		if _, ok, _ := jobs.Get(ctx, u, b.ID); !ok {
+			t.Error("a refused Delete removed the job")
+		}
+		if out, left, err := jobs.Delete(ctx, u, b.ID, []string{"s/sha256/bbb"}); err != nil || out != app.JobDeleted || len(left) != 0 {
+			t.Fatalf("Delete(b) = %v, %v, %v", out, left, err)
 		}
 		if got, _ := jobs.ExclusiveBlobs(ctx, u, a.ID); !slices.Equal(got, []string{"s/sha256/aaa", "s/sha256/ccc"}) {
 			t.Errorf("after deleting b, ExclusiveBlobs(a) = %v", got)
@@ -891,6 +900,32 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		}
 	})
 
+	t.Run("of two jobs that share a blob and are deleted at once one learns that it is the last", func(t *testing.T) {
+		jobs, env := factory(t)
+		u := env.NewUser(t)
+		for round := range 25 {
+			pair := []domain.ImportJob{newJob(t, jobs, u, 0), newJob(t, jobs, u, time.Minute)}
+			for _, job := range pair {
+				if _, err := jobs.RecordBlobs(ctx, u, job.ID, []app.JobBlob{{Path: "s/x.jpg", Key: "s/sha256/shared", Bytes: 1}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			var outcomes [2]app.JobDeletion
+			var errs [2]error
+			for i, job := range pair {
+				wg.Go(func() { outcomes[i], _, errs[i] = jobs.Delete(ctx, u, job.ID, nil) })
+			}
+			wg.Wait()
+			if errs[0] != nil || errs[1] != nil || outcomes[0] == outcomes[1] || outcomes[0]+outcomes[1] != app.JobDeleted+app.JobHasMedia {
+				t.Fatalf("round %d: %v, %v; want one deleted and one that has media", round, outcomes, errs)
+			}
+			for _, job := range pair {
+				_, _, _ = jobs.Delete(ctx, u, job.ID, []string{"s/sha256/shared"})
+			}
+		}
+	})
+
 	t.Run("ReleaseLegacyMedia: a job created now never stored media by path", func(t *testing.T) {
 		jobs, env := factory(t)
 		u, other := env.NewUser(t), env.NewUser(t)
@@ -942,7 +977,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if use, _ := jobs.Usage(ctx, u); use.Active != 2 || use.ArchiveBytes != 300 {
 			t.Errorf("Usage = %+v; want 2 active, and a finished job's archive still counted (300)", use)
 		}
-		_, _ = jobs.Delete(ctx, u, a.ID)
+		_, _, _ = jobs.Delete(ctx, u, a.ID, nil)
 		if use, _ := jobs.Usage(ctx, u); use.Active != 2 || use.ArchiveBytes != 200 {
 			t.Errorf("Usage after Delete = %+v; want 2 active, 200 bytes", use)
 		}

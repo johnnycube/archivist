@@ -646,6 +646,9 @@ const (
 	JobBusy
 	// JobDeleted: the job is gone.
 	JobDeleted
+	// JobHasMedia says that the job alone refers to blobs that are to be deleted first;
+	// it was left untouched.
+	JobHasMedia
 )
 
 // JobUsage is what a user's import jobs currently consume (quota input).
@@ -727,10 +730,14 @@ type Jobs interface {
 	// Recover's maxAttempts. ok is false when the user has no such job; a
 	// queued or running job yields ErrJobBusy.
 	Requeue(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
-	// Delete removes the job unless it is running. The status check and the
-	// removal are one atomic step, so a job a worker claimed a moment ago is
-	// never deleted from under it.
-	Delete(ctx context.Context, userID, id string) (JobDeletion, error)
+	// Delete removes the job unless it is running, or is the last to refer to
+	// a blob: JobHasMedia then, with the keys (sorted) its ledger has, no other
+	// job of the user has, and gone — the ones the caller has deleted — does
+	// not. All of it is one atomic step, for a user also with RecordBlobs: a
+	// job a worker claimed a moment ago is never deleted from under it, and of
+	// two jobs that share a blob and are deleted at once the second learns of
+	// it.
+	Delete(ctx context.Context, userID, id string, gone []string) (outcome JobDeletion, left []string, err error)
 	// RequestCancel cancels the user's job, atomically with the status check:
 	// a queued job becomes an error job with domain.JobCancelledMessage at
 	// once; a running one gets CancelRequested, which its worker acts on. ok

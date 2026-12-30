@@ -705,7 +705,7 @@ func TestSweepStagingNeverTouchesWhatAJobPointsAt(t *testing.T) {
 			if removed, err := a.Import.SweepStaging(ctx, 0); err != nil || removed != 0 || !stagedExists(t, a, ref) {
 				t.Errorf("job ref %q: sweep = %d, %v; the upload it points at must stay", form, removed, err)
 			}
-			_, _ = deps.Jobs.Delete(ctx, "u1", job.ID)
+			_, _, _ = deps.Jobs.Delete(ctx, "u1", job.ID, nil)
 		}
 		if removed, _ := a.Import.SweepStaging(ctx, 0); removed != 1 {
 			t.Errorf("after the jobs are gone: removed = %d, want 1", removed)
