@@ -202,8 +202,7 @@ func (s ImportService) ReprocessJob(ctx context.Context, userID, id string) (dom
 // refreshed), its preserved archive, its staged uploads, and the job itself.
 // The user having no such job yields ErrNotFound; a running job, ErrJobBusy.
 // deleted counts the events removed, also when a later step failed. Extracted
-// media is shared between imports of the same account data and is
-// kept.
+// media goes too, but for what another import of the user has.
 //
 // Order, and why — the job row goes LAST:
 //

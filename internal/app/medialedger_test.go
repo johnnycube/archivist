@@ -245,19 +245,20 @@ func (b downBlobs) Delete(ctx context.Context, _, _ string) error {
 }
 
 // A store that is down is not asked for every replaced file in turn, and never
-// without a time limit; all of them stay recorded.
+// without a time limit; all of them stay recorded. There are enough for the
+// first of two records to be made during the run, whose context has no limit.
 func TestReplacedMediaDoesNotWaitForAStoreThatIsDown(t *testing.T) {
 	blobs := newMemBlobs()
 	a := newImportApp(t, blobs)
 	asked, unbounded := 0, false
 	a.Worker.Blobs = downBlobs{blobs, &asked, &unbounded}
-	members := make([][2]string, 100)
+	members := make([][2]string, 1001)
 	for i := range members {
-		members[i] = [2]string{"x.jpg", fmt.Sprintf("%03d", i)}
+		members[i] = [2]string{"x.jpg", fmt.Sprintf("%04d", i)}
 	}
-	runMedia(t, a, blobs, zipInOrder(t, members...), 300, 100)
-	if asked != 1 || unbounded {
-		t.Errorf("%d deletions asked for (one without a time limit: %v), want 1", asked, unbounded)
+	runMedia(t, a, blobs, zipInOrder(t, members...), 4*1001, 1001)
+	if asked != 2 || unbounded {
+		t.Errorf("%d deletions asked for (one without a time limit: %v), want 1 per record", asked, unbounded)
 	}
 }
 
