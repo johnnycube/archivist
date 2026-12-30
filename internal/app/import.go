@@ -743,16 +743,26 @@ func (w Worker) budgetMessage(err error) string {
 	return err.Error()
 }
 
-// runGuarded is run with a panic turned into a job failure. Providers parse
-// untrusted uploads; a bug in one must fail that import, not take the server
-// (and every other tenant's imports) down with it.
+// runGuarded is run with a panic turned into a job failure: one import must
+// not take the server (and every other tenant's imports) down with it.
 func (w Worker) runGuarded(ctx context.Context, job domain.ImportJob, st *staged) (saved int, cov *domain.Coverage, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("import crashed while parsing the archive: %v", r)
-		}
-	}()
+	defer crashed(&err)
 	return w.run(ctx, job, st)
+}
+
+// parse is Engine.Import with a panic turned into its error: providers parse
+// untrusted uploads, and after a bug in one the run still has to record what
+// it stored.
+func (w Worker) parse(ctx context.Context, source string, in ArchiveInput) (cov *domain.Coverage, err error) {
+	defer crashed(&err)
+	return w.Engine.Import(ctx, source, in)
+}
+
+// crashed, deferred, turns a panic into err.
+func crashed(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("import crashed while parsing the archive: %v", r)
+	}
 }
 
 // staged tracks a job's opened archive parts. Restored copies are disposable;
@@ -870,32 +880,8 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 		st.preserved = true
 	}
-	// Every blob the run stores goes into the job's ledger (Jobs.RecordBlobs),
-	// which the storage quota counts and DeleteJob cleans up after; recorded
-	// in batches as the run goes, so a crash loses at most one batch.
-	var ledger []JobBlob
+	ledger := &mediaLedger{jobs: w.Jobs, blobs: w.Blobs, job: job}
 	quota := &mediaQuota{limit: w.StorageLimit, jobs: w.Jobs, userID: job.UserID, clock: w.Clock}
-	recordLedger := func(ctx context.Context) error {
-		if len(ledger) == 0 {
-			return nil
-		}
-		orphaned, err := w.Jobs.RecordBlobs(ctx, job.UserID, job.ID, ledger)
-		if err != nil {
-			// The entries stay: the record after the run (which a
-			// cancellation does not stop) tries again. A blob in no ledger
-			// would be counted nowhere and deleted with nothing.
-			return serverFault{err}
-		}
-		ledger = ledger[:0]
-		// Media this job had recorded under another key (its path, before
-		// content addressing) that nothing refers to any more.
-		for _, key := range orphaned {
-			if err := w.Blobs.Delete(ctx, job.UserID, key); err != nil {
-				return serverFault{fmt.Errorf("delete superseded media: %w", err)}
-			}
-		}
-		return nil
-	}
 	var putBlob func(path, sha256 string, size int64, r io.Reader) error
 	if w.Blobs != nil {
 		// Media is stored under its content (MediaKey): blobs are write-once,
@@ -911,7 +897,7 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 			// The store reads only what it writes (write-once: a blob that is
 			// there already is not read), so what passes through qr is new,
 			// and qr stops it at the room the user has left.
-			room, err := quota.room(ctx, size, recordLedger)
+			room, err := quota.room(ctx, size, ledger.record)
 			if err != nil {
 				return err
 			}
@@ -931,11 +917,7 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 			if _, err := io.Copy(io.Discard, cr); err != nil {
 				return err
 			}
-			ledger = append(ledger, JobBlob{Path: job.Source + "/" + path, Key: key, Bytes: cr.n})
-			if len(ledger) >= ledgerBatch {
-				return recordLedger(ctx)
-			}
-			return nil
+			return ledger.add(ctx, JobBlob{Path: LedgerPath(job.Source, path), Key: key, Bytes: cr.n})
 		}
 	}
 
@@ -972,7 +954,7 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 	}
 
-	cov, err := w.Engine.Import(ctx, job.Source, ArchiveInput{
+	cov, err := w.parse(ctx, job.Source, ArchiveInput{
 		Parts: st.parts(),
 		Emit: func(ev domain.Event) error {
 			if w.Budget.MaxEvents > 0 && saved+len(batch) >= w.Budget.MaxEvents {
@@ -989,8 +971,9 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		Progress: progress,
 	})
 	// What was stored is recorded whatever the outcome — also when the run was
-	// cancelled — so a failed import's media is deleted with it too.
-	if lerr := recordLedger(context.WithoutCancel(ctx)); lerr != nil && err == nil {
+	// cancelled or the provider crashed — so a failed import's media is deleted
+	// with it too.
+	if lerr := ledger.settle(context.WithoutCancel(ctx)); lerr != nil && err == nil {
 		err = fmt.Errorf("record stored media: %w", lerr)
 	}
 	switch {

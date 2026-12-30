@@ -674,8 +674,8 @@ type ImportObserver interface {
 	ImportFinished(source, outcome string, duration time.Duration, events int)
 }
 
-// JobBlob is one media member a job's run stored: Path is "<source>/<archive
-// member path>" — what events refer to — and Key the content-addressed key the
+// JobBlob is one media member a job's run stored: Path is its LedgerPath —
+// what events refer to — and Key the content-addressed key the
 // blob lies under (MediaKey), Bytes its size.
 type JobBlob struct {
 	Path  string
@@ -750,7 +750,7 @@ type Jobs interface {
 	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
 	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
 	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)
-	// MediaKey resolves path ("<source>/<member path>") to the key its blob
+	// MediaKey resolves path (a LedgerPath) to the key its blob
 	// lies under: in the ledger of the user's job jobID, else in the ledger of
 	// the user's most recent job that recorded the path; ok is false when no
 	// job of the user did (media stored before the ledger existed, seeded

@@ -188,7 +188,8 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 	at := make(map[string]int, len(blobs)) // path → its row
 	var superseded []string                // keys another entry of this call replaces
 	for _, b := range blobs {
-		e := entry{Path: clean(b.Path), Key: clean(b.Key), Bytes: b.Bytes}
+		// Compared as the database will: JSON replaces what is no UTF-8.
+		e := entry{Path: string([]rune(clean(b.Path))), Key: clean(b.Key), Bytes: b.Bytes}
 		if i, dup := at[e.Path]; dup {
 			superseded = append(superseded, rows[i].Key)
 			rows[i] = e
