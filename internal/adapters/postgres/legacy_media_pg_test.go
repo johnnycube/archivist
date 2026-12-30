@@ -3,7 +3,9 @@ package postgres_test
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -253,6 +255,62 @@ func TestAnImportDeletedWhileAnotherWritesItsEvents(t *testing.T) {
 	}
 }
 
+// waitForLocks returns once so many statements wait for a lock.
+func waitForLocks(ctx context.Context, t *testing.T, db *sql.DB, want int) {
+	t.Helper()
+	for n := 0; n < want; time.Sleep(5 * time.Millisecond) {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An import is reprocessed, and a worker looks for work, while the deletion of
+// its user has found nothing to do and is at work: the import is not queued
+// any more, and neither waits for the other for good.
+func TestAnImportReprocessedWhileItsUserIsDeleted(t *testing.T) {
+	db := emptyDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	env := envOf(db)
+	jobs, users := postgres.NewJobs(db), postgres.NewUsers(db)
+	u := env.NewUser(t)
+	account, id := env.NewAccount(t, u, "reddit"), env.NewJob(t, u)
+	if err := jobs.Complete(ctx, id, domain.JobDone, 0, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := jobs.Revision(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := db.BeginTx(ctx, nil) // stops the deletion half-way
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.ExecContext(ctx, `SELECT 1 FROM accounts WHERE id=$1 FOR UPDATE`, account); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var requeued, claimed bool
+	var deleteErr, requeueErr, claimErr error
+	wg.Go(func() { deleteErr = users.DeleteIdle(ctx, u, revision) })
+	waitForLocks(ctx, t, db, 1)
+	wg.Go(func() {
+		if _, requeued, requeueErr = jobs.Requeue(ctx, u, id); requeueErr == nil {
+			_, claimed, claimErr = jobs.Claim(ctx)
+		}
+	})
+	waitForLocks(ctx, t, db, 2)
+	if err := hold.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if err := errors.Join(deleteErr, requeueErr, claimErr); err != nil || requeued || claimed {
+		t.Fatalf("requeued %v, claimed %v, %v; want neither and no error", requeued, claimed, err)
+	}
+}
+
 // An import that is being deleted is run: it adds an event, and then writes it
 // again together with one that the deletion has locked.
 func TestAnImportDeletedWhileItRuns(t *testing.T) {
@@ -271,15 +329,7 @@ func TestAnImportDeletedWhileItRuns(t *testing.T) {
 		_, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: job, RunID: run}, batch)
 		return err
 	}
-	// waiting returns once so many statements wait for a lock.
-	waiting := func(want int) {
-		t.Helper()
-		for n := 0; n < want; time.Sleep(5 * time.Millisecond) {
-			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	waiting := func(want int) { t.Helper(); waitForLocks(ctx, t, db, want) }
 	if err := save("1", "b"); err != nil {
 		t.Fatal(err)
 	}

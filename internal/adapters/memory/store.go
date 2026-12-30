@@ -52,6 +52,7 @@ func NewStore(o Options) *Store {
 	s.Accounts.relabel = s.Jobs.relabel
 	s.Sessions.IdleTTL = o.SessionIdleTTL
 	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
+	s.Users.deleteIdleJobs = s.Jobs.deleteIdleUser
 	s.Users.onDelete = []func(string){
 		s.Sessions.deleteUser,
 		s.Events.deleteUser,

@@ -292,6 +292,17 @@ func TestUserDeletionContract(t *testing.T) {
 	})
 }
 
+func TestIdleUserDeletionContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunIdleUserDeletion(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db),
+			Events: postgres.NewEvents(db), Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
 func TestPasswordReplacementContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunPasswordReplacement(t, func(t *testing.T) porttest.Store {

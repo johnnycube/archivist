@@ -42,6 +42,59 @@ func stagedGone(t *testing.T, a *app.App, ref string) bool {
 
 // ---- account deletion (privacy) ----
 
+// lateBlobs does something once the user's blobs are deleted.
+type lateBlobs struct {
+	*memBlobs
+	meanwhile func()
+}
+
+func (b *lateBlobs) DeleteUser(ctx context.Context, userID string) error {
+	err := b.memBlobs.DeleteUser(ctx, userID)
+	if b.meanwhile != nil {
+		b.meanwhile()
+	}
+	return err
+}
+
+// An import that gets in while the account is being deleted keeps the account,
+// and so what it stored can still be deleted: by deleting the account again.
+func TestAnImportDuringTheDeletionOfItsAccountLeavesNoFile(t *testing.T) {
+	ctx := context.Background()
+	for name, run := range map[string]bool{"queued": false, "run": true} {
+		t.Run(name, func(t *testing.T) {
+			blobs := &lateBlobs{memBlobs: newMemBlobs()}
+			a := newImportApp(t, blobs)
+			u, _, err := a.Auth.SignUp(ctx, "me@x.com", "password123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var late domain.ImportJob
+			blobs.meanwhile = func() {
+				if late = enqueue(t, a, u.ID); run {
+					runJob(t, a, u.ID, late.ID)
+				}
+			}
+			confirm := app.Confirmation{Password: "password123"}
+			if err := a.Auth.DeleteAccount(ctx, u.ID, confirm); !errors.Is(err, app.ErrJobBusy) {
+				t.Fatalf("DeleteAccount = %v; want ErrJobBusy", err)
+			}
+			blobs.meanwhile = nil
+			if !run {
+				runJob(t, a, u.ID, late.ID)
+			}
+			if len(blobs.m) == 0 {
+				t.Fatal("the late import stored nothing; the test shows nothing")
+			}
+			if err := a.Auth.DeleteAccount(ctx, u.ID, confirm); err != nil {
+				t.Fatalf("deleting the account again: %v", err)
+			}
+			if len(blobs.m) != 0 {
+				t.Errorf("%d files are left of a deleted account", len(blobs.m))
+			}
+		})
+	}
+}
+
 func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 	ctx := context.Background()
 	blobs := newMemBlobs()

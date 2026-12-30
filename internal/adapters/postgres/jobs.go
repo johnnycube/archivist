@@ -162,6 +162,22 @@ func (j *Jobs) Usage(ctx context.Context, userID string) (app.JobUsage, error) {
 	return u, err
 }
 
+// revisionSQL is how many of the user's jobs are active, and their Revision.
+const revisionSQL = `
+SELECT count(*) FILTER (WHERE status IN ('queued','running')),
+       coalesce(md5(string_agg(concat_ws(' ', id, status, attempts, extract(epoch FROM updated_at)), ',' ORDER BY id)), '')
+FROM import_jobs WHERE user_id=$1`
+
+// Revision is a hash of the user's jobs with what changes (see app.Jobs).
+func (j *Jobs) Revision(ctx context.Context, userID string) (revision string, err error) {
+	if !isUUID(userID) {
+		return "", nil
+	}
+	var active int
+	err = j.db.QueryRowContext(ctx, revisionSQL, userID).Scan(&active, &revision)
+	return revision, err
+}
+
 // Stats counts queued and running jobs (the queue index covers queued ones).
 func (j *Jobs) Stats(ctx context.Context) (app.JobStats, error) {
 	var st app.JobStats
@@ -528,15 +544,28 @@ func (j *Jobs) Requeue(ctx context.Context, userID, id string) (domain.ImportJob
 	if !isUUID(id) {
 		return domain.ImportJob{}, false, nil
 	}
+	if !isUUID(userID) {
+		return domain.ImportJob{}, false, nil
+	}
+	// The user's row is locked first: an account being deleted gets no new work
+	// (Users.DeleteIdle).
+	tx, err := beginForUser(ctx, j.db, userID)
+	if err != nil {
+		return domain.ImportJob{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
 	// The WHERE clause is domain.ImportJob.CanRequeue, evaluated atomically.
 	// attempts is deliberately kept: only a recorded outcome resets it.
-	row := j.db.QueryRowContext(ctx, `
+	row := tx.QueryRowContext(ctx, `
 UPDATE import_jobs SET status='queued', error=NULL, cancel_requested=false, updated_at=now()
 WHERE user_id=$1 AND id=$2 AND status IN ('done','error')
 RETURNING `+jobCols, userID, id)
 	job, err := scanJob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Either no such job, or it is not finished.
+		if err := tx.Rollback(); err != nil { // Get takes a connection of its own
+			return domain.ImportJob{}, false, err
+		}
 		cur, ok, err := j.Get(ctx, userID, id)
 		if err != nil || !ok {
 			return domain.ImportJob{}, false, err
@@ -546,7 +575,7 @@ RETURNING `+jobCols, userID, id)
 	if err != nil {
 		return domain.ImportJob{}, false, err
 	}
-	return job, true, nil
+	return job, true, tx.Commit()
 }
 
 // Delete removes the job unless it is running, changed or has media of its own. The
