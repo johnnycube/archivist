@@ -407,14 +407,16 @@ ORDER BY b.path`, userID, jobID); err != nil {
 
 // takeMedia moves the job's entries of blobs no other job of the user refers to
 // under their UndeletedPath and returns their keys, sorted: takeAtOnce of them at
-// most, since nothing else gets at the user's ledgers meanwhile.
+// most, since nothing else gets at the user's ledgers meanwhile. For the same
+// reason it asks for the other jobs once per key: an archive can have one file
+// under a hundred thousand names.
 func takeMedia(ctx context.Context, tx *sql.Tx, userID, jobID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
-SELECT b.key, max(b.bytes) FROM import_job_blobs b
-WHERE b.user_id=$1 AND b.job_id=$2
-  AND NOT EXISTS (SELECT 1 FROM import_job_blobs o
+SELECT b.key, b.bytes
+FROM (SELECT key, max(bytes) AS bytes FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 GROUP BY key) b
+WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs o
                   WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2 AND `+referring+`)
-GROUP BY b.key ORDER BY b.key COLLATE "C" LIMIT $3`, userID, jobID, takeAtOnce)
+ORDER BY b.key COLLATE "C" LIMIT $3`, userID, jobID, takeAtOnce)
 	if err != nil {
 		return nil, err
 	}

@@ -313,6 +313,32 @@ func TestAnImportDeletedWhileItRuns(t *testing.T) {
 	}
 }
 
+// One file under many names is one blob to delete, and one question whether
+// another import has it.
+func TestAnImportOfOneFileUnderManyNamesIsDeletedQuickly(t *testing.T) {
+	db := emptyDB(t)
+	env := envOf(db)
+	jobs := postgres.NewJobs(db)
+	u := env.NewUser(t)
+	id := env.NewJob(t, u)
+	media := make([]app.JobBlob, 20_000)
+	for i := range media {
+		media[i] = app.JobBlob{Path: "s/" + strconv.Itoa(i), Key: "s/sha256/same", Bytes: 1}
+	}
+	if _, err := jobs.RecordBlobs(context.Background(), u, id, media); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := jobs.Get(context.Background(), u, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // it was 30 s, now it is some ms
+	defer cancel()
+	if outcome, left, err := jobs.Delete(ctx, u, id, job.UpdatedAt); err != nil || outcome != app.JobHasMedia || len(left) != 1 {
+		t.Fatalf("Delete = %v with %d keys, %v; want one key", outcome, len(left), err)
+	}
+}
+
 // More files than one step takes.
 func TestAnImportWithManyFilesIsDeletedInSteps(t *testing.T) {
 	db := emptyDB(t)
