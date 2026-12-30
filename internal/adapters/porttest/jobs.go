@@ -869,8 +869,13 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 16 {
 			t.Errorf("BlobBytes = %d, want 16 (one and two are not deleted yet)", use.BlobBytes)
 		}
-		if err := jobs.ForgetBlobs(ctx, other, a.ID, []string{"s/sha256/one"}); err != nil {
-			t.Error(err)
+		for _, c := range []struct{ user, job string }{{other, a.ID}, {u, unknownID}, {u, malformedID}, {malformedID, a.ID}} {
+			if err := jobs.ForgetBlobs(ctx, c.user, c.job, []string{"s/sha256/one"}); err != nil {
+				t.Errorf("ForgetBlobs(%q, %q) = %v", c.user, c.job, err)
+			}
+		}
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 16 {
+			t.Errorf("BlobBytes = %d, want 16: another user, or for another job, removed an entry", use.BlobBytes)
 		}
 		if err := jobs.ForgetBlobs(ctx, u, a.ID, []string{"s/sha256/one", "s/sha256/kept", "s/never"}); err != nil {
 			t.Error(err)
@@ -883,11 +888,6 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		}
 		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 13 {
 			t.Errorf("BlobBytes = %d, want 13", use.BlobBytes)
-		}
-		for _, c := range []struct{ user, job string }{{u, unknownID}, {u, malformedID}, {malformedID, a.ID}} {
-			if err := jobs.ForgetBlobs(ctx, c.user, c.job, []string{"s/sha256/three"}); err != nil {
-				t.Errorf("ForgetBlobs(%q, %q) = %v", c.user, c.job, err)
-			}
 		}
 	})
 
