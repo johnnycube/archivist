@@ -175,7 +175,7 @@ try {
   await until('the start of the server', async () => {
     return (await fetch(`${app}/readyz`)).ok;
   });
-  browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined, env: { ...process.env, TMPDIR: work } });
+  browser = await chromium.launch(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {});
   await takeAll(browser);
 } finally {
   await browser?.close();
