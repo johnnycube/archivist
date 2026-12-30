@@ -222,6 +222,15 @@
     repeating-linear-gradient(90deg, var(--box) 0 3px, transparent 3px 5px) bottom / 100% 1.6rem no-repeat,
     linear-gradient(var(--box), var(--box)) 1px 0 / 1px 100% no-repeat;
 }
+/* forced colours take away backgrounds, and all of this is backgrounds; the strokes show on black and on white */
+@media (forced-colors: active) {
+  .av-plot {
+    --poc-line: GrayText;
+    --poc-ink: CanvasText;
+    --poc-muted: CanvasText;
+    forced-color-adjust: none;
+  }
+}
 .av-more {
   margin: 0.5rem 0 0;
 }

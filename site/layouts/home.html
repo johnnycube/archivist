@@ -50,6 +50,9 @@
               {{- range $entry := $day.entries }}
                 {{- $time := split .time ":" }}
                 {{- $minutes := add (mul 60 (int (strings.TrimLeft "0" (index $time 0)))) (int (printf "%s" (strings.TrimPrefix "0" (index $time 1)))) }}
+                {{- if or (lt $minutes (mul 60 $from)) (gt $minutes (mul 60 (add $from $hours))) }}
+                  {{- errorf "home page: %s is outside the hours of the drawing, see $from and $hours in layouts/home.html" .time }}
+                {{- end }}
                 {{- $at := div (mul (sub $minutes (mul 60 $from)) 100.0) (mul 60 $hours) }}
               <span class="av-tick" data-box="{{ .box }}" style="--at: {{ $at }}%; --row: {{ index $rows .box }}; --n: {{ .events | default 1 }}"></span>
               {{- end }}

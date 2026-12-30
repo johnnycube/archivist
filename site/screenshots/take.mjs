@@ -48,6 +48,7 @@ const provider = createServer((req, res) => {
 
 async function until(what, ready) {
   for (let i = 0; i < 300; i++) {
+    if (server.exitCode !== null) throw new Error('the server has ended');
     if (await ready().catch(() => false)) return;
     await new Promise((done) => setTimeout(done, 200));
   }
@@ -134,10 +135,23 @@ async function takeAll(browser) {
 
 let server;
 let browser;
+const clean = () => {
+  server?.kill();
+  provider.close();
+  rmSync(work, { recursive: true, force: true });
+};
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    clean();
+    process.exit(1);
+  });
+}
 try {
   execFileSync('python3', [join(site, 'screenshots/exports.py'), work]);
   execFileSync('go', ['build', '-o', join(work, 'archivist'), './cmd/server'], { cwd: join(site, '..'), stdio: 'inherit' });
-  await new Promise((done) => provider.listen(port + 1, '127.0.0.1', done));
+  await new Promise((done, failed) => provider.once('error', failed).listen(port + 1, '127.0.0.1', done));
+  // Whoever answers on the port must be the server started here: it gets an account and the exports.
+  if (await fetch(app).then(() => true, () => false)) throw new Error(`port ${port} is in use`);
   server = spawn(join(work, 'archivist'), {
     cwd: work,
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -158,12 +172,12 @@ try {
       ARCHIVIST_OIDC_EXAMPLE_REDIRECT_URL: `${app}/api/auth/oidc/example/callback`
     }
   });
-  await until('the start of the server', async () => (await fetch(`${app}/readyz`)).ok);
+  await until('the start of the server', async () => {
+    return (await fetch(`${app}/readyz`)).ok;
+  });
   browser = await chromium.launch(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {});
   await takeAll(browser);
 } finally {
   await browser?.close();
-  server?.kill();
-  provider.close();
-  rmSync(work, { recursive: true, force: true });
+  clean();
 }
