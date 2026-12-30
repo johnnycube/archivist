@@ -46,28 +46,29 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	emails, phones := card.texts("EMAIL"), card.texts("TEL")
 	org := joinParts(card.first("ORG").value)
 	name := firstNonEmpty(card.text("FN"), nameOf(card), card.text("NICKNAME"), org)
-	if name == "" && len(emails)+len(phones) == 0 {
-		return nil, errors.New("a contact without a name, an address or a number")
+	places, notes, other := addresses(card), card.texts("NOTE"), otherLines(string(raw.Payload))
+	if name == "" && len(emails)+len(phones)+len(places)+len(notes)+len(card.texts("URL"))+len(card.texts("IMPP"))+len(other) == 0 {
+		return nil, errors.New("a contact that says nothing")
 	}
 	ev := base
 	ev.Type, ev.Category = "google.contacts.contact", domain.CategoryConnection
-	ev.Title = firstNonEmpty(name, strings.Join(emails, ", "), strings.Join(phones, ", "))
-	ev.Body = strings.Join(card.texts("NOTE"), "\n\n")
+	ev.Title = firstNonEmpty(name, strings.Join(emails, ", "), strings.Join(phones, ", "), strings.Join(places, "; "), "Unnamed contact")
+	ev.Body = strings.Join(notes, "\n\n")
 	metaList(ev, "emails", emails)
 	metaList(ev, "phones", phones)
 	metaList(ev, "urls", card.texts("URL"))
 	metaList(ev, "chat", card.texts("IMPP"))
-	metaList(ev, "addresses", addresses(card))
+	metaList(ev, "addresses", places)
 	metaList(ev, "labels", labels(card))
-	metaList(ev, "other", otherLines(string(raw.Payload)))
+	metaList(ev, "other", other)
 	meta(ev, "organization", org)
 	meta(ev, "job_title", card.text("TITLE"))
 	meta(ev, "nickname", card.text("NICKNAME"))
 	meta(ev, "birthday", card.raw("BDAY"))
-	if photo := card.text("PHOTO"); strings.HasPrefix(photo, "https://") {
+	if photo := card.text("PHOTO"); strings.HasPrefix(photo, "https://") || strings.HasPrefix(photo, "http://") {
 		meta(ev, "photo", photo)
 	} else if photo != "" {
-		metaAny(ev, "photo_bytes", len(photo)) // the picture itself, in the archive only
+		metaAny(ev, "photo_in_archive", true) // the picture itself
 	}
 	ev.ExternalID = "g.contact:" + firstNonEmpty(card.raw("UID"), contactID(string(raw.Payload)))
 	return one(ev), nil
@@ -90,18 +91,25 @@ func contactID(card string) string {
 	return short(id.String())
 }
 
-var shownContactFields = []string{
-	"BEGIN", "END", "VERSION", "PRODID", "REV", "UID", "FN", "N", "NICKNAME", "ORG", "TITLE", "EMAIL", "TEL", "IMPP",
-	"URL", "ADR", "CATEGORIES", "NOTE", "BDAY", "PHOTO",
-}
+// Of the fields an event shows, these with all their values, those only once.
+var (
+	listedContactFields = []string{"BEGIN", "END", "VERSION", "PRODID", "REV", "N", "EMAIL", "TEL", "IMPP", "URL", "ADR", "CATEGORIES", "NOTE"}
+	singleContactFields = []string{"UID", "FN", "NICKNAME", "ORG", "TITLE", "BDAY", "PHOTO"}
+)
 
 // otherLines are the lines of a card nothing else shows (custom fields,
 // relations), as they are written.
 func otherLines(card string) []string {
 	var out []string
+	shown := map[string]bool{}
 	for line := range strings.Lines(card) {
 		line = strings.TrimSpace(line)
-		if name, _, _ := parseProperty(line); line != "" && !contains(shownContactFields, name) {
+		name, p, _ := parseProperty(line)
+		switch {
+		case line == "" || contains(listedContactFields, name):
+		case contains(singleContactFields, name) && (!shown[name] || strings.TrimSpace(p.value) == ""):
+			shown[name] = shown[name] || strings.TrimSpace(p.value) != ""
+		default:
 			out = append(out, line)
 		}
 	}

@@ -1,6 +1,7 @@
 package google
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"path"
@@ -36,7 +37,7 @@ type calendarEntry struct {
 func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
 	var calendar, zone string
 	entries := 0
-	cr := newComponentReader(r, "VCALENDAR", func(line []byte) {
+	cr := newComponentReader(r, "VCALENDAR", func(line []byte) bool {
 		switch name, p, _ := parseProperty(string(line)); name {
 		case "BEGIN":
 			calendar, zone = "", ""
@@ -46,10 +47,14 @@ func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) e
 			if len(p.value) <= 100 { // no zone has such a name
 				zone = strings.TrimSpace(p.value)
 			}
+		case "VERSION", "PRODID", "CALSCALE", "METHOD":
+		default: // a description of the calendar, the rest of a damaged entry
+			return false
 		}
+		return true
 	})
 	stray, err := cr.each(func(c component) error {
-		if c.name == "VTIMEZONE" && c.whole { // the rules of a zone the events name
+		if c.whole && onlyZone(c) { // the rules of a zone the events name
 			return nil
 		}
 		entries++
@@ -66,11 +71,25 @@ func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) e
 		return err
 	}
 	if entries == 0 { // not a calendar, or an empty one
-		stray = cr.stray
+		stray = cr.head
 	} else if stray == nil {
 		return nil
 	}
 	return emit(rec("calendar_unread", unreadComponent(stray)))
+}
+
+// onlyZone reports whether the component is a time zone with nothing in it that
+// is none.
+func onlyZone(c component) bool {
+	if c.name != "VTIMEZONE" {
+		return false
+	}
+	for line := range bytes.Lines(c.data) {
+		if kind, name := delimiter(bytes.TrimSpace(line)); kind != "" && name != "VTIMEZONE" && name != "STANDARD" && name != "DAYLIGHT" {
+			return false
+		}
+	}
+	return true
 }
 
 // calendarName bounds the name, which every appointment carries: a long one
@@ -85,7 +104,7 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 		return nil, err
 	}
 	if e.Name != "VEVENT" {
-		return one(unknown(base, raw, "", nil)), nil
+		return one(unknown(base, raw, "", map[string]string{"content": string(unreadComponent([]byte(e.Data)))})), nil
 	}
 	props, err := parseComponent(e.Data)
 	if err != nil {
@@ -183,7 +202,10 @@ func calendarTime(p property, zone *time.Location) (t time.Time, allDay bool) {
 		// time, and t is an hour before.
 		_, t = t.ZoneBounds()
 	}
-	return t.UTC(), allDay
+	if t = t.UTC(); t.Year() < 1 || t.Year() > 9999 {
+		return time.Time{}, false // no date the timeline has
+	}
+	return t, allDay
 }
 
 // location is the time zone of the name; "Local" would be the server's.

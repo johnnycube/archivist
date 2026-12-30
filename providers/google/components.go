@@ -40,18 +40,19 @@ type componentReader struct {
 	// container is the component whose children are wanted ("VCALENDAR"), or
 	// "" when the file is a list of components.
 	container string
-	// property is called for the container's own lines, its BEGIN first.
-	property func(line []byte)
+	// property is called for the container's own lines, its BEGIN first. It
+	// reports whether the line needs no further mention.
+	property func(line []byte) bool
 
 	buf    []byte // the current line
 	cur    *component
 	inside bool // the container
-	stray  []byte
-	// lost is set when stray has lines that belong to nothing.
-	lost bool
+	// head is the beginning of all that is outside of components, stray of
+	// the lines among it that belong to nothing.
+	head, stray []byte
 }
 
-func newComponentReader(r io.Reader, container string, property func([]byte)) *componentReader {
+func newComponentReader(r io.Reader, container string, property func([]byte) bool) *componentReader {
 	limit := int64(maxComponentBytes)
 	if l, ok := r.(interface{ MaxRecordBytes() int64 }); ok && l.MaxRecordBytes() > 0 {
 		limit = min(limit, l.MaxRecordBytes())
@@ -79,9 +80,6 @@ func (c *componentReader) each(emit func(component) error) (stray []byte, err er
 	}
 	if err := c.finish(false, emit); err != nil {
 		return nil, err
-	}
-	if !c.lost {
-		return nil, nil
 	}
 	return c.stray, nil
 }
@@ -143,14 +141,17 @@ func (c *componentReader) outside(line []byte) {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return
 	}
-	if room := maxStrayBytes - len(c.stray); room > 0 {
-		c.stray = append(append(c.stray, line[:min(len(line), room)]...), '\n')
+	c.head = appendLine(c.head, line)
+	if !c.inside || c.property == nil || !c.property(line) {
+		c.stray = appendLine(c.stray, line)
 	}
-	if c.inside && c.property != nil {
-		c.property(line)
-		return
+}
+
+func appendLine(to, line []byte) []byte {
+	if room := maxStrayBytes - len(to); room > 0 {
+		to = append(append(to, line[:min(len(line), room)]...), '\n')
 	}
-	c.lost = true
+	return to
 }
 
 // line reads one unfolded line without its end, valid until the next call. cut

@@ -62,7 +62,7 @@ func TestImportContacts(t *testing.T) {
 			t.Errorf("%s = %s, want %s", key, got, want)
 		}
 	}
-	if b := byTitle(events, "google.contacts.contact", "Dr. Bob Example"); b == nil || b.Metadata["photo"] != nil || b.Metadata["photo_bytes"] == nil {
+	if b := byTitle(events, "google.contacts.contact", "Dr. Bob Example"); b == nil || b.Metadata["photo"] != nil || b.Metadata["photo_in_archive"] != true {
 		t.Errorf("contact without FN = %+v", b)
 	}
 	if s := byTitle(events, "google.contacts.contact", "shop@example.com"); s == nil {
@@ -152,6 +152,12 @@ func TestEntriesThatCannotBeRead(t *testing.T) {
 		"not a calendar":          {ics, "<html>", "?"},
 		"empty file":              {ics, "", "?"},
 		"content around it":       {ics, "hello\r\n" + cal(event("a")), "a|?"},
+		"damaged begin":           {ics, cal(event("a") + "BEGIN:VEVENT \x01\r\nSUMMARY:x\r\nEND:VEVENT\r\n" + event("b")), "a|b|?"},
+		"end without a begin":     {ics, cal(event("a") + "END:VEVENT\r\n"), "a|?"},
+		"calendar description":    {ics, cal("X-WR-CALDESC:x\r\n" + event("a")), "a|?"},
+		"event in a time zone":    {ics, cal("BEGIN:VTIMEZONE\r\n" + event("x") + "END:VTIMEZONE\r\n" + event("a")), "?|a"},
+		"only a note":             {vcf, "BEGIN:VCARD\r\nNOTE:x\r\nEND:VCARD\r\n", "Unnamed contact"},
+		"only a place":            {vcf, "BEGIN:VCARD\r\nADR:;;Main St;Berlin;;;\r\nEND:VCARD\r\n", "Main St, Berlin"},
 		"cards":                   {vcf, card("a") + "\r\n" + card("b"), "a|b"},
 		"byte order mark":         {vcf, "\ufeff" + card("a") + card("b"), "a|b"},
 		"folded note":             {vcf, card("a\r\nNOTE:from\r\n begin: 9am") + card("b"), "a|b"},
@@ -196,6 +202,14 @@ func TestContactText(t *testing.T) {
 	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nTEL:1\r\nTEL:1\r\nNOTE:a\\; b\r\nitem1.URL:https\\://a.example.com\r\nORG:A\\;B;C\r\nCATEGORIES:x\\,y,z\r\nEND:VCARD\r\n")[0]
 	if ev.Body != "a; b" || fmt.Sprint(ev.Metadata["urls"]) != "[https://a.example.com]" || ev.Metadata["organization"] != "A;B, C" ||
 		fmt.Sprintf("%q", ev.Metadata["labels"]) != `["x,y" "z"]` || fmt.Sprint(ev.Metadata["phones"]) != "[1]" {
+		t.Errorf("contact = %+v", ev)
+	}
+}
+
+// What nothing shows is listed as it is written.
+func TestContactOther(t *testing.T) {
+	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nORG:\r\nORG:A\r\nORG:B\r\nitem1.X-ABDATE:20200101\r\nitem1.X-ABLabel:Anniversary\r\nEND:VCARD\r\n")[0]
+	if ev.Metadata["organization"] != "A" || fmt.Sprint(ev.Metadata["other"]) != "[ORG:B item1.X-ABDATE:20200101 item1.X-ABLabel:Anniversary]" {
 		t.Errorf("contact = %+v", ev)
 	}
 }
