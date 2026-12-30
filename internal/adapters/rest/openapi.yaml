@@ -19,6 +19,8 @@ info:
     **Sessions.** `POST /api/auth/login` sets the session cookie
     (`__Host-archivist_session` over HTTPS, `archivist_session` otherwise).
     Send it with every request marked with the `session` security scheme.
+    Changing the password and unlinking a login replace it: take the new
+    one from their `Set-Cookie`.
 
     **Cross-site requests.** Requests that change something (every method
     but GET, HEAD and OPTIONS) are refused with `403` when the browser says they come
@@ -29,7 +31,8 @@ info:
     a method it does not take, is a `404`. Every error is
     `{"error": "<message for a person>"}`; a few
     carry a machine-readable `code` beside it. `429` answers come with
-    `Retry-After`. A malformed parameter is a `400`, never ignored.
+    `Retry-After`. A malformed value of a parameter an operation takes is a
+    `400`, never ignored; a parameter it does not take is not looked at.
 
     **Limits.** Requests are rate-limited per client address, per group of
     routes and over the whole API.
@@ -142,7 +145,9 @@ paths:
       tags: [auth]
       summary: Change the password
       description: |
-        Ends every other session. An account without a password (created
+        Ends every session of the account and answers with a new session
+        cookie for this one: the cookie that was sent stops working, so
+        keep the one from `Set-Cookie`. An account without a password (created
         through a provider) sets its first one without `current`, after a
         recent login at the provider; otherwise `403` with
         `code: reauth_required`.
@@ -558,7 +563,10 @@ paths:
       operationId: postAuthLoginsUnlink
       tags: [oidc]
       summary: Unlink a provider login
-      description: Refused when it is the account's only way to log in. Ends every session.
+      description: |
+        Refused when it is the account's only way to log in. Ends every
+        session of the account and answers with a new session cookie for
+        this one: keep the one from `Set-Cookie`.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -904,7 +912,6 @@ paths:
                 note: { type: string, description: At most 4096 bytes of text. }
                 tags:
                   type: array
-                  maxItems: 20
                   items: { type: string }
       responses:
         '200':

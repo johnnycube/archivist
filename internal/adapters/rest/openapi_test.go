@@ -121,8 +121,16 @@ func TestOpenAPIIsWellFormed(t *testing.T) {
 		}
 		ids[op.ID] = name
 	}
+	// A {name} in a path is a parameter the document declares somewhere.
+	for path := range doc.Paths {
+		for _, m := range regexp.MustCompile(`\{(\w+)\}`).FindAllStringSubmatch(path, -1) {
+			if !strings.Contains(raw, "name: "+m[1]+"\n") {
+				t.Errorf("%s: no parameter named %q is declared", path, m[1])
+			}
+		}
+	}
 	// Every $ref, however it is quoted.
-	refs := regexp.MustCompile(`\$ref:\s*['"]?([^'"\s}]+)`).FindAllStringSubmatch(raw, -1)
+	refs := regexp.MustCompile(`\$ref['"]?:\s*['"]?([^'"\s}]+)`).FindAllStringSubmatch(raw, -1)
 	if len(refs) < 100 {
 		t.Fatalf("only %d $refs found", len(refs))
 	}
@@ -186,5 +194,27 @@ func TestUnknownAPIPathsAreJSON404(t *testing.T) {
 	// The web interface still answers its own paths, also unknown ones.
 	if rec := request(h, "GET", "/account", "", nil); rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("GET /account = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+// Lists and maps the description calls required are never null on the wire:
+// an import that left no file unread reports [], not null.
+func TestRequiredListsAreNotNull(t *testing.T) {
+	a := app.New(newDeps(t))
+	h := rest.New(a, false).Handler()
+	c := signup(t, h)
+	rec := upload(t, h, c, "reddit", zipBytes(t))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("upload = %d %s", rec.Code, rec.Body.String())
+	}
+	drain(t, a)
+	for _, path := range []string{"/api/imports", "/api/events", "/api/events?collapse=1", "/api/events?q=nothing-has-this", "/api/connections", "/api/tags", "/api/sources", "/api/events/histogram", "/api/auth/sessions", "/api/auth/activity", "/api/auth/logins", "/api/auth/passkeys", "/api/auth/me", "/api/auth/options"} {
+		body := request(h, "GET", path, "", nil, c).Body.String()
+		if strings.Contains(body, ": null") {
+			t.Errorf("GET %s has a null:\n%s", path, body)
+		}
+	}
+	if job := request(h, "GET", "/api/imports", "", nil, c).Body.String(); !strings.Contains(job, `"generic_members": [`) || !strings.Contains(job, `"per_type": {`) {
+		t.Errorf("the import's report:\n%s", job)
 	}
 }
