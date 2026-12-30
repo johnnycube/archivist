@@ -35,6 +35,7 @@ from the import form).
 | [Spotify](#spotify) | spotify.com/account/privacy → Download your data | "Extended streaming history" (whole lifetime) and/or "Account data" (last year) | Account data ≈ 5 days · Extended history up to 30 days |
 | [LinkedIn](#linkedin) | Settings & Privacy → Data privacy → Get a copy of your data | "Download larger data archive" (ZIP of CSV) | 10 minutes (first part) · 24 hours (complete) |
 | [Discord](#discord) | User Settings → Data & Privacy → Request all of my data | data package ZIP; keep "Messages" ticked | up to 30 days (often a few days) |
+| [Mastodon](#mastodon) | Preferences → Import and export → Data export → Request your archive | ZIP (no choice) | minutes to hours |
 
 ## Uploading to Archivist (all services)
 
@@ -470,6 +471,35 @@ Discord e-mails a download link to the account's verified address — by its own
 - Source: Discord (`discord`). Upload `package.zip` unchanged.
 
 **What you get:** `discord.message`, `discord.channel`, `discord.server`, `discord.friend` — everything else as `discord.unknown`.
+
+<a id="mastodon"></a>
+
+## Mastodon
+
+Source id: `mastodon` · [Official help article](https://docs.joinmastodon.org/user/moving/#export)
+
+### Where to request it
+
+1. Log in to your Mastodon server in a browser (the apps do not offer the archive).
+2. Open Preferences → "Import and export" → "Data export" (`https://<your server>/settings/export`).
+3. Under "Request your archive" click the button.
+
+### Choose these options
+
+- No options to pick. The ZIP holds your posts with their media (`outbox.json`), likes, bookmarks and your profile.
+- An archive can be requested once every 7 days.
+- The CSV files offered on the same page (follows, lists, mutes, blocks, bookmarks) are separate downloads; Archivist does not read them.
+- Servers older than Mastodon 4.2 deliver a `.tar.gz`: unpack it and pack its files into a ZIP.
+
+### How long it takes, how it arrives
+
+The server e-mails you when the archive is ready and lists it on the same page, usually within minutes to hours.
+
+### Upload to Archivist
+
+- Source: Mastodon (`mastodon`). Upload the ZIP unchanged.
+
+**What you get:** `mastodon.post`, `mastodon.reply`, `mastodon.direct`, `mastodon.boost`, `mastodon.like`, `mastodon.bookmark`, `mastodon.profile` — everything else as `mastodon.unknown`.
 
 ## See also
 

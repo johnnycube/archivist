@@ -148,9 +148,9 @@ before switching and the `/healthz` version after.
   starve the others), and the UI polls for progress. Every import ends with a
   **coverage report** (members seen, mapped and captured generically, events
   per type, duplicates, new vs. re-imported events, media stored).
-- **14 providers** under `providers/`: `reddit`, `chatgpt`, `claude`,
+- **15 providers** under `providers/`: `reddit`, `chatgpt`, `claude`,
   `twitter`, `instagram`, `facebook`, `google` (Takeout: YouTube), `whatsapp`,
-  `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`, `discord`. Only
+  `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`, `discord`, `mastodon`. Only
   `facebook` was developed against a real export; the others are tested against
   synthetic fixtures only — see [`docs/platforms.md`](./docs/platforms.md).
   Anything a provider does not recognise — an unmatched file, or an array

@@ -7,7 +7,7 @@ describe('platform', () => {
   });
 
   it('derives a neutral entry for an unknown source', () => {
-    expect(platform('mastodon')).toEqual({ label: 'mastodon', color: '#8b93a7', glyph: 'M' });
+    expect(platform('pinterest')).toEqual({ label: 'pinterest', color: '#8b93a7', glyph: 'P' });
     expect(platform('')).toEqual({ label: 'unknown', color: '#8b93a7', glyph: '?' });
     expect(platform(undefined).glyph).toBe('?');
   });

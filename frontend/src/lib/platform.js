@@ -14,7 +14,8 @@ export const PLATFORMS = {
   snapchat: { label: 'Snapchat', color: '#fffc00', glyph: 'S' },
   linkedin: { label: 'LinkedIn', color: '#0a66c2', glyph: 'L' },
   discord: { label: 'Discord', color: '#5865f2', glyph: 'D' },
-  spotify: { label: 'Spotify', color: '#1db954', glyph: 'S' }
+  spotify: { label: 'Spotify', color: '#1db954', glyph: 'S' },
+  mastodon: { label: 'Mastodon', color: '#6364ff', glyph: 'M' }
 };
 
 export function platform(sourceId) {
@@ -51,7 +52,8 @@ export const CHART_STACK = [
   'telegram',
   'snapchat',
   'whatsapp',
-  'tiktok'
+  'tiktok',
+  'mastodon'
 ];
 
 const CHART_COLORS = {

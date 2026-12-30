@@ -63,7 +63,7 @@ menu:
 params:
   # Meta description of the home page and the project's description in the structured data: 80 to 160 characters.
   description: >-
-    Self-hosted archive for the data exports (GDPR takeouts) of your accounts: 14 services, from Google Takeout to
+    Self-hosted archive for the data exports (GDPR takeouts) of your accounts: 15 services, from Google Takeout to
     WhatsApp and Instagram, on one searchable timeline.
   repoURL: https://github.com/johnnycube/archivist
   # The notes of a release, with {version} for 1.2.3; linked from /versions/.
@@ -76,9 +76,9 @@ params:
     type: SoftwareApplication
     # One or two paragraphs for /llms.txt: what it is, for whom, what it needs. Facts only.
     summary: |
-      Archivist is a self-hosted, multi-user web application that imports the official data-export ZIPs of 14 services
+      Archivist is a self-hosted, multi-user web application that imports the official data-export ZIPs of 15 services
       (Reddit, X/Twitter, Instagram, Facebook, Google Takeout, WhatsApp, Telegram, Snapchat, Discord, TikTok, Spotify,
-      LinkedIn, ChatGPT, Claude) and shows their records as events on one timeline with full-text search and filters. The
+      LinkedIn, Mastodon, ChatGPT, Claude) and shows their records as events on one timeline with full-text search and filters. The
       uploaded ZIPs are kept unchanged and can be read again by a later version. It does not connect to the services
       itself: the user requests each export and uploads the file.
 

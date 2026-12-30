@@ -249,7 +249,8 @@ and [Run it behind a reverse proxy](/docs/production/) to a server that other pe
 [Facebook](/docs/sources/facebook/), [Google Takeout](/docs/sources/google/) with YouTube, Search, Maps, Chrome, Keep,
 Chat and Photos, [WhatsApp](/docs/sources/whatsapp/), [Telegram](/docs/sources/telegram/),
 [Snapchat](/docs/sources/snapchat/), [Discord](/docs/sources/discord/), [TikTok](/docs/sources/tiktok/),
-[Spotify](/docs/sources/spotify/), [LinkedIn](/docs/sources/linkedin/), [ChatGPT](/docs/sources/chatgpt/) and
+[Spotify](/docs/sources/spotify/), [LinkedIn](/docs/sources/linkedin/), [Mastodon](/docs/sources/mastodon/),
+[ChatGPT](/docs/sources/chatgpt/) and
 [Claude](/docs/sources/claude/).
 
 Each page says where to request the export, which format to choose and what Archivist makes of it. Read it before you

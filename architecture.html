@@ -109,7 +109,7 @@
     <span class="tag">PostgreSQL 16</span>
     <span class="tag">Hexagonal (ports &amp; adapters)</span>
     <span class="tag">Universal Event model</span>
-    <span class="tag">14 export-bundle providers</span>
+    <span class="tag">15 export-bundle providers</span>
   </div>
 </header>
 
@@ -157,7 +157,7 @@
     <li class="planned"><b>Secrets are the crown jewels.</b> Per-user envelope encryption, MFA, SSRF/egress controls, sandboxed providers. Nothing secret is stored today (no API keys or OAuth tokens). <span class="pl">planned</span></li>
   </ul>
   <div class="note">
-    <b>The two ingestion realities.</b> There's no single "download my history" REST API for most consumer accounts, so a source can be fed by <b>(1) live API/OAuth pull</b> <span class="pl">planned</span> for platforms with usable APIs (incremental, rate-limited, often paid) and/or <b>(2) platform export bundle</b> <span class="built">built</span> &mdash; the GDPR/CCPA "download your data" ZIP, which is how you get comprehensive history and the long tail of types (likes, votes, saves, follows, seen-history) that APIs rarely expose. All 14 providers (Reddit, ChatGPT, Claude, Twitter/X, Instagram, Facebook, Google Takeout/YouTube, WhatsApp, TikTok, Telegram, Snapchat, Spotify, LinkedIn, Discord) are export-bundle providers; how to request each export is in <code>docs/exports.md</code>.
+    <b>The two ingestion realities.</b> There's no single "download my history" REST API for most consumer accounts, so a source can be fed by <b>(1) live API/OAuth pull</b> <span class="pl">planned</span> for platforms with usable APIs (incremental, rate-limited, often paid) and/or <b>(2) platform export bundle</b> <span class="built">built</span> &mdash; the GDPR/CCPA "download your data" ZIP, which is how you get comprehensive history and the long tail of types (likes, votes, saves, follows, seen-history) that APIs rarely expose. All 15 providers (Reddit, Mastodon, ChatGPT, Claude, Twitter/X, Instagram, Facebook, Google Takeout/YouTube, WhatsApp, TikTok, Telegram, Snapchat, Spotify, LinkedIn, Discord) are export-bundle providers; how to request each export is in <code>docs/exports.md</code>.
   </div>
 </section>
 
@@ -202,10 +202,10 @@ flowchart TB
         SCHED["Scheduler<br/>periodic API syncs"]:::planned
         CRYPTO["Secrets service<br/>(envelope enc.)"]:::planned
     end
-    subgraph providers["providers/* (14 bundle providers, emit only)"]
+    subgraph providers["providers/* (15 bundle providers, emit only)"]
         P1["reddit, chatgpt,<br/>claude, twitter"]
         P2["instagram, facebook<br/>(shared meta code)"]
-        P3["google, whatsapp, tiktok,<br/>telegram, snapchat, spotify,<br/>linkedin, discord"]
+        P3["google, whatsapp, tiktok,<br/>telegram, snapchat, spotify,<br/>linkedin, discord, mastodon"]
     end
     subgraph data["Storage"]
         PG[("PostgreSQL<br/>users, accounts, events,<br/>event_targets, media,<br/>import_jobs, sessions")]

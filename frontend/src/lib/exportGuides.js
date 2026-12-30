@@ -590,6 +590,35 @@ export const EXPORT_GUIDES = [
       "Discord e-mails a download link to the account's verified address — by its own account within up to 30 days, in practice usually a few days. Download `package.zip` promptly; the link expires.",
     upload: ['Source: Discord (`discord`). Upload `package.zip` unchanged.'],
     events: ['message', 'channel', 'server', 'friend']
+  },
+  {
+    id: 'mastodon',
+    name: 'Mastodon',
+    requestUrl: '',
+    helpUrl: 'https://docs.joinmastodon.org/user/moving/#export',
+    where: 'Preferences → Import and export → Data export → Request your archive',
+    format: 'ZIP (no choice)',
+    wait: 'minutes to hours',
+    hint: 'On your server: Preferences → Import and export → Data export → "Request your archive".',
+    steps: [
+      {
+        items: [
+          'Log in to your Mastodon server in a browser (the apps do not offer the archive).',
+          'Open Preferences → "Import and export" → "Data export" (`https://<your server>/settings/export`).',
+          'Under "Request your archive" click the button.'
+        ]
+      }
+    ],
+    choose: [
+      'No options to pick. The ZIP holds your posts with their media (`outbox.json`), likes, bookmarks and your profile.',
+      'An archive can be requested once every 7 days.',
+      'The CSV files offered on the same page (follows, lists, mutes, blocks, bookmarks) are separate downloads; Archivist does not read them.',
+      'Servers older than Mastodon 4.2 deliver a `.tar.gz`: unpack it and pack its files into a ZIP.'
+    ],
+    delivery:
+      'The server e-mails you when the archive is ready and lists it on the same page, usually within minutes to hours.',
+    upload: ['Source: Mastodon (`mastodon`). Upload the ZIP unchanged.'],
+    events: ['post', 'reply', 'direct', 'boost', 'like', 'bookmark', 'profile']
   }
 ];
 
