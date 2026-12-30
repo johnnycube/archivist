@@ -42,7 +42,7 @@ refuses "a value is unknown" "additional properties 'nonsense' not allowed" -f "
 for name in DATABASE_URL ADDR DATA_DIR; do
 	refuses "env sets $name" "the chart sets this itself" -f "$min" --set-string "env.$name=x"
 done
-for name in SMTP_PASSWORD METRICS_TOKEN SECRETS_KEY SECRETS_KEY_PREVIOUS BLOB_S3_SECRET_KEY ARCHIVIST_OIDC_X_CLIENT_SECRET; do
+for name in SMTP_PASSWORD SOME_TOKEN METRICS_TOKEN SECRETS_KEY SECRETS_KEY_PREVIOUS BLOB_S3_SECRET_KEY ARCHIVIST_OIDC_X_CLIENT_SECRET; do
 	refuses "env carries $name" "a secret does not belong in the values" -f "$min" --set-string "env.$name=x"
 done
 refuses "the ingress has no host" "ingress.host is required" -f "$min" --set ingress.enabled=true --set metrics.allowOpen=true
@@ -100,9 +100,10 @@ if ! helm template check "$chart" -f "$min" --show-only templates/pvc.yaml | gre
 	echo "chart: the data claim is not kept on uninstall" >&2
 	status=1
 fi
-for name in securityContext podSecurityContext; do
-	printf '%s:\n' "$name" >"${TMPDIR:-/tmp}/archivist-chart-null.yaml"
-	refuses "$name is an empty key" "must be a map" -f "$min" -f "${TMPDIR:-/tmp}/archivist-chart-null.yaml"
+bare="$(mktemp)"
+trap 'rm -f "$bare"' EXIT
+for name in securityContext podSecurityContext resources; do
+	printf '%s:\n' "$name" >"$bare"
+	refuses "$name is an empty key" "must be a map" -f "$min" -f "$bare"
 done
-rm -f "${TMPDIR:-/tmp}/archivist-chart-null.yaml"
 exit "$status"

@@ -42,10 +42,10 @@ Kubernetes API.
   blocks the path elsewhere.
 - **Plain settings pass through** `env`; the chart sets only what it has an
   opinion on (`COOKIE_SECURE=1`, `TRUSTED_PROXIES`, `MIGRATE=1`,
-  `GOMEMLIMIT`) and refuses the three it relies on (`ADDR`, `DATA_DIR`,
+  `GOMEMLIMIT`, and `PUBLIC_URL` from `publicURL`) and refuses the three it relies on (`ADDR`, `DATA_DIR`,
   `DATABASE_URL`).
 - **Confined as in Compose**: uid 10001, read-only root, no capabilities,
-  seccomp `RuntimeDefault`, and a ServiceAccount of its own without a
+  and (explicit here, Docker's default there) seccomp `RuntimeDefault`, and a ServiceAccount of its own without a
   mounted token.
 - **The data volume outlives the release** (`helm.sh/resource-policy: keep`).
 - **Strict values** (`values.schema.json`, no unknown keys): a misspelt

@@ -4,9 +4,9 @@
 {{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) (not .Values.metrics.allowOpen) -}}
 {{- fail "metrics.existingSecret is required with an Ingress or a Service that is not ClusterIP: /metrics would be open to everybody. Name a Secret with METRICS_TOKEN, or set metrics.allowOpen=true if you block the path yourself (see values.yaml)" -}}
 {{- end -}}
-{{- range $name := list "podSecurityContext" "securityContext" -}}
+{{- range $name := list "podSecurityContext" "securityContext" "resources" -}}
 {{- if not (kindIs "map" (index $.Values $name)) -}}
-{{- fail (printf "%s: must be a map; an empty key would drop the chart's confinement of the pod" $name) -}}
+{{- fail (printf "%s: must be a map; an empty key would drop what the chart sets there" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- range $label := list "app.kubernetes.io/name" "app.kubernetes.io/instance" -}}
@@ -45,7 +45,7 @@ spec:
       serviceAccountName: {{ include "archivist.fullname" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ default 60 .Values.terminationGracePeriodSeconds }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

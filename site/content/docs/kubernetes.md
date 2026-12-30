@@ -79,7 +79,7 @@ the annotations for ingress-nginx.
   An update therefore means a short downtime; a running import continues afterwards.
 - **A confined container.** It runs as an unprivileged user with a read-only file system and no capabilities, and it
   gets no token for the Kubernetes API.
-- **Probes.** `/healthz` says the process runs, `/readyz` that the database and the file store answer.
+- **Probes.** `/healthz` says the process runs, `/readyz` that the database answers (and the S3 store, if you use one).
 - **A volume that stays.** `helm uninstall` keeps the data volume (`persistence.keepOnUninstall`). Delete the claim
   yourself if you want the data gone. A later install finds the volume again only under the same release name in the
   same namespace; under another name (also after a change of `nameOverride` or `fullnameOverride`) it starts with an empty volume while the database still lists the old files. Name
