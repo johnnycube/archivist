@@ -28,7 +28,7 @@ type Users struct {
 	// stand-alone Users has nothing to cascade to).
 	onDelete []func(userID string)
 	// deleteIdleJobs is the first step of DeleteIdle (set by NewStore).
-	deleteIdleJobs func(userID, revision string) bool
+	deleteIdleJobs func(userID string, lastClaim int64) bool
 	// onPassword is what replacing a user's password ends (set by NewStore:
 	// their sessions).
 	onPassword []func(userID string)
@@ -152,11 +152,14 @@ func (m *Users) Delete(_ context.Context, id string) error {
 
 // DeleteIdle deletes the user's jobs, if they are idle and as they were, and
 // then the user: a user without jobs gets none any more (Jobs.create).
-func (m *Users) DeleteIdle(ctx context.Context, id, revision string) error {
+func (m *Users) DeleteIdle(ctx context.Context, id string, lastClaim int64) error {
 	if _, ok, err := m.ByID(ctx, id); err != nil || !ok {
 		return err
 	}
-	if m.deleteIdleJobs != nil && !m.deleteIdleJobs(id, revision) {
+	if m.deleteIdleJobs != nil && !m.deleteIdleJobs(id, lastClaim) {
+		if _, ok, err := m.ByID(ctx, id); err != nil || !ok { // deleted meanwhile
+			return err
+		}
 		return app.ErrJobBusy
 	}
 	return m.Delete(ctx, id)

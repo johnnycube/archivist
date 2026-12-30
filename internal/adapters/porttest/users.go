@@ -48,7 +48,7 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			if err := users.Delete(ctx, id); err != nil {
 				t.Errorf("Delete(%q) = %v; want a no-op", id, err)
 			}
-			if err := users.DeleteIdle(ctx, id, ""); err != nil {
+			if err := users.DeleteIdle(ctx, id, 7); err != nil {
 				t.Errorf("DeleteIdle(%q) = %v; want a no-op", id, err)
 			}
 		}
@@ -510,17 +510,14 @@ func RunIdleUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
 	d := idleDeletion{t: t, s: s, user: env.NewUser(t)}
 
-	none := d.revision()
+	none := d.lastClaim()
 	job, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
 	d.must(err)
-	d.refused("with a queued job", d.revision())
+	d.refused("with a queued job", d.lastClaim())
 	d.run()
 	d.refused("after a job was added and run", none)
 
-	done := d.revision()
-	if again := d.revision(); again != done {
-		t.Errorf("Revision = %q, then %q, with nothing changed", done, again)
-	}
+	done := d.lastClaim()
 	_, ok, err := s.Jobs.Requeue(ctx, d.user, job.ID)
 	if d.must(err); !ok {
 		t.Fatal("Requeue found no job")
@@ -528,10 +525,24 @@ func RunIdleUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 	d.run()
 	d.refused("after a job was run again", done)
 
+	// A job that is no longer there may have left files another one refers to.
+	again := d.lastClaim()
+	brief, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
+	d.must(err)
+	d.run()
+	brief, _, err = s.Jobs.Get(ctx, d.user, brief.ID)
+	d.must(err)
+	if outcome, _, err := s.Jobs.Delete(ctx, d.user, brief.ID, brief.UpdatedAt); err != nil || outcome != app.JobDeleted {
+		t.Fatalf("Delete = %v, %v", outcome, err)
+	}
+	d.refused("after a job was added, run and deleted", again)
+
 	other := env.NewUser(t) // whose jobs are of no concern
 	_, err = s.Jobs.Create(ctx, domain.ImportJob{UserID: other, Source: "reddit", Label: "x"})
 	d.must(err)
-	d.must(s.Users.DeleteIdle(ctx, d.user, d.revision()))
+	last := d.lastClaim()
+	d.must(s.Users.DeleteIdle(ctx, d.user, last))
+	d.must(s.Users.DeleteIdle(ctx, d.user, last)) // twice is no error
 	d.gone(job.ID)
 	if list, err := s.Jobs.List(ctx, other, 10); err != nil || len(list) != 1 {
 		t.Errorf("jobs of the other user: %v, %v", list, err)
@@ -551,17 +562,17 @@ func (d idleDeletion) must(err error) {
 	}
 }
 
-func (d idleDeletion) revision() string {
+func (d idleDeletion) lastClaim() int64 {
 	d.t.Helper()
-	r, err := d.s.Jobs.Revision(ctx, d.user)
+	n, err := d.s.Jobs.LastClaim(ctx, d.user)
 	d.must(err)
-	return r
+	return n
 }
 
 // refused checks that the user is not deleted, and still there.
-func (d idleDeletion) refused(when, revision string) {
+func (d idleDeletion) refused(when string, lastClaim int64) {
 	d.t.Helper()
-	if err := d.s.Users.DeleteIdle(ctx, d.user, revision); !errors.Is(err, app.ErrJobBusy) {
+	if err := d.s.Users.DeleteIdle(ctx, d.user, lastClaim); !errors.Is(err, app.ErrJobBusy) {
 		d.t.Fatalf("DeleteIdle %s = %v; want ErrJobBusy", when, err)
 	}
 	if _, ok, err := d.s.Users.ByID(ctx, d.user); err != nil || !ok {
@@ -576,7 +587,7 @@ func (d idleDeletion) run() {
 	if err != nil || !ok || job.UserID != d.user {
 		d.t.Fatalf("Claim = %+v, %v, %v", job, ok, err)
 	}
-	d.refused("while a job runs", d.revision())
+	d.refused("while a job runs", d.lastClaim())
 	d.must(d.s.Jobs.Complete(ctx, job.ID, domain.JobDone, 0, nil, ""))
 }
 

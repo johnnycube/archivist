@@ -656,10 +656,10 @@ func (a AuthService) deleteUser(ctx context.Context, userID string) error {
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
 		return err
 	}
-	var revision string
+	var lastClaim int64
 	if a.Jobs != nil {
 		var err error
-		if revision, err = a.Jobs.Revision(ctx, userID); err != nil {
+		if lastClaim, err = a.Jobs.LastClaim(ctx, userID); err != nil {
 			return err
 		}
 	}
@@ -679,7 +679,7 @@ func (a AuthService) deleteUser(ctx context.Context, userID string) error {
 	if a.Jobs == nil {
 		return a.Users.Delete(ctx, userID)
 	}
-	return a.Users.DeleteIdle(ctx, userID, revision)
+	return a.Users.DeleteIdle(ctx, userID, lastClaim)
 }
 
 func (a AuthService) refuseWhileImporting(ctx context.Context, userID string) error {

@@ -162,20 +162,17 @@ func (j *Jobs) Usage(ctx context.Context, userID string) (app.JobUsage, error) {
 	return u, err
 }
 
-// revisionSQL is how many of the user's jobs are active, and their Revision.
-const revisionSQL = `
-SELECT count(*) FILTER (WHERE status IN ('queued','running')),
-       coalesce(md5(string_agg(concat_ws(' ', id, status, attempts, extract(epoch FROM updated_at)), ',' ORDER BY id)), '')
-FROM import_jobs WHERE user_id=$1`
-
-// Revision is a hash of the user's jobs with what changes (see app.Jobs).
-func (j *Jobs) Revision(ctx context.Context, userID string) (revision string, err error) {
+// LastClaim reads the number Claim gave the user.
+func (j *Jobs) LastClaim(ctx context.Context, userID string) (int64, error) {
 	if !isUUID(userID) {
-		return "", nil
+		return 0, nil
 	}
-	var active int
-	err = j.db.QueryRowContext(ctx, revisionSQL, userID).Scan(&active, &revision)
-	return revision, err
+	var n int64
+	err := j.db.QueryRowContext(ctx, `SELECT coalesce(last_import_claim, 0) FROM users WHERE id=$1`, userID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
 }
 
 // Stats counts queued and running jobs (the queue index covers queued ones).

@@ -279,7 +279,7 @@ func TestAnImportReprocessedWhileItsUserIsDeleted(t *testing.T) {
 	if err := jobs.Complete(ctx, id, domain.JobDone, 0, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	revision, err := jobs.Revision(ctx, u)
+	last, err := jobs.LastClaim(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestAnImportReprocessedWhileItsUserIsDeleted(t *testing.T) {
 	var wg sync.WaitGroup
 	var requeued, claimed bool
 	var deleteErr, requeueErr, claimErr error
-	wg.Go(func() { deleteErr = users.DeleteIdle(ctx, u, revision) })
+	wg.Go(func() { deleteErr = users.DeleteIdle(ctx, u, last) })
 	waitForLocks(ctx, t, db, 1)
 	wg.Go(func() {
 		if _, requeued, requeueErr = jobs.Requeue(ctx, u, id); requeueErr == nil {
@@ -308,6 +308,37 @@ func TestAnImportReprocessedWhileItsUserIsDeleted(t *testing.T) {
 	wg.Wait()
 	if err := errors.Join(deleteErr, requeueErr, claimErr); err != nil || requeued || claimed {
 		t.Fatalf("requeued %v, claimed %v, %v; want neither and no error", requeued, claimed, err)
+	}
+}
+
+// The deletion of a user waits for a reprocess that is about to be committed,
+// and finds it.
+func TestAUserDeletedWhileAnImportIsReprocessed(t *testing.T) {
+	db := emptyDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	env := envOf(db)
+	users := postgres.NewUsers(db)
+	u := env.NewUser(t)
+	id := env.NewJob(t, u)
+	requeue, err := db.BeginTx(ctx, nil) // as Jobs.Requeue does it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = requeue.Rollback() }()
+	for _, q := range []string{`SELECT 1 FROM users WHERE id=$1 AND $2<>'' FOR KEY SHARE`, `UPDATE import_jobs SET status='queued' WHERE user_id=$1 AND id=$2::uuid`} {
+		if _, err := requeue.ExecContext(ctx, q, u, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- users.DeleteIdle(ctx, u, 0) }()
+	waitForLocks(ctx, t, db, 1)
+	if err := requeue.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; !errors.Is(err, app.ErrJobBusy) {
+		t.Fatalf("DeleteIdle = %v; want ErrJobBusy", err)
 	}
 }
 

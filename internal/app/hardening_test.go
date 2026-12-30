@@ -60,7 +60,7 @@ func (b *lateBlobs) DeleteUser(ctx context.Context, userID string) error {
 // and so what it stored can still be deleted: by deleting the account again.
 func TestAnImportDuringTheDeletionOfItsAccountLeavesNoFile(t *testing.T) {
 	ctx := context.Background()
-	for name, run := range map[string]bool{"queued": false, "run": true} {
+	for _, name := range []string{"queued", "run", "run and deleted"} {
 		t.Run(name, func(t *testing.T) {
 			blobs := &lateBlobs{memBlobs: newMemBlobs()}
 			a := newImportApp(t, blobs)
@@ -68,10 +68,26 @@ func TestAnImportDuringTheDeletionOfItsAccountLeavesNoFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			run := name != "queued"
+			// Both have the same picture, which the deletion of one leaves to the other.
+			upload := func() domain.ImportJob {
+				job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: u.ID, Source: "reddit", Parts: stageZips(t, a, u.ID, buildZipOf(t, map[string]string{"shared.jpg": "PHOTO"}))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return job
+			}
+			first := upload()
+			runJob(t, a, u.ID, first.ID)
 			var late domain.ImportJob
 			blobs.meanwhile = func() {
-				if late = enqueue(t, a, u.ID); run {
+				if late = upload(); run {
 					runJob(t, a, u.ID, late.ID)
+				}
+				if name == "run and deleted" {
+					if _, err := a.Import.DeleteJob(ctx, u.ID, late.ID); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			confirm := app.Confirmation{Password: "password123"}

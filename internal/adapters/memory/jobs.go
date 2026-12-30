@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -22,8 +21,8 @@ type Jobs struct {
 	// served is, per user, the number of the claim that last served them
 	// (claims counts them); a user without an entry was never served. It is
 	// the memory form of users.last_import_claim in PostgreSQL.
-	served map[string]uint64
-	claims uint64
+	served map[string]int64
+	claims int64
 	clock  func() time.Time
 	// blobs is each job's ledger (app.Jobs.RecordBlobs): path → entry.
 	blobs map[string]map[string]ledgerEntry
@@ -33,7 +32,7 @@ type Jobs struct {
 }
 
 func NewJobs() *Jobs {
-	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]uint64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}, gone: map[string]bool{}}
+	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]int64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}, gone: map[string]bool{}}
 }
 
 var _ app.Jobs = (*Jobs)(nil)
@@ -165,34 +164,22 @@ func (j *Jobs) deleteUser(userID string) {
 }
 
 // deleteIdleUser is deleteUser if none of the user's jobs is active and their
-// revision is the one given; it reports whether that was so.
-func (j *Jobs) deleteIdleUser(userID, revision string) bool {
+// last claim is the one given; it reports whether that was so.
+func (j *Jobs) deleteIdleUser(userID string, lastClaim int64) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.usage(userID).Active > 0 || j.revision(userID) != revision {
+	if j.usage(userID).Active > 0 || j.served[userID] != lastClaim {
 		return false
 	}
 	j.removeUser(userID)
 	return true
 }
 
-// Revision is a listing of the user's jobs with what changes (see app.Jobs).
-func (j *Jobs) Revision(_ context.Context, userID string) (string, error) {
+// LastClaim reads the number Claim gave the user.
+func (j *Jobs) LastClaim(_ context.Context, userID string) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.revision(userID), nil
-}
-
-// revision lists the user's jobs with what changes; the caller holds the lock.
-func (j *Jobs) revision(userID string) string {
-	var states []string
-	for id, job := range j.m {
-		if job.UserID == userID {
-			states = append(states, fmt.Sprint(id, job.Status, job.Attempts, job.UpdatedAt.UnixNano()))
-		}
-	}
-	slices.Sort(states)
-	return strings.Join(states, ",")
+	return j.served[userID], nil
 }
 
 // removeUser removes the user's jobs for good; the caller holds the lock.

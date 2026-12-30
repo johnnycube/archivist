@@ -138,7 +138,7 @@ func (p Users) Delete(ctx context.Context, id string) error {
 
 // DeleteIdle locks the user's row first. Whatever queues a job of theirs locks
 // it too (CreateWithin, Requeue), so what the check finds holds until the end.
-func (p Users) DeleteIdle(ctx context.Context, id, revision string) error {
+func (p Users) DeleteIdle(ctx context.Context, id string, lastClaim int64) error {
 	if !isUUID(id) {
 		return nil
 	}
@@ -147,16 +147,20 @@ func (p Users) DeleteIdle(ctx context.Context, id, revision string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // no-op after Commit
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id=$1 FOR UPDATE`, id); err != nil {
+	var claim int64
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(last_import_claim, 0) FROM users WHERE id=$1 FOR UPDATE`, id).Scan(&claim)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	// A statement of its own: it sees what was committed while the lock was waited for.
-	var active int
-	var now string
-	if err := tx.QueryRowContext(ctx, revisionSQL, id).Scan(&active, &now); err != nil {
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM import_jobs WHERE user_id=$1 AND status IN ('queued','running'))`, id).Scan(&active); err != nil {
 		return err
 	}
-	if active > 0 || now != revision {
+	if active || claim != lastClaim {
 		return app.ErrJobBusy
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=$1`, id); err != nil {
