@@ -19,10 +19,11 @@
 //   - Keep notes (google.keep.note), see keep.go;
 //   - Google Chat (google.chat.message) and classic Hangouts
 //     (google.hangouts.message), see chat.go;
-//   - Google Photos sidecar JSON (google.photos.photo), see photos.go.
+//   - Google Photos sidecar JSON (google.photos.photo), see photos.go;
+//   - Calendar (google.calendar.event), see calendar.go, and Contacts
+//     (google.contacts.contact), see contacts.go.
 //
-// Everything else — Gmail (mbox), Calendar (ics), Contacts (vcf), Drive files,
-// Fit, Pay, Tasks, … — is left to the importer's generic capture and surfaces
+// Everything else — Gmail (mbox), Drive files, Fit, Pay, Tasks, … — is left to the importer's generic capture and surfaces
 // as google.unknown, one event per member, never dropped.
 //
 // # Choose JSON in Takeout
@@ -144,6 +145,9 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			{Type: "google.hangouts.message", Category: domain.CategoryMessage, HasBody: true},
 			// Photos
 			{Type: "google.photos.photo", Category: domain.CategoryMedia, HasBody: true},
+			// Calendar, Contacts
+			{Type: "google.calendar.event", Category: domain.CategoryOther},
+			{Type: "google.contacts.contact", Category: domain.CategoryConnection},
 			{Type: "google.unknown", Category: domain.CategoryOther},
 		},
 	}
@@ -196,6 +200,8 @@ func (p *Provider) Extractors() []provider.Extractor {
 		chatEx{},
 		hangoutsEx{},
 		photoMetaEx{},
+		calendarEx{},
+		contactsEx{},
 		csvEx{kind: "comment", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", commentStems) }},
 		csvEx{kind: "subscription", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", subscriptionStem) }},
 		playlistEx{},
@@ -415,6 +421,10 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeMapsFeature(base, raw)
 	case "saved_list":
 		return normalizeSavedList(base, raw)
+	case "calendar_entry":
+		return normalizeCalendarEntry(base, raw)
+	case "contact":
+		return normalizeContact(base, raw)
 	case "keep_note":
 		return normalizeKeepNote(base, raw)
 	case "chat_message":

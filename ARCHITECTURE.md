@@ -946,7 +946,7 @@ saved on two platforms) — all **[open]**. Nearer-term provider work is ranked
 in [`docs/platforms.md`](./docs/platforms.md): verifying the fixture-only
 providers against real exports (they are reconciled against public parsers and
 docs, fuzz-tested, but still fixture-only), and the remaining Google Takeout
-products (Gmail, Calendar, Play Store purchases, Access Log).
+products (Gmail, Play Store purchases, Access Log).
 
 ---
 

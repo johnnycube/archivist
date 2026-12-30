@@ -600,7 +600,7 @@ use an empty database.
 - Most providers have not met a real export yet: only `facebook` was developed
   against one ([`docs/platforms.md`](./docs/platforms.md)).
 - Some data types are not mapped yet and land in `<source>.unknown`: X
-  bookmarks are not part of the X archive at all; Gmail, Calendar, Contacts
+  bookmarks are not part of the X archive at all; Gmail
   and several smaller Google Takeout products are not parsed (the full list is
   in [`docs/platforms.md`](./docs/platforms.md)). The `claude` provider skips
   messages whose text is empty.

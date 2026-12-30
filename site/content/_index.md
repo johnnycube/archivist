@@ -269,6 +269,6 @@ There is no mobile app, no second factor, no password reset by email, and no enc
 is as private as the disk and the server it is on. Read [Security and privacy](/docs/security/) before you put years of
 messages on a machine.
 
-Use something else if you want a photo library (Immich, PhotoPrism), an archive for Gmail, calendar or contacts
-(Archivist leaves those parts of a Takeout unread), or if you want to look at one export once: choose HTML when you
+Use something else if you want a photo library (Immich, PhotoPrism), an archive for Gmail
+(Archivist leaves that part of a Takeout unread), or if you want to look at one export once: choose HTML when you
 request it, and the service sends you pages that open in a browser.

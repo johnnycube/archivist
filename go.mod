@@ -17,6 +17,7 @@ ignore ./frontend/node_modules
 //   - wneessen/go-mail  SMTP client for the password reset mail, internal/adapters/smtp
 //   - x/time/rate       request rate limiting
 //   - x/net/html        HTML tokenizer: the text of a Mastodon status, providers/mastodon
+//   - emersion/go-ical, go-vcard  calendar entries and contacts of a Google Takeout, providers/google
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
 //   - prometheus/client_golang  /metrics: HTTP, import and queue metrics, Go runtime, internal/adapters/metrics
@@ -31,6 +32,8 @@ ignore ./frontend/node_modules
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/descope/virtualwebauthn v1.0.5
+	github.com/emersion/go-ical v0.0.0-20261223184706-a50ced66ec10
+	github.com/emersion/go-vcard v0.1.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/uuid v1.6.0
 	github.com/lib/pq v1.12.3
@@ -70,6 +73,7 @@ require (
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/rs/xid v1.6.0 // indirect
+	github.com/teambition/rrule-go v1.8.2 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/zeebo/xxh3 v1.1.0 // indirect

@@ -44,11 +44,15 @@ var enPerType = map[string]int{
 	"google.chat.message":     2,
 	"google.hangouts.message": 1,
 	"google.photos.photo":     1,
+	// Calendar, Contacts
+	"google.calendar.event":   4,
+	"google.contacts.contact": 3, // the one in two files once
 	// archive_browser.html, playlists.csv, Keep/Idea.html, group_info.json,
 	// route.gpx (no blob store in the test), Photos metadata.json, the Hangouts
 	// call event, the rawSignals activityRecord, Timeline.json's
-	// userLocationProfile.frequentPlaces (skipped array).
-	"google.unknown": 9,
+	// userLocationProfile.frequentPlaces (skipped array), the calendar's VTODO,
+	// the empty contact.
+	"google.unknown": 11,
 }
 
 func TestImportTakeoutProducts(t *testing.T) {
