@@ -116,6 +116,37 @@ func (j *Jobs) StagedRefs(context.Context) ([]string, error) {
 	return refs, nil
 }
 
+// relabel is the jobs' half of Accounts.Rename: all of the user's jobs of the
+// source under one label get the other, or none when one of them is active.
+func (j *Jobs) relabel(userID, source, from, to string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	mine := func(job domain.ImportJob) bool {
+		return job.UserID == userID && job.Source == source && jobLabel(job) == from
+	}
+	for _, job := range j.m {
+		if mine(job) && job.Active() {
+			return app.ErrJobBusy
+		}
+	}
+	for id, job := range j.m {
+		if mine(job) {
+			job.Label = to
+			j.m[id] = job
+		}
+	}
+	return nil
+}
+
+// jobLabel is the label a job's connection has: none means "default", as in
+// Accounts.Ensure.
+func jobLabel(job domain.ImportJob) string {
+	if job.Label == "" {
+		return "default"
+	}
+	return job.Label
+}
+
 func (j *Jobs) deleteUser(userID string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()

@@ -49,3 +49,18 @@ for (const [name, path, ready] of [
     await expectAccessible(page);
   });
 }
+
+test('import, a connection being renamed', async ({ page }) => {
+  await page.goto('/import');
+  await page
+    .getByRole('button', { name: /^Rename / })
+    .first()
+    .click();
+  const field = page.getByLabel(/^New label of /);
+  await expect(field).toBeFocused();
+  await expectAccessible(page);
+  // With its complaint shown, too.
+  await field.fill(' ');
+  await expect(page.getByRole('alert')).toHaveText(/empty/);
+  await expectAccessible(page);
+});

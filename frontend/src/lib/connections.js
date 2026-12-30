@@ -34,3 +34,43 @@ export function knownConnections(ids, connections) {
   const known = new Set((Array.isArray(connections) ? connections : []).map((c) => c && c.id));
   return new Set([...ids].filter((id) => known.has(id)));
 }
+
+// The server's limit for a label, in bytes of UTF-8 (app.MaxLabelBytes).
+export const MAX_LABEL_BYTES = 200;
+
+// A control character (Unicode category Cc), as the server refuses it.
+const CONTROL = /\p{Cc}/u;
+
+// labelProblem(label, connection, connections) is what keeps `connection`
+// from being renamed to `label`, '' when nothing does. It says what the
+// server would (app.NormalizeLabel, app.ErrLabelTaken) before a request is
+// made; the server decides.
+export function labelProblem(label, connection, connections) {
+  const want = String(label ?? '').trim();
+  if (!want) return 'A label cannot be empty.';
+  const bytes = new TextEncoder().encode(want).length;
+  if (bytes > MAX_LABEL_BYTES)
+    return `The label is too long: ${bytes} of ${MAX_LABEL_BYTES} bytes.`;
+  if (CONTROL.test(want)) return 'A label cannot contain control characters.';
+  const list = Array.isArray(connections) ? connections : [];
+  const taken = list.some(
+    (c) =>
+      c &&
+      connection &&
+      c.id !== connection.id &&
+      c.source === connection.source &&
+      c.label === want
+  );
+  return taken ? 'Another connection of this source has that label.' : '';
+}
+
+// labelChanged(label, connection) says whether saving would change anything.
+export function labelChanged(label, connection) {
+  return !!connection && String(label ?? '').trim() !== connection.label;
+}
+
+// renameError(err) is what a refused rename says to the person.
+export function renameError(err) {
+  if (err && err.code === 'label_taken') return 'Another connection of this source has that label.';
+  return (err && err.message) || 'The connection could not be renamed.';
+}

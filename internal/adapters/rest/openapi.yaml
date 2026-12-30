@@ -745,6 +745,56 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Connection' }
         default: { $ref: '#/components/responses/Error' }
+  /api/connections/{id}/rename:
+    post:
+      operationId: postConnectionsByIdRename
+      tags: [timeline]
+      summary: Give a connection another label
+      description: |
+        The connection keeps its id and its events; the imports that went
+        into it carry the new label afterwards, and a later import under the
+        new label goes into it. An import under the old label opens a new
+        connection.
+      security: [{ session: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: The id of one of your connections, from `GET /api/connections`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              properties:
+                label:
+                  type: string
+                  description: 1 to 200 bytes of text without control characters; white space around it is removed.
+      responses:
+        '200':
+          description: The connection as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Connection' }
+        '400':
+          description: No label, or one that is empty, too long or carries control characters.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: You have no connection with this id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Another connection of the source has the label (`code` is `label_taken`), or an import of this connection is queued or running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/tags:
     get:
       operationId: getTags
@@ -1190,7 +1240,7 @@ components:
         code:
           type: string
           description: A reason for a program, where there is one.
-          examples: [second_factor_required, second_factor_invalid, reauth_required, reset_expired]
+          examples: [second_factor_required, second_factor_invalid, reauth_required, reset_expired, label_taken]
     User:
       type: object
       required: [id, email, has_password, linked_providers]

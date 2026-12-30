@@ -332,6 +332,78 @@ RETURNING id`, userID, source, label).Scan(&id)
 	return id, err
 }
 
+// Rename is one transaction. The account row is locked first, then the jobs
+// that went into it: a requeue or a claim of one of them waits for the commit
+// (Claim skips a locked row) and then reads the new label, so no worker
+// resolves the old one after the rename.
+func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (bool, error) {
+	if !isUUID(userID) || !isUUID(accountID) {
+		return false, nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	var source, old string
+	err = tx.QueryRowContext(ctx,
+		`SELECT source_id, label FROM accounts WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		accountID, userID).Scan(&source, &old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if old == label {
+		return true, nil
+	}
+	busy, err := lockAccountJobs(ctx, tx, userID, source, old)
+	if err != nil {
+		return false, err
+	}
+	if busy {
+		return false, app.ErrJobBusy
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET label = $1 WHERE id = $2`, label, accountID); err != nil {
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			return false, app.ErrLabelTaken
+		}
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE import_jobs SET label = $4
+WHERE user_id = $1 AND source = $2 AND COALESCE(NULLIF(label, ''), 'default') = $3`,
+		userID, source, old, label); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// lockAccountJobs locks the user's import jobs of a source under a label (none
+// means "default", as in Ensure) and reports whether one is queued or running.
+func lockAccountJobs(ctx context.Context, tx *sql.Tx, userID, source, label string) (busy bool, err error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT status FROM import_jobs
+WHERE user_id = $1 AND source = $2 AND COALESCE(NULLIF(label, ''), 'default') = $3
+FOR UPDATE`, userID, source, label)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var status string
+		if err := rows.Scan(&status); err != nil {
+			return false, err
+		}
+		if s := domain.JobStatus(status); s == domain.JobQueued || s == domain.JobRunning {
+			busy = true
+		}
+	}
+	return busy, rows.Err()
+}
+
 // List returns the user's connections with their event counts. The count is
 // an index-only scan per account (events_upsert_key leads with user_id,
 // account_id).

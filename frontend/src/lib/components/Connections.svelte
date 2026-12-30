@@ -1,0 +1,172 @@
+<script>
+  // The user's connections (the accounts at the sources that imports went
+  // into), each with a way to give it another label.
+  import { createEventDispatcher, tick } from 'svelte';
+  import { api } from '#lib/api.js';
+  import { platform } from '#lib/platform.js';
+  import { labelChanged, labelProblem, renameError } from '#lib/connections.js';
+
+  export let connections = [];
+
+  const dispatch = createEventDispatcher();
+  let editing = ''; // the id of the connection whose label is being typed
+  let label = '';
+  let saving = false;
+  let err = '';
+
+  $: current = connections.find((c) => c.id === editing) || null;
+  $: problem = current ? labelProblem(label, current, connections) : '';
+
+  async function edit(c) {
+    editing = c.id;
+    label = c.label;
+    err = '';
+    await tick();
+    const field = document.getElementById('conn-label-' + c.id);
+    field?.focus();
+    field?.select();
+  }
+
+  async function stop(id) {
+    editing = '';
+    err = '';
+    await tick();
+    document.getElementById('conn-rename-' + id)?.focus();
+  }
+
+  async function save() {
+    if (!current || saving || problem) return;
+    const id = current.id;
+    if (!labelChanged(label, current)) return stop(id);
+    saving = true;
+    err = '';
+    try {
+      const renamed = await api.renameConnection(id, label.trim());
+      dispatch('renamed', renamed);
+      await stop(id);
+    } catch (e) {
+      err = renameError(e);
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<div class="card">
+  <h2>Connections</h2>
+  {#if !connections.length}
+    <div class="muted">An import creates the connection its label names.</div>
+  {:else}
+    <ul>
+      {#each connections as c (c.id)}
+        <li>
+          {#if editing === c.id}
+            <form on:submit|preventDefault={save}>
+              <label for="conn-label-{c.id}">
+                New label of {platform(c.source).label} / {c.label}
+              </label>
+              <div class="row">
+                <input
+                  id="conn-label-{c.id}"
+                  bind:value={label}
+                  autocomplete="off"
+                  aria-invalid={problem || err ? 'true' : undefined}
+                  aria-describedby={problem || err ? 'conn-problem-' + c.id : undefined}
+                  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && stop(c.id)}
+                />
+                <button type="submit" disabled={saving || !!problem}>Save</button>
+                <button type="button" on:click={() => stop(c.id)}>Cancel</button>
+              </div>
+              {#if problem || err}
+                <div class="err" id="conn-problem-{c.id}" role="alert">{problem || err}</div>
+              {/if}
+            </form>
+          {:else}
+            <span class="name">
+              <span class="src">{platform(c.source).label}</span>
+              <span class="label">{c.label}</span>
+            </span>
+            <span class="muted n">{c.events.toLocaleString()} events</span>
+            <button
+              id="conn-rename-{c.id}"
+              type="button"
+              aria-label="Rename {platform(c.source).label} / {c.label}"
+              on:click={() => edit(c)}
+            >
+              Rename
+            </button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    <p class="muted hint">
+      A rename keeps the events and takes the connection's imports along. An import under a label no
+      connection of the source has starts a new connection.
+    </p>
+  {/if}
+</div>
+
+<style>
+  h2 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 8px;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  li:last-child {
+    border-bottom: 0;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .src {
+    color: var(--muted);
+    margin-right: 6px;
+  }
+  .n {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  button {
+    font-size: 12px;
+    padding: 3px 9px;
+  }
+  form {
+    flex: 1;
+    min-width: 0;
+  }
+  label {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+    overflow-wrap: anywhere;
+  }
+  .row {
+    display: flex;
+    gap: 6px;
+  }
+  .row input {
+    flex: 1;
+    min-width: 0;
+  }
+  .hint {
+    font-size: 12px;
+    margin: 8px 0 0;
+  }
+</style>
