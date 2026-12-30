@@ -177,6 +177,33 @@ func (t *text) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// list is a list of objects, or the one object that stands for a list of
+// one (ActivityPub allows both; Mastodon writes lists).
+type list []json.RawMessage
+
+func (l *list) UnmarshalJSON(b []byte) error {
+	var many []json.RawMessage
+	if json.Unmarshal(b, &many) == nil {
+		*l = many
+		return nil
+	}
+	if len(b) > 0 && b[0] == '{' {
+		*l = list{append(json.RawMessage(nil), b...)}
+	}
+	return nil
+}
+
+// byLanguage is a contentMap: language → text. Anything else is none.
+type byLanguage map[string]text
+
+func (m *byLanguage) UnmarshalJSON(b []byte) error {
+	var plainMap map[string]text
+	if json.Unmarshal(b, &plainMap) == nil {
+		*m = plainMap
+	}
+	return nil
+}
+
 type activity struct {
 	ID        text            `json:"id"`
 	Type      text            `json:"type"`
@@ -188,29 +215,29 @@ type activity struct {
 }
 
 type note struct {
-	ID           text              `json:"id"`
-	Type         text              `json:"type"`
-	Summary      text              `json:"summary"`
-	InReplyTo    ref               `json:"inReplyTo"`
-	Published    text              `json:"published"`
-	Updated      text              `json:"updated"`
-	URL          ref               `json:"url"`
-	AttributedTo ref               `json:"attributedTo"`
-	To           refs              `json:"to"`
-	CC           refs              `json:"cc"`
-	Sensitive    json.RawMessage   `json:"sensitive"`
-	Conversation text              `json:"conversation"`
-	Context      ref               `json:"context"`
-	Content      text              `json:"content"`
-	ContentMap   map[string]text   `json:"contentMap"`
-	Attachment   []json.RawMessage `json:"attachment"`
-	Tag          []json.RawMessage `json:"tag"`
-	OneOf        []json.RawMessage `json:"oneOf"`
-	AnyOf        []json.RawMessage `json:"anyOf"`
-	EndTime      text              `json:"endTime"`
-	Closed       text              `json:"closed"`
-	Quote        ref               `json:"quote"`
-	QuoteURI     ref               `json:"quoteUri"`
+	ID           text            `json:"id"`
+	Type         text            `json:"type"`
+	Summary      text            `json:"summary"`
+	InReplyTo    ref             `json:"inReplyTo"`
+	Published    text            `json:"published"`
+	Updated      text            `json:"updated"`
+	URL          ref             `json:"url"`
+	AttributedTo ref             `json:"attributedTo"`
+	To           refs            `json:"to"`
+	CC           refs            `json:"cc"`
+	Sensitive    json.RawMessage `json:"sensitive"`
+	Conversation text            `json:"conversation"`
+	Context      ref             `json:"context"`
+	Content      text            `json:"content"`
+	ContentMap   byLanguage      `json:"contentMap"`
+	Attachment   list            `json:"attachment"`
+	Tag          list            `json:"tag"`
+	OneOf        list            `json:"oneOf"`
+	AnyOf        list            `json:"anyOf"`
+	EndTime      text            `json:"endTime"`
+	Closed       text            `json:"closed"`
+	Quote        ref             `json:"quote"`
+	QuoteURI     ref             `json:"quoteUri"`
 }
 
 type attachment struct {
@@ -235,15 +262,15 @@ type option struct {
 }
 
 type actor struct {
-	ID                text              `json:"id"`
-	Name              text              `json:"name"`
-	PreferredUsername text              `json:"preferredUsername"`
-	Summary           text              `json:"summary"`
-	URL               ref               `json:"url"`
-	Published         text              `json:"published"`
-	Icon              attachment        `json:"icon"`
-	Image             attachment        `json:"image"`
-	Attachment        []json.RawMessage `json:"attachment"`
+	ID                text       `json:"id"`
+	Name              text       `json:"name"`
+	PreferredUsername text       `json:"preferredUsername"`
+	Summary           text       `json:"summary"`
+	URL               ref        `json:"url"`
+	Published         text       `json:"published"`
+	Icon              attachment `json:"icon"`
+	Image             attachment `json:"image"`
+	Attachment        list       `json:"attachment"`
 }
 
 // ---- normalization ----
@@ -296,7 +323,10 @@ func normalizeBoost(raw provider.RawRecord, a activity) []domain.Event {
 		OccurredAt: parseTime(string(a.Published)),
 		Actor:      handle(string(a.Actor)),
 		Title:      "Boosted a post",
-		Metadata:   map[string]any{"visibility": visibility(a.To, a.CC)},
+		Metadata:   map[string]any{"visibility": visibility(string(a.Actor), a.To, a.CC)},
+	}
+	if ev.OccurredAt.IsZero() {
+		set(&ev, "published", string(a.Published))
 	}
 	if target != "" {
 		ev.Metadata["boosted"] = string(target)
@@ -317,14 +347,20 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 	if len(to)+len(cc) == 0 {
 		to, cc = a.To, a.CC
 	}
-	vis := visibility(to, cc)
+	published := firstNonEmpty(string(n.Published), string(a.Published))
+	content, langs := string(n.Content), languages(n.ContentMap)
+	if content == "" && len(langs) > 0 { // only the per-language form
+		content = string(n.ContentMap[langs[0]])
+	}
+	author := firstNonEmpty(string(n.AttributedTo), string(a.Actor))
+	vis := visibility(author, to, cc)
 	ev := domain.Event{
 		SourceID: sourceID, ExternalID: "status:" + string(n.ID),
 		Type: "mastodon.post", Category: domain.CategoryContent,
-		OccurredAt:       parseTime(firstNonEmpty(string(n.Published), string(a.Published))),
-		Actor:            handle(firstNonEmpty(string(n.AttributedTo), string(a.Actor))),
+		OccurredAt:       parseTime(published),
+		Actor:            handle(author),
 		Title:            "Post",
-		Body:             plain(string(n.Content)),
+		Body:             plain(content),
 		ThreadExternalID: firstNonEmpty(string(n.Conversation), string(n.Context), "status:"+string(n.ID)),
 		Metadata:         map[string]any{"visibility": vis},
 	}
@@ -341,6 +377,12 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 				ev.Title = "Reply to a post on " + h
 			}
 		}
+	}
+	if ev.OccurredAt.IsZero() {
+		set(&ev, "published", published) // a date that could not be read is kept as written
+	}
+	if len(langs) > 0 {
+		ev.Metadata["language"] = langs[0]
 	}
 	statusDetails(&ev, raw, n)
 	return []domain.Event{ev}
@@ -359,17 +401,19 @@ func statusDetails(ev *domain.Event, raw provider.RawRecord, n note) {
 	set(ev, "url", webURL(string(n.URL)))
 	set(ev, "edited_at", string(n.Updated))
 	set(ev, "quote", firstNonEmpty(string(n.Quote), string(n.QuoteURI)))
-	langs := make([]string, 0, len(n.ContentMap))
-	for l := range n.ContentMap {
-		langs = append(langs, l)
-	}
-	sort.Strings(langs)
-	if len(langs) > 0 {
-		ev.Metadata["language"] = langs[0]
-	}
 	statusPoll(ev, n)
 	statusAttachments(ev, raw, n.Attachment)
 	statusTags(ev, n.Tag)
+}
+
+// languages are the languages of a contentMap, sorted.
+func languages(m byLanguage) []string {
+	langs := make([]string, 0, len(m))
+	for l := range m {
+		langs = append(langs, l)
+	}
+	sort.Strings(langs)
+	return langs
 }
 
 func statusPoll(ev *domain.Event, n note) {
@@ -405,7 +449,7 @@ func statusPoll(ev *domain.Event, n note) {
 	ev.Body = strings.TrimSpace(ev.Body + "\n\n" + strings.Join(lines, "\n"))
 }
 
-func statusAttachments(ev *domain.Event, raw provider.RawRecord, list []json.RawMessage) {
+func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list) {
 	var links, alts []string
 	for _, rawAtt := range list {
 		var a attachment
@@ -433,7 +477,7 @@ func statusAttachments(ev *domain.Event, raw provider.RawRecord, list []json.Raw
 	}
 }
 
-func statusTags(ev *domain.Event, list []json.RawMessage) {
+func statusTags(ev *domain.Event, list list) {
 	var hashtags, mentions []string
 	for _, rawTag := range list {
 		var t tag
@@ -527,7 +571,11 @@ func public(r string) bool {
 }
 
 // visibility is Mastodon's name for whom a status is addressed to.
-func visibility(to, cc refs) string {
+//
+// "Followers only" is the author's own followers collection. Where the author
+// is not known, a collection named followers has to do — which an account
+// called "followers" would be mistaken for.
+func visibility(author string, to, cc refs) string {
 	for _, r := range to {
 		if public(r) {
 			return "public"
@@ -539,12 +587,25 @@ func visibility(to, cc refs) string {
 		}
 	}
 	for _, r := range append(append(refs{}, to...), cc...) {
-		if strings.HasSuffix(r, "/followers") {
+		if (author != "" && r == author+"/followers") || (author == "" && strings.HasSuffix(r, "/followers")) {
 			return "private" // followers only
 		}
 	}
 	return "direct"
 }
+
+// mediaDir is where the archive keeps the files of posts.
+const mediaDir = "media_attachments/"
+
+// IsAttachment makes the importer store every file of a post and the
+// profile's pictures, whatever their type, instead of taking one with an
+// extension it does not know for unmapped data.
+func (p *Provider) IsAttachment(memberPath string) bool {
+	base := strings.ToLower(path.Base(memberPath))
+	return strings.Contains(memberPath, mediaDir) || strings.HasPrefix(base, "avatar.") || strings.HasPrefix(base, "header.")
+}
+
+var _ provider.AttachmentMatcher = (*Provider)(nil)
 
 // media is an attachment as the event's media: a file of the archive (a path,
 // relative to the document that names it) becomes a blob key, an http(s) URL
@@ -558,6 +619,11 @@ func media(member, ref, mime string) (domain.Media, bool) {
 	}
 	if strings.Contains(ref, ":") { // another scheme: not a file of the archive
 		return domain.Media{}, false
+	}
+	// The archive's files are stored without what a server with object
+	// storage puts before them in the address (a bucket, a prefix).
+	if i := strings.Index(ref, mediaDir); i > 0 {
+		ref = ref[i:]
 	}
 	key := path.Join(path.Dir(member), path.Clean("/"+ref))
 	if key == "" || key == "." || key == "/" {
@@ -607,23 +673,50 @@ func handle(actorURI string) string {
 // plain is the text of the HTML Mastodon stores a status as: paragraphs and
 // line breaks become line breaks, a link its (whole) text, entities their
 // characters.
+//
+// The content of <script> and <style> is no text. An element of those that
+// never closes has swallowed the rest of the document, which is text to keep:
+// it is read again as HTML — a few times at most, then kept as it is, so that
+// a document made of unclosed elements costs no more than a few passes.
 func plain(s string) string {
 	if !strings.ContainsAny(s, "<&") {
 		return strings.TrimSpace(s)
 	}
-	z := html.NewTokenizer(strings.NewReader(s))
 	var b strings.Builder
-	hidden := 0 // inside <script> or <style>
+	for pass := 0; s != ""; pass++ {
+		rest := htmlText(&b, s)
+		if pass == maxUnclosedPasses {
+			b.WriteString(rest)
+			break
+		}
+		s = rest
+	}
+	return tidy(b.String())
+}
+
+const maxUnclosedPasses = 4
+
+// htmlText writes the text of s to b and returns what an unclosed <script>
+// or <style> swallowed ("" when none did).
+func htmlText(b *strings.Builder, s string) (unclosed string) {
+	z := html.NewTokenizer(strings.NewReader(s))
+	raw := false             // inside <script> or <style>
+	var held strings.Builder // its content so far
 	for {
-		switch z.Next() {
+		tt := z.Next()
+		switch tt {
 		case html.ErrorToken:
-			return tidy(b.String())
+			return held.String()
 		case html.TextToken:
-			if hidden == 0 {
+			if raw {
+				held.Write(z.Text())
+			} else {
 				b.Write(z.Text())
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, _ := z.TagName()
+			raw = false
+			held.Reset()
 			switch string(name) {
 			case "br":
 				b.WriteByte('\n')
@@ -632,13 +725,11 @@ func plain(s string) string {
 			case "li":
 				b.WriteString("\n• ")
 			case "script", "style":
-				hidden++
+				raw = true // also when written <script/>: HTML has no such form
 			}
 		case html.EndTagToken:
-			name, _ := z.TagName()
-			if n := string(name); (n == "script" || n == "style") && hidden > 0 {
-				hidden--
-			}
+			raw = false
+			held.Reset()
 		case html.CommentToken, html.DoctypeToken:
 			// no text
 		}

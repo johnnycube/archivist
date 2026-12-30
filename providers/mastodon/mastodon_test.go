@@ -240,6 +240,26 @@ func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
 	if fmt.Sprint(ev.Media) != fmt.Sprint(want) {
 		t.Errorf("media = %+v, want %+v", ev.Media, want)
 	}
+	// One object where Mastodon writes a list, text only per language, a
+	// date nobody can read, a file behind a bucket's name, a file type the
+	// importer does not know as media.
+	odd := one("activity", `{"type":"Create","actor":"https://x.example/users/a","published":"1 March 2024","to":["https://x.example/users/followers"],
+		"object":{"id":"https://x.example/n/3","content":null,"contentMap":{"de":"<p>Hallo</p>","en":"<p>Hello</p>"},
+		"attachment":{"type":"Document","url":"/bucket/media_attachments/files/1/original/song.flac","mediaType":"audio/flac"},
+		"tag":{"type":"Hashtag","name":"#one"},"oneOf":{"name":"only","replies":{"totalItems":1}}}}`)
+	if odd.Type != "mastodon.direct" || odd.Body != "Hallo\n\n• only (1)" || odd.Metadata["language"] != "de" || odd.Metadata["published"] != "1 March 2024" || !odd.OccurredAt.IsZero() ||
+		fmt.Sprint(odd.Metadata["hashtags"]) != "[one]" || len(odd.Media) != 1 || odd.Media[0].BlobKey != "export/media_attachments/files/1/original/song.flac" {
+		t.Errorf("event = %+v\nbody %q", odd, odd.Body)
+	}
+	p2 := New()
+	for member, want := range map[string]bool{
+		"media_attachments/files/1/original/song.flac": true, "export/media_attachments/files/2/small/x.bin": true,
+		"avatar.png": true, "export/header.webp": true, "outbox.json": false, "notes/avatar_history.txt": false,
+	} {
+		if got := p2.IsAttachment(member); got != want {
+			t.Errorf("IsAttachment(%q) = %v, want %v", member, got, want)
+		}
+	}
 	// A link that is no web address is not offered as one.
 	like := one("like", `"javascript:alert(1)"`)
 	if like.Type != "mastodon.like" || like.Targets[0].TargetURL != "" || like.Title != "Liked a post" {
@@ -267,6 +287,10 @@ func TestPlain(t *testing.T) {
 		"<p>x &lt;script&gt; &amp; y</p>": "x <script> & y",
 		"<p>a</p><script>alert(1)</script><style>p{}</style><p>b</p>": "a\n\nb",
 		"<ul><li>one</li><li>two</li></ul>":                           "• one\n• two",
+		"<p>a</p><script/><p>b</p>":                                   "a\n\nb",
+		"<p>a <style>b</p> c":                                         "a b c",
+		"<p>a</p><script>x</script><p>b <script>y":                    "a\n\nb y",
+		strings.Repeat("<script>x", 6):                                "xxxxx<script>x",
 		"<p>unclosed <b>bold":                                         "unclosed bold",
 		"<p>   </p><p>\n\n\nspaced   </p>":                            "spaced",
 	} {
@@ -285,12 +309,21 @@ func TestVisibilityAndHandle(t *testing.T) {
 		"private":  {{fol}, nil},
 		"direct":   {{"https://other.example/users/bob"}, nil},
 	} {
-		if got := visibility(tc[0], tc[1]); got != want {
+		if got := visibility(ada, tc[0], tc[1]); got != want {
 			t.Errorf("visibility(%v, %v) = %q, want %q", tc[0], tc[1], got, want)
 		}
 	}
-	if got := visibility(nil, nil); got != "direct" {
+	if got := visibility(ada, nil, nil); got != "direct" {
 		t.Errorf("visibility of nobody = %q; want the narrowest", got)
+	}
+	// Somebody called "followers" is a person, not the author's followers;
+	// without an author the name of the collection has to do.
+	named := refs{"https://other.example/users/followers"}
+	if got := visibility(ada, named, nil); got != "direct" {
+		t.Errorf("a post to the account named followers = %q, want direct", got)
+	}
+	if got := visibility("", refs{fol}, nil); got != "private" {
+		t.Errorf("followers of an unknown author = %q, want private", got)
 	}
 	for in, want := range map[string]string{
 		ada:                            "@ada@social.example",
@@ -302,6 +335,17 @@ func TestVisibilityAndHandle(t *testing.T) {
 	} {
 		if got := handle(in); got != want {
 			t.Errorf("handle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Hostile markup costs a few passes, not one per element.
+func TestPlainIsLinear(t *testing.T) {
+	for _, in := range []string{strings.Repeat("<script>x", 1<<20), strings.Repeat("<p><b>", 1<<20), strings.Repeat("<", 8<<20), strings.Repeat("<style/>", 1<<20)} {
+		start := time.Now()
+		_ = plain(in)
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("plain of %d bytes (%q…) took %s", len(in), in[:16], d)
 		}
 	}
 }
