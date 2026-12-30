@@ -157,6 +157,8 @@ The first two take the same filters:
 
 ## Errors and limits
 
+A path under `/api/` that does not exist, or one asked with a method it does not take, answers `404` as JSON.
+
 An error is `{"error": "<text>"}` with one of these codes:
 
 | Code | When |

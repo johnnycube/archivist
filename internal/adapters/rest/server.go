@@ -174,6 +174,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
+	// Everything else under /api/ is not there: a JSON 404, not the web
+	// interface's page with a 200 (which is what "/" answers).
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		httpError(w, http.StatusNotFound, "no such API endpoint, or not with this method")
+	})
 	mux.Handle("/", webui.Handler())
 	s.routes = mux.patterns
 	// withClient is outermost: it replaces the request (a new context), and

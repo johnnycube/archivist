@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -47,7 +49,9 @@ func (d openAPIDoc) operations() map[string]openAPIOp {
 	out := map[string]openAPIOp{}
 	for path, item := range d.Paths {
 		for method, node := range item {
-			if method == "parameters" { // shared by the path's operations
+			// What is not an operation: parameters shared by the path's
+			// operations, and its own summary or description.
+			if !slices.Contains([]string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}, method) {
 				continue
 			}
 			var op openAPIOp
@@ -71,8 +75,9 @@ func TestOpenAPIMatchesTheRoutes(t *testing.T) {
 	srv.Handler()
 	served := map[string]bool{}
 	for _, p := range srv.Routes() {
-		// Not the API: the web interface, and the description itself.
-		if p == "/" || p == "GET /api/openapi.yaml" {
+		// Not the API: the web interface, the 404 for the rest of /api/, and
+		// the description itself.
+		if p == "/" || p == "/api/" || p == "GET /api/openapi.yaml" {
 			continue
 		}
 		served[p] = true
@@ -116,17 +121,16 @@ func TestOpenAPIIsWellFormed(t *testing.T) {
 		}
 		ids[op.ID] = name
 	}
-	const prefix = "$ref: '#/components/"
-	for rest := raw; ; {
-		i := strings.Index(rest, prefix)
-		if i < 0 {
-			break
-		}
-		rest = rest[i+len(prefix):]
-		ref := rest[:strings.Index(rest, "'")]
+	// Every $ref, however it is quoted.
+	refs := regexp.MustCompile(`\$ref:\s*['"]?([^'"\s}]+)`).FindAllStringSubmatch(raw, -1)
+	if len(refs) < 100 {
+		t.Fatalf("only %d $refs found", len(refs))
+	}
+	for _, m := range refs {
+		ref, local := strings.CutPrefix(m[1], "#/components/")
 		kind, name, ok := strings.Cut(ref, "/")
-		if _, has := doc.Comp[kind][name]; !ok || !has {
-			t.Errorf("$ref to #/components/%s, which does not exist", ref)
+		if _, has := doc.Comp[kind][name]; !local || !ok || !has {
+			t.Errorf("$ref %s points at nothing in this document", m[1])
 		}
 	}
 }
@@ -139,8 +143,8 @@ func TestOpenAPISecurityMatchesTheServer(t *testing.T) {
 	n := 0
 	for name, op := range doc.operations() {
 		method, path, _ := strings.Cut(name, " ")
-		// The login's own 401 means "wrong credentials", not "log in first".
-		if !strings.HasPrefix(path, "/api/") || name == "POST /api/auth/login" {
+		// The logins' own 401 means "wrong credentials", not "log in first".
+		if !strings.HasPrefix(path, "/api/") || name == "POST /api/auth/login" || name == "POST /api/auth/passkey/login" {
 			continue
 		}
 		// An id that is one, so that a route's own validation is not the answer.
@@ -166,5 +170,21 @@ func TestOpenAPIIsServed(t *testing.T) {
 	rec := request(h, "GET", "/api/openapi.yaml", "", nil)
 	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "openapi: 3.1") || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/yaml") {
 		t.Errorf("GET /api/openapi.yaml = %d %q %.40q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
+// A path under /api/ that is not an endpoint is a JSON 404 — not the web
+// interface's page with a 200, which a script would take for success.
+func TestUnknownAPIPathsAreJSON404(t *testing.T) {
+	h := rest.New(app.New(newDeps(t)), false).Handler()
+	for _, c := range [][2]string{{"GET", "/api/nope"}, {"GET", "/api/"}, {"POST", "/api/auth/me"}, {"DELETE", "/api/events"}, {"PUT", "/api/openapi.yaml"}} {
+		rec := request(h, c[0], c[1], "", nil)
+		if rec.Code != http.StatusNotFound || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") || !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Errorf("%s %s = %d %q %.60q; want a JSON 404", c[0], c[1], rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+		}
+	}
+	// The web interface still answers its own paths, also unknown ones.
+	if rec := request(h, "GET", "/account", "", nil); rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("GET /account = %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }

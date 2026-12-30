@@ -21,11 +21,13 @@ info:
     Send it with every request marked with the `session` security scheme.
 
     **Cross-site requests.** Requests that change something (every method
-    but GET and HEAD) are refused with `403` when the browser says they come
+    but GET, HEAD and OPTIONS) are refused with `403` when the browser says they come
     from another site (`Sec-Fetch-Site`, `Origin`). A script that sends
     neither header is not affected.
 
-    **Errors.** Every error is `{"error": "<message for a person>"}`; a few
+    **Errors.** A path under `/api/` that does not exist, or one asked with
+    a method it does not take, is a `404`. Every error is
+    `{"error": "<message for a person>"}`; a few
     carry a machine-readable `code` beside it. `429` answers come with
     `Retry-After`. A malformed parameter is a `400`, never ignored.
 
@@ -74,7 +76,8 @@ paths:
         Sets the session cookie. An account with a second factor answers
         `401` with `code: second_factor_required` to a right password
         without a `code`; send the request again with the code from the
-        authenticator app or a recovery code. Failed attempts are throttled
+        authenticator app or a recovery code; a wrong one is `401` with
+        `code: second_factor_invalid`. Failed attempts are throttled
         per account and client (`429`).
       requestBody:
         required: true
@@ -276,7 +279,7 @@ paths:
       security: [{ session: [] }]
       responses:
         '200':
-          description: The newest entries first (at most 500 are kept).
+          description: The newest 100 entries, newest first. The server keeps the newest 500 of an account.
           content:
             application/json:
               schema:
@@ -512,6 +515,8 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/ProviderID' }
       requestBody:
+        description: 'The password, or `{}` for an account without one.'
+        required: true
         content:
           application/json:
             schema:
@@ -607,7 +612,7 @@ paths:
         - name: account
           in: query
           schema: { type: string, default: default }
-          description: A label for the connection, to keep two accounts at one source apart.
+          description: A label for the connection, to keep two accounts at one source apart. At most 200 bytes.
       requestBody:
         required: true
         content:
@@ -636,7 +641,7 @@ paths:
       security: [{ session: [] }]
       responses:
         '200':
-          description: The imports, newest first.
+          description: The 20 newest imports, newest first. There is no paging - an older import is read by its id.
           content:
             application/json:
               schema:
@@ -786,7 +791,8 @@ paths:
         - { $ref: '#/components/parameters/TZ' }
         - name: limit
           in: query
-          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+          schema: { type: integer, default: 50 }
+          description: How many events (or items) a page has at most. `0` means the default, more than 500 means 500, a negative number is a `400`.
         - name: cursor
           in: query
           schema: { type: string }
@@ -1056,8 +1062,8 @@ components:
     Q:
       name: q
       in: query
-      schema: { type: string, maxLength: 512 }
-      description: Words to find in titles and texts.
+      schema: { type: string }
+      description: Words to find in titles and texts, at most 512 bytes.
     Favourite:
       name: favourite
       in: query
@@ -1104,8 +1110,9 @@ components:
       description: |
         Confirms a sensitive change with the account's password. An account
         without a password confirms by a recent login at its provider
-        instead and may send no body; `403` with `code: reauth_required`
-        when that login is too old.
+        instead and sends `{}`; `403` with `code: reauth_required` when
+        that login is too old. A request without a JSON body is a `400`.
+      required: true
       content:
         application/json:
           schema:
@@ -1174,7 +1181,7 @@ components:
         code:
           type: string
           description: A reason for a program, where there is one.
-          examples: [second_factor_required, reauth_required, reset_expired]
+          examples: [second_factor_required, second_factor_invalid, reauth_required, reset_expired]
     User:
       type: object
       required: [id, email, has_password, linked_providers]
