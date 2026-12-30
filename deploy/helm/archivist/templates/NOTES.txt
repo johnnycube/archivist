@@ -1,0 +1,22 @@
+Archivist {{ default .Chart.AppVersion .Values.image.tag }} is starting as {{ include "archivist.fullname" . }} in {{ .Release.Namespace }}.
+
+Signup is closed unless you opened it. Create the first account:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "archivist.fullname" . }} -- /app/archivist admin create-user -email you@example.org
+{{ if .Values.ingress.enabled }}
+Then open https://{{ .Values.ingress.host }}
+{{- else }}
+No ingress was asked for. To look at it from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "archivist.fullname" . }} 8080:{{ .Values.service.port }}
+
+Over that plain-HTTP forward a login needs cookieSecure=false; behind HTTPS leave it on.
+{{- end }}
+{{- if not .Values.publicURL }}
+
+publicURL is not set: passkeys, OpenID Connect logins and password reset mails stay off.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+persistence.enabled is false: uploads and stored files are LOST when the pod restarts.
+{{- end }}

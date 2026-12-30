@@ -68,7 +68,7 @@ fmt: ## Format in place: gofumpt + goimports (golangci-lint fmt), prettier (fron
 	golangci-lint fmt ./...
 	cd frontend && npx prettier --write .
 
-lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prettier, eslint, actionlint, zizmor, shellcheck, toolchain drift
+lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prettier, eslint, actionlint, zizmor, shellcheck, toolchain drift, the Helm chart
 	golangci-lint fmt --diff ./...
 	golangci-lint run ./...
 	cd frontend && npx prettier --check . && npx eslint --max-warnings=0 .
@@ -76,6 +76,7 @@ lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prett
 	zizmor --offline --min-severity medium .github/workflows
 	shellcheck $$(git ls-files '*.sh')
 	scripts/check-toolchain.sh
+	scripts/check-chart.sh
 
 cover: ## Tests with coverage; fail below the floors (.testcoverage.yml, frontend/vitest.config.js)
 	go test -coverprofile=cover.out -coverpkg=./... ./...

@@ -113,6 +113,9 @@ needs no setup; it also runs on Gitea Actions, against Gitea's registry — its
 header lists the variable and secrets that needs. A manual run publishes the
 current branch as `:<branch>` and `:sha-<12 hex>`.
 
+On Kubernetes, use the Helm chart in `deploy/helm/archivist` (one pod, one
+volume, your PostgreSQL): [Kubernetes](site/content/docs/kubernetes.md).
+
 On the host, in a checkout (or a directory holding `docker-compose.yml`,
 `deploy/` and your `.env`):
 

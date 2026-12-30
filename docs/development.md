@@ -66,7 +66,8 @@ cmd/archivist-demo/   CLI: import a ZIP, print the coverage report
 cmd/archivist-blobs/  CLI: migrate-to-s3 copies a filesystem blob store into S3
 frontend/             SvelteKit 3 / Svelte 5 / Vite 8, adapter-static → ../internal/webui/dist
 deploy/               deploy.sh, compose.registry.yml (published image), compose.s3.yml (S3 store),
-                        backup.sh (dump + volumes + .env, verified)
+                        backup.sh (dump + volumes + .env, verified),
+                        helm/archivist (Helm chart, ADR 0028; scripts/check-chart.sh in make lint)
 ```
 
 Only the `cmd/*/main.go` files know concrete implementations. Adapters assert

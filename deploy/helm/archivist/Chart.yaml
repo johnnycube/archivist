@@ -1,0 +1,13 @@
+apiVersion: v2
+name: archivist
+description: Archivist - your accounts' data exports on one searchable timeline. One pod and its data volume; you bring the PostgreSQL database.
+type: application
+# The chart's own version: raise it with every change to the chart.
+version: 0.1.0
+# The Archivist release whose image this chart runs unless image.tag says
+# otherwise. Kept equal to frontend/package.json by scripts/check-chart.sh.
+appVersion: "0.1.1"
+home: https://github.com/johnnycube/archivist
+sources:
+  - https://github.com/johnnycube/archivist
+keywords: [archive, timeline, self-hosted]

@@ -28,6 +28,9 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=500]
       - id: check-yaml
+        # Helm templates are Go templates, not YAML, until they are rendered
+        # (scripts/check-chart.sh does that).
+        exclude: ^deploy/helm/[^/]+/templates/
       - id: check-toml
       - id: check-json
         exclude: *generated

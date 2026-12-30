@@ -1,0 +1,23 @@
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+database:
+  existingSecret: archivist-db
+  key: url
+  migrate: false
+publicURL: https://archive.example.org
+trustedProxies: 2
+env:
+  ALLOW_SIGNUP: "1"
+  GOMEMLIMIT: 2GiB
+envFromSecrets: [archivist-secrets]
+persistence:
+  existingClaim: my-claim
+ingress:
+  enabled: true
+  className: nginx
+  host: archive.example.org
+  tlsSecret: archive-tls
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+podAnnotations:
+  example.org/note: "yes"

@@ -34,3 +34,4 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0025](0025-annotations.md) | Favourites and notes on events |
 | [0026](0026-conversations.md) | A conversation is a timeline filter named by one of its events |
 | [0027](0027-tags.md) | Tags on events |
+| [0028](0028-helm-chart.md) | A Helm chart: one pod, your database |
