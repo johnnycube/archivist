@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -363,7 +364,12 @@ func productDirIs(member string, names []string) bool {
 // clip cuts a text after n bytes, between two characters.
 func clip(s string, n int) string { return strings.ToValidUTF8(s[:min(len(s), n)], "") }
 
-// unreadComponent is the record of something that is no readable entry.
+// unreadComponent is the record of something that is no readable entry: its
+// beginning, and when that is not all of it how much there was.
 func unreadComponent(data []byte) []byte {
-	return bytes.ToValidUTF8(data[:min(len(data), maxStrayBytes)], []byte("\ufffd"))
+	if len(data) <= maxStrayBytes {
+		return bytes.ToValidUTF8(data, []byte("\ufffd"))
+	}
+	head := bytes.ToValidUTF8(data[:maxStrayBytes], []byte("\ufffd"))
+	return fmt.Appendf(head, "\n… (%d bytes, %s)", len(data), short(string(data)))
 }

@@ -19,7 +19,7 @@ import (
 // first occurrence, plus one with a RECURRENCE-ID for every occurrence that was
 // changed. Occurrences are not expanded: a rule may have no end.
 
-var calendarDirs = []string{"calendar", "kalender", "agenda", "calendario", "google calendar", "google kalender"}
+var calendarDirs = []string{"calendar", "kalender", "agenda", "calendario", "calendário", "google calendar", "google kalender"}
 
 type calendarEx struct{}
 
@@ -45,9 +45,7 @@ func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) e
 		case "X-WR-CALNAME":
 			calendar = calendarName(textValue(p.value))
 		case "X-WR-TIMEZONE":
-			if len(p.value) <= 100 { // no zone has such a name
-				zone = strings.TrimSpace(p.value)
-			}
+			zone = clip(strings.TrimSpace(p.value), 100) // no zone has a longer name
 		case "VERSION", "PRODID", "CALSCALE", "METHOD":
 		default: // a description of the calendar, the rest of a damaged entry
 			return false
@@ -125,8 +123,8 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	if allDay {
 		ev.Metadata["all_day"] = true
 	}
-	if tz := props.first("DTSTART").param("TZID"); tz != "" {
-		if _, ok := location(tz); !ok { // read as the calendar's
+	if tz := firstNonEmpty(props.first("DTSTART").param("TZID"), e.Zone); tz != "" {
+		if _, ok := location(tz); !ok { // read as the calendar's, or as UTC
 			meta(ev, "unknown_time_zone", tz)
 		}
 	}
@@ -190,9 +188,24 @@ func calendarDetails(ev domain.Event, props properties, zone *time.Location) {
 		}
 	}
 	metaList(ev, "attendees", attendees)
-	metaList(ev, "also_on", props.texts("RDATE"))
-	metaList(ev, "not_on", props.texts("EXDATE")) // occurrences that were deleted
+	metaList(ev, "also_on", dates(props["RDATE"]))
+	metaList(ev, "not_on", dates(props["EXDATE"])) // occurrences that were deleted
 	metaList(ev, "attachments", props.texts("ATTACH"))
+}
+
+// dates are the values as they are written, with the zone they are in.
+func dates(ps []property) []string {
+	var out []string
+	for _, p := range ps {
+		v := strings.TrimSpace(p.value)
+		if tz := p.param("TZID"); tz != "" && v != "" {
+			v += " " + tz
+		}
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func metaList(ev domain.Event, k string, values []string) {
@@ -220,13 +233,14 @@ func calendarTime(p property, zone *time.Location) (t time.Time, allDay bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	if allDay && t.Format(layout) != v {
-		// The clocks went forward at midnight: the day begins with the summer
-		// time, and t is an hour before.
-		_, t = t.ZoneBounds()
-	}
-	if first := t.Add(-time.Hour); first.Format(layout) == v {
-		t = first // the clocks go back: of an hour there is twice, the first is meant
+	// Where the clocks change, a time comes twice (the first is meant) or not
+	// at all (then it is counted on from before the change, which also makes a
+	// day without a midnight begin with its first hour): both are the time by
+	// the clock of the day before.
+	_, before := t.Add(-24 * time.Hour).Zone()
+	naive, _ := time.Parse(layout, v) // it parsed above
+	if byOld := naive.Add(-time.Duration(before) * time.Second).In(zone); byOld.Format(layout) == v || t.Format(layout) != v {
+		t = byOld
 	}
 	if t = t.UTC(); t.Year() < 1 || t.Year() > 9999 {
 		return time.Time{}, false // no date the timeline has

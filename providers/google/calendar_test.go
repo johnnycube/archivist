@@ -176,6 +176,13 @@ func TestEntriesThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// Two entries that are too long and begin alike are two.
+func TestUnreadEntriesAreToldApart(t *testing.T) {
+	if a, b := unreadComponent(append(make([]byte, 5000), 'a')), unreadComponent(append(make([]byte, 5000), 'b')); string(a) == string(b) || len(a) > maxStrayBytes+100 {
+		t.Errorf("%d and %d bytes, the same: %v", len(a), len(b), string(a) == string(b))
+	}
+}
+
 func TestCalendarText(t *testing.T) {
 	read1 := func(lines ...string) domain.Event {
 		evs := read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Fam\r\n ily\r\nBEGIN:VEVENT\r\n"+strings.Join(lines, "\r\n")+"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
@@ -187,7 +194,7 @@ func TestCalendarText(t *testing.T) {
 	// A fold in the middle of a character; a comma nobody escaped.
 	ev := read1("SUMMARY:K\xc3\r\n \xa4the, Bob", `DESCRIPTION:a\, b\; c\\n\nd`, "EXDATE;TZID=Europe/Berlin:20240101T100000", "DURATION:PT1H")
 	if ev.Title != "Käthe, Bob" || ev.Body != "a, b; c\\n\nd" || ev.Metadata["calendar"] != "Family" ||
-		fmt.Sprint(ev.Metadata["not_on"]) != "[20240101T100000]" || ev.Metadata["duration"] != "PT1H" {
+		fmt.Sprint(ev.Metadata["not_on"]) != "[20240101T100000 Europe/Berlin]" || ev.Metadata["duration"] != "PT1H" {
 		t.Errorf("event = %+v", ev)
 	}
 	// Quoted parameters may have the separators in them.
@@ -201,9 +208,19 @@ func TestCalendarText(t *testing.T) {
 	if ev = read1("DTSTART;TZID=Eastern Standard Time:20240304T100000"); ev.Metadata["unknown_time_zone"] != "Eastern Standard Time" {
 		t.Errorf("metadata = %v", ev.Metadata)
 	}
-	// Of the hour there is twice in autumn, the first is meant.
-	if ev = read1("DTSTART;TZID=Europe/Berlin:20241027T023000"); !ev.OccurredAt.Equal(time.Date(2024, 10, 27, 0, 30, 0, 0, time.UTC)) {
-		t.Errorf("OccurredAt = %v", ev.OccurredAt)
+	// Where the clocks change a time comes twice, and the first is meant, or
+	// not at all, and is counted on from before the change.
+	for in, want := range map[string]string{
+		"Europe/Berlin:20241027T023000":       "2024-10-27T00:30:00Z",
+		"Australia/Lord_Howe:20240407T014500": "2024-04-06T14:45:00Z",
+		"Europe/Berlin:20241027T100000":       "2024-10-27T09:00:00Z", // later that day
+		"America/New_York:20240310T023000":    "2024-03-10T07:30:00Z",
+		"Europe/Berlin:20240331T023000":       "2024-03-31T01:30:00Z",
+		"Europe/Berlin:20240331T100000":       "2024-03-31T08:00:00Z",
+	} {
+		if got := read1("DTSTART;TZID=" + in).OccurredAt.Format(time.RFC3339); got != want {
+			t.Errorf("%s = %s, want %s", in, got, want)
+		}
 	}
 	// Ids the encoding made alike are not used.
 	if a := read1("UID:\xff", "SUMMARY:a"); a.ExternalID == read1("UID:\xfe", "SUMMARY:b").ExternalID {
@@ -229,7 +246,7 @@ func TestContactText(t *testing.T) {
 
 // What a number or an address is for stays with it.
 func TestContactKinds(t *testing.T) {
-	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nTEL;TYPE=CELL:1\r\nTEL;TYPE=\"WORK,FAX\";TYPE=pref:2\r\nitem1.EMAIL:a@example.com\r\nitem1.X-ABLabel:Boat\r\n"+
+	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nTEL;TYPE=CELL:1\r\nTEL;TYPE=\"WORK\",\"FAX\";TYPE=pref:2\r\nitem1.EMAIL:a@example.com\r\nitem1.X-ABLabel:Boat\r\n"+
 		"item2.ADR:;;Main St;;;;\r\nitem2.X-ABLabel:_$!<Other>!$_\r\nIMPP;X-SERVICE-TYPE=Skype:foo\r\nEND:VCARD\r\n")[0]
 	if fmt.Sprint(ev.Metadata["phones"]) != "[1 (cell) 2 (work, fax, pref)]" || fmt.Sprint(ev.Metadata["emails"]) != "[a@example.com (Boat)]" ||
 		fmt.Sprint(ev.Metadata["addresses"]) != "[Main St (Other)]" || fmt.Sprint(ev.Metadata["chat"]) != "[foo (skype)]" || ev.Title != "a@example.com" {
@@ -280,7 +297,7 @@ func TestCalendarHeader(t *testing.T) {
 	if evs[0].Metadata["calendar"] != strings.Repeat("ä", 100) || evs[0].OccurredAt.Hour() != 8 {
 		t.Errorf("first = %+v", evs[0])
 	}
-	if evs[1].Metadata["calendar"] != "file" || evs[1].OccurredAt.Hour() != 10 {
+	if evs[1].Metadata["calendar"] != "file" || evs[1].OccurredAt.Hour() != 10 || evs[1].Metadata["unknown_time_zone"] != strings.Repeat("x", 100) {
 		t.Errorf("second = %+v", evs[1])
 	}
 	if long := read(t, "Calendar/"+strings.Repeat("x", 5000)+".ics", event); len(long[0].Metadata["calendar"].(string)) != 200 {
@@ -290,7 +307,7 @@ func TestCalendarHeader(t *testing.T) {
 
 // Where the clocks go forward at midnight the day begins at one.
 func TestWholeDayWithoutMidnight(t *testing.T) {
-	for zone, day := range map[string]string{"America/Sao_Paulo": "20171015", "America/Havana": "20240310", "Europe/Berlin": "20240331"} {
+	for zone, day := range map[string]string{"America/Sao_Paulo": "20171015", "America/Havana": "20240310", "Asia/Amman": "20211029", "Europe/Berlin": "20240331"} {
 		ev := read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:"+zone+"\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:"+day+"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")[0]
 		l, err := time.LoadLocation(zone)
 		if err != nil {
