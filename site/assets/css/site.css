@@ -208,7 +208,7 @@
 .av-hour:first-child {
   transform: none;
 }
-/* one stroke of 3px for each event, the way down to the last row thinner */
+/* one stroke of 3px for each event (two of the same minutes run together), the way down to the last row thinner */
 .av-tick {
   --width: calc(var(--n) * 5px - 2px);
   position: absolute;
