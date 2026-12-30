@@ -16,6 +16,7 @@ func RunConnectionRename(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("a connection keeps its id and its events", func(t *testing.T) { connectionRenamed(t, newStore) })
 	t.Run("its import jobs get the label too", func(t *testing.T) { connectionRenameJobs(t, newStore) })
 	t.Run("not while one of its imports is queued or running", func(t *testing.T) { connectionRenameBusy(t, newStore) })
+	t.Run("a taken label is said before a running import", func(t *testing.T) { connectionRenameBusyAndTaken(t, newStore) })
 }
 
 // labels are the user's connections as "source/label=events".
@@ -167,5 +168,14 @@ func connectionRenameBusy(t *testing.T, newStore func(t *testing.T) Store) {
 		if ok, err := f.s.Accounts.Rename(ctx, f.bob, f.bobMain, "work"); !ok || err != nil {
 			t.Errorf("%s: Rename of another user's connection = %v, %v", status, ok, err)
 		}
+	}
+}
+
+// A taken label is said first: waiting for the import would not help.
+func connectionRenameBusyAndTaken(t *testing.T, newStore func(t *testing.T) Store) {
+	f := newConnectionFixture(t, newStore)
+	connectionJob(t, f.s, f.alice, "reddit", "main", domain.JobRunning)
+	if ok, err := f.s.Accounts.Rename(ctx, f.alice, f.main, "alt"); ok || !errors.Is(err, app.ErrLabelTaken) {
+		t.Errorf("Rename to a taken label during an import = %v, %v; want ErrLabelTaken", ok, err)
 	}
 }

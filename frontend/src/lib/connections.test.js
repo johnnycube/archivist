@@ -73,6 +73,7 @@ describe('labelProblem', () => {
     expect(labelProblem('ü'.repeat(101), list[0], list)).toMatch(/202 of 200 bytes/);
     expect(labelProblem('a\nb', list[0], list)).toMatch(/control/);
     expect(labelProblem('a\u0085b', list[0], list)).toMatch(/control/);
+    expect(labelProblem('a\u200bb', list[0], list)).toMatch(/invisible/);
     expect(labelProblem(' alt ', list[0], list)).toMatch(/Another connection/);
   });
 

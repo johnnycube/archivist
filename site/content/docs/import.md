@@ -65,7 +65,8 @@ and [Spotify](/docs/sources/spotify/#good-to-know) have the details.
 
 The list **Connections** on the import page shows each account you imported with its label and the number of its
 events. **Rename** gives it another label. The events stay where they are, the imports of the connection show the new
-label, and the next export of that account goes under the new label.
+label. Type the new label when you import the next export of that account: an import under the old label starts a new
+connection.
 
 A label can be used once per source. A connection cannot be renamed while one of its imports is queued or running.
 

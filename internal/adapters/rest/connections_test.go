@@ -161,7 +161,7 @@ func TestRenameConnection(t *testing.T) {
 		"no label":              {work.ID, `{}`, 400, "label is missing"},
 		"an empty label":        {work.ID, `{"label":"  "}`, 400, "1 to 200 bytes"},
 		"a long label":          {work.ID, `{"label":"` + strings.Repeat("a", 201) + `"}`, 400, "1 to 200 bytes"},
-		"a control character":   {work.ID, `{"label":"a\u0007b"}`, 400, "control characters"},
+		"a control character":   {work.ID, `{"label":"a\u0007b"}`, 400, "without control"},
 		"a label of the source": {work.ID, `{"label":" private "}`, 409, `"code": "label_taken"`},
 		"an unknown id":         {"00000000-0000-4000-8000-000000000000", `{"label":"x"}`, 404, "connection not found"},
 		"no id":                 {"nope", `{"label":"x"}`, 404, "connection not found"},

@@ -285,9 +285,12 @@ type Users interface {
 // connection by (source, label), so a job left behind would open a second
 // connection under the old label the next time it is reprocessed. For the
 // same reason Rename answers ErrJobBusy, and changes nothing, while one of
-// those jobs is queued or running. The label another connection of the same
-// source has is ErrLabelTaken; the label it has already is a success. The
-// caller passes a label that passed NormalizeLabel.
+// those jobs is queued or running. A job enqueued while a rename is under
+// way is either seen by it (ErrJobBusy) or keeps the old label and opens a
+// connection of its own, like an import made after the rename. The label
+// another connection of the same source has is ErrLabelTaken (also when a
+// job is active); the label it has already is a success. The caller passes
+// a label that passed NormalizeLabel.
 type Accounts interface {
 	Ensure(ctx context.Context, userID, source, label string) (accountID string, err error)
 	List(ctx context.Context, userID string) ([]SourceAccount, error)

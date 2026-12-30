@@ -23,15 +23,17 @@ func TestNormalizeLabel(t *testing.T) {
 		}
 	}
 	for name, in := range map[string]string{
-		"empty":             "",
-		"only white space":  " \t\n",
-		"too long":          strings.Repeat("a", 201),
-		"too long in bytes": strings.Repeat("ü", 101),
-		"not UTF-8":         "a\xffb",
-		"a NUL":             "a\x00b",
-		"a line break":      "a\nb",
-		"an escape":         "a\x1bb",
-		"a C1 control":      "a\u0085b",
+		"empty":                "",
+		"only white space":     " \t\n",
+		"too long":             strings.Repeat("a", 201),
+		"too long in bytes":    strings.Repeat("ü", 101),
+		"not UTF-8":            "a\xffb",
+		"a NUL":                "a\x00b",
+		"a line break":         "a\nb",
+		"an escape":            "a\x1bb",
+		"a C1 control":         "a\u0085b",
+		"a zero-width space":   "a\u200bb",
+		"a direction override": "a\u202eb",
 	} {
 		if got, err := app.NormalizeLabel(in); !errors.Is(err, app.ErrBadLabel) || got != "" {
 			t.Errorf("%s: NormalizeLabel(%q) = %q, %v; want ErrBadLabel", name, in, got, err)
