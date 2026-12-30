@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- The picture behind the social cards: the day of the home page as a strip. Hugo writes the title above it.
+     take.mjs puts the font in. -->
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Social card</title>
+  <style>
+    @font-face { font-family: Bitter; src: url("data:font/woff2;base64,FONT"); font-weight: 400 700; }
+    body { position: relative; width: 1200px; height: 630px; margin: 0; background: #fbfcfd; color: #15202c; font: 600 20px/28px Bitter; }
+    i { position: absolute; display: block; }
+    span { position: absolute; left: 80px; }
+    b { position: absolute; left: 80px; top: 578px; font-weight: 600; }
+  </style>
+  <body>
+    <script type="module">
+      // Minutes after 06:00, those of content/_index.md; strokes that would touch are a little further apart than they were.
+      const rows = [["Google", "#e53935", [51, 132, 203, 304, 580]], ["Instagram", "#e1306c", [221]], ["WhatsApp", "#16a394", [267, 272]],
+        ["Reddit", "#ff4500", [378]], ["Spotify", "#1aa64b", [726, 733, 740, 747]], ["ChatGPT", "#7b61c9", [422, 429]], ["Telegram", "#1f98d6", [827]]];
+      const top = 338, step = 29, left = 250, right = 1120, line = top + rows.length * step + 6;
+      const box = (x, y, width, height, colour) => {
+        const i = document.createElement("i");
+        i.style = `left:${x}px;top:${y}px;width:${width}px;height:${height}px;background:${colour}`;
+        document.body.append(i);
+      };
+      box(left, line - 2, right - left, 4, "#15202c");
+      rows.forEach(([name, colour, minutes], row) => {
+        const y = top + row * step, label = document.createElement("span");
+        label.textContent = name;
+        label.style.top = `${y - 15}px`;
+        document.body.append(label);
+        box(left, y, right - left, 1, "#c9d3dd");
+        for (const minute of minutes) {
+          const x = left + (minute / 900) * (right - left);
+          box(x + 1.5, y, 1, line - y, colour);
+          box(x, y - 9, 4, 18, colour);
+          box(x, line - 12, 4, 24, colour);
+        }
+      });
+    </script>
+    <b>archivist.johanneskueber.com</b>
+  </body>
+</html>

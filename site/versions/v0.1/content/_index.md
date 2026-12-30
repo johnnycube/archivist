@@ -6,8 +6,8 @@ lead: >-
   Archivist reads these exports, keeps the originals, and puts every message, post, search, play and trip on one timeline
   that you can search and filter.
 
-# One invented day. The exports were generated, imported into Archivist 0.1.0, and the events, their types and record
-# ids below are what it made of them. Counts and years are those of the whole invented archive.
+# One invented day. The exports were generated and imported into Archivist 0.1; the events, their types and record ids
+# below are what it made of them.
 day:
   heading: One Saturday from seven exports
   intro: >-
@@ -15,13 +15,13 @@ day:
     what came out of which export. Open a file name to see the record as the service wrote it; long ones are shortened.
   events: 16
   boxes:
-    - { id: google, name: Google, file: takeout-20240302T101512Z-001.zip, years: 2017–2024, count: "13,625" }
-    - { id: instagram, name: Instagram, file: instagram-mira.example-2024-02-27-a1B2c3D4.zip, years: 2018–2024, count: "3,662" }
-    - { id: whatsapp, name: WhatsApp, file: WhatsApp Chat with Jana.zip, years: 2020–2024, count: "5,402" }
-    - { id: reddit, name: Reddit, file: export_mira_example_20240225.zip, years: 2016–2024, count: "2,562" }
-    - { id: spotify, name: Spotify, file: my_spotify_data.zip, years: 2019–2024, count: "9,004" }
-    - { id: chatgpt, name: ChatGPT, file: chatgpt-2024-02-28-export.zip, years: 2023–2024, count: "622" }
-    - { id: telegram, name: Telegram, file: DataExport_2024-02-26.zip, years: 2021–2024, count: "1,703" }
+    - { id: google, name: Google, file: takeout-20240302T101512Z-001.zip, years: 2017–2024 }
+    - { id: instagram, name: Instagram, file: instagram-mira.example-2024-02-27-a1B2c3D4.zip, years: 2018–2024 }
+    - { id: whatsapp, name: WhatsApp, file: WhatsApp Chat with Jana.zip, years: 2020–2024 }
+    - { id: reddit, name: Reddit, file: export_mira_example_20240225.zip, years: 2016–2024 }
+    - { id: spotify, name: Spotify, file: my_spotify_data.zip, years: 2019–2024 }
+    - { id: chatgpt, name: ChatGPT, file: chatgpt-2024-02-28-export.zip, years: 2023–2024 }
+    - { id: telegram, name: Telegram, file: DataExport_2024-02-26.zip, years: 2021–2024 }
   entries:
     - time: "06:51"
       box: google
@@ -83,7 +83,7 @@ day:
       box: instagram
       title: Instagram post
       body: 23 km before breakfast. The reservoir had no one on it but a heron.
-      picture: { src: images/reservoir.webp, alt: A drawing of a bicycle on the shore of a lake with mountains behind it }
+      picture: { src: images/heron.webp, alt: A grey heron on the railing of a wooden jetty above a lake }
       type: instagram.post
       file: your_instagram_activity/media/posts_1.json
       id: post:media/posts/202309/378114902_n.jpg

@@ -2,12 +2,12 @@
 title: Archivist
 statement: Archivist is a self-hosted archive for the data exports of your accounts.
 lead: >-
-  Google Takeout, WhatsApp, Instagram, Reddit and ten other services let you export your own data.
+  Google Takeout, WhatsApp, Instagram, Reddit and eleven other services let you export your own data.
   Archivist reads these exports, keeps the originals, and puts every message, post, search, play and trip on one timeline
   that you can search and filter.
 
-# One invented day. The exports were generated, imported into Archivist 0.1.0, and the events, their types and record
-# ids below are what it made of them. Counts and years are those of the whole invented archive.
+# One invented day. The events, their types and record ids are what Archivist made of the records. The screenshots come
+# from the same records: site/screenshots/exports.py reads them here.
 day:
   heading: One Saturday from seven exports
   intro: >-
@@ -15,13 +15,13 @@ day:
     what came out of which export. Open a file name to see the record as the service wrote it; long ones are shortened.
   events: 16
   boxes:
-    - { id: google, name: Google, file: takeout-20240302T101512Z-001.zip, years: 2017–2024, count: "13,625" }
-    - { id: instagram, name: Instagram, file: instagram-mira.example-2024-02-27-a1B2c3D4.zip, years: 2018–2024, count: "3,662" }
-    - { id: whatsapp, name: WhatsApp, file: WhatsApp Chat with Jana.zip, years: 2020–2024, count: "5,402" }
-    - { id: reddit, name: Reddit, file: export_mira_example_20240225.zip, years: 2016–2024, count: "2,562" }
-    - { id: spotify, name: Spotify, file: my_spotify_data.zip, years: 2019–2024, count: "9,004" }
-    - { id: chatgpt, name: ChatGPT, file: chatgpt-2024-02-28-export.zip, years: 2023–2024, count: "622" }
-    - { id: telegram, name: Telegram, file: DataExport_2024-02-26.zip, years: 2021–2024, count: "1,703" }
+    - { id: google, name: Google, file: takeout-20240302T101512Z-001.zip, years: 2017–2024 }
+    - { id: instagram, name: Instagram, file: instagram-mira.example-2024-02-27-a1B2c3D4.zip, years: 2018–2024 }
+    - { id: whatsapp, name: WhatsApp, file: WhatsApp Chat with Jana.zip, years: 2020–2024 }
+    - { id: reddit, name: Reddit, file: export_mira_example_20240225.zip, years: 2016–2024 }
+    - { id: spotify, name: Spotify, file: my_spotify_data.zip, years: 2019–2024 }
+    - { id: chatgpt, name: ChatGPT, file: chatgpt-2024-02-28-export.zip, years: 2023–2024 }
+    - { id: telegram, name: Telegram, file: DataExport_2024-02-26.zip, years: 2021–2024 }
   entries:
     - time: "06:51"
       box: google
@@ -83,7 +83,7 @@ day:
       box: instagram
       title: Instagram post
       body: 23 km before breakfast. The reservoir had no one on it but a heron.
-      picture: { src: images/reservoir.webp, alt: A drawing of a bicycle on the shore of a lake with mountains behind it }
+      picture: { src: images/heron.webp, alt: A grey heron on the railing of a wooden jetty above a lake }
       type: instagram.post
       file: your_instagram_activity/media/posts_1.json
       id: post:media/posts/202309/378114902_n.jpg
@@ -247,7 +247,7 @@ and [Run it behind a reverse proxy](/docs/production/) to a server that other pe
 
 [Reddit](/docs/sources/reddit/), [X (Twitter)](/docs/sources/twitter/), [Instagram](/docs/sources/instagram/),
 [Facebook](/docs/sources/facebook/), [Google Takeout](/docs/sources/google/) with YouTube, Search, Maps, Chrome, Keep,
-Chat and Photos, [WhatsApp](/docs/sources/whatsapp/), [Telegram](/docs/sources/telegram/),
+Chat, Photos, Calendar and Contacts, [WhatsApp](/docs/sources/whatsapp/), [Telegram](/docs/sources/telegram/),
 [Snapchat](/docs/sources/snapchat/), [Discord](/docs/sources/discord/), [TikTok](/docs/sources/tiktok/),
 [Spotify](/docs/sources/spotify/), [LinkedIn](/docs/sources/linkedin/), [Mastodon](/docs/sources/mastodon/),
 [ChatGPT](/docs/sources/chatgpt/) and
@@ -261,12 +261,12 @@ ask for your data: several services send HTML unless you pick JSON, and Archivis
 Archivist fetches nothing. It has no connection to your accounts and no API keys; you request every export yourself and
 upload the file, again whenever you want newer data.
 
-Only the Facebook reader was written against a real export. The other 13 were written from the documented formats and
+Only the Facebook reader was written against a real export. The other 14 were written from the documented formats and
 tested with synthetic files, and the import form marks them as experimental. Expect gaps, and keep the ZIP until you
 have looked at the result.
 
-There is no mobile app, no second factor, no password reset by email, and no encryption of the stored data: the archive
-is as private as the disk and the server it is on. Read [Security and privacy](/docs/security/) before you put years of
+There is no mobile app, and no encryption of the stored data: the archive is as private as the disk and the server it is
+on. Read [Security and privacy](/docs/security/) before you put years of
 messages on a machine.
 
 Use something else if you want a photo library (Immich, PhotoPrism), an archive for Gmail

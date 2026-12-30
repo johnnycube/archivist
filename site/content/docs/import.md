@@ -9,7 +9,7 @@ You import a data export into Archivist by uploading its ZIP on the **Import** p
 in the background and turns every record into an event on your timeline. How to request the file from each service is
 described under [Sources](/docs/sources/).
 
-![The import page: a form with source, connection label and file chooser on the left, below it the supported sources, and on the right a table of finished imports with their event counts and the buttons Copy report, Reprocess and Delete](../images/import.webp)
+![The import page: a form with source, connection label and file chooser on the left, below it the supported sources, and on the right the connections with their event counts above a table of finished imports with their event counts and the buttons Copy report, Reprocess and Delete](../images/import.webp)
 
 ## Upload the file
 

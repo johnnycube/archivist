@@ -1,7 +1,7 @@
 /*
  * The site's palette and corners, light and dark. The shared stylesheets use the --poc-* names and nothing else, so a
  * change of colour happens here. shared/check.sh compares the accent with the --primary-* values and measures the
- * contrast of every text. Light is paper in a reading room, dark is the store room: the blues are those of the logo.
+ * contrast of every text. The blues are those of the logo.
  */
 :root {
   --poc-page: #fbfcfd; /* behind everything */
@@ -21,14 +21,6 @@
   --poc-focus: #1f55a8; /* the focus outline */
   --poc-radius: 0.25rem;
 
-  /* the boxes of the home page: grey-blue archive board, steel shelves, paper labels */
-  --av-board: #7f92a5;
-  --av-lid: #8fa1b3;
-  --av-board-edge: #64788c;
-  --av-shelf: #3c4c5c;
-  --av-paper: #ffffff;
-  --av-paper-ink: #15202c;
-  --av-hole: #2a3744;
 }
 .dark {
   --poc-page: #10161d;
@@ -44,12 +36,4 @@
   --poc-accent-strong: #aecdfd;
   --poc-on-accent: #0b1a30;
   --poc-focus: #86b4fb;
-
-  --av-board: #42566a;
-  --av-lid: #4d6378;
-  --av-board-edge: #2f3f4f;
-  --av-shelf: #6f8398;
-  --av-paper: #d7dfe6;
-  --av-paper-ink: #15202c;
-  --av-hole: #0c1218;
 }

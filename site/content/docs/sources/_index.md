@@ -33,7 +33,7 @@ the page says, the linked help article of the service is the better guide. The s
 
 ## How far to trust the importers
 
-Only the Facebook importer was developed against a real export. The other 13 were written from the documented formats and
+Only the Facebook importer was developed against a real export. The other 14 were written from the documented formats and
 from other open source readers of them, and tested with synthetic files. The import form marks them as experimental.
 
 In practice this means: compare a few months of the timeline with what you remember, and look at the files in the report
