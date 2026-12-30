@@ -140,6 +140,11 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   and add a suite to `adapters/porttest` that both run. There is no row-level
   security: every method touching user data takes a `userID` and must scope
   by it; the suites check that.
+- **OpenAPI**: `internal/adapters/rest/openapi.yaml` (3.1, hand-written, embedded, served at
+  `GET /api/openapi.yaml` without login) describes every route but itself. `openapi_test.go` fails when a
+  registered route (`Server.Routes()`) is missing from it or the other way round, when a `$ref`
+  dangles, an `operationId` is missing or repeated, or its `session` security disagrees with what
+  the server answers without a cookie. A new or changed endpoint is edited there too.
 - **REST**: never serialize a domain struct — map to a DTO in `rest/dto.go`
   (golden JSON in `rest/testdata/dto`; no `user_id`/`account_id` on the wire).
   Malformed query parameters are a 400, not ignored.

@@ -19,6 +19,7 @@ ignore ./frontend/node_modules
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
 //   - prometheus/client_golang  /metrics: HTTP, import and queue metrics, Go runtime, internal/adapters/metrics
+//   - go.yaml.in/yaml   reads internal/adapters/rest/openapi.yaml in the test that holds it to the routes, test only
 // Dependencies are NOT vendored: go.sum pins them and builds fetch through the
 // module proxy/cache. After changing this file run `go mod tidy` (`make tidy`).
 //
@@ -37,6 +38,7 @@ require (
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/wneessen/go-mail v0.8.2
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
@@ -70,7 +72,6 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/zeebo/xxh3 v1.1.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

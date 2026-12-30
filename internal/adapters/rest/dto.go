@@ -56,11 +56,19 @@ func toCoverageDTO(c *domain.Coverage) *coverageDTO {
 	if c == nil {
 		return nil
 	}
+	// Never null on the wire: no unread files is [], no events is {}.
+	perType, generic := c.PerType, c.GenericMembers
+	if perType == nil {
+		perType = map[string]int{}
+	}
+	if generic == nil {
+		generic = []string{}
+	}
 	return &coverageDTO{
 		Members: c.Members, Mapped: c.Mapped, Generic: c.Generic, Skipped: c.Skipped,
 		Events: c.Events, Duplicates: c.Duplicates, DedupeTruncated: c.DedupeTruncated,
 		New: c.New, Reimported: c.Reimported, MediaStored: c.MediaStored, Truncated: c.Truncated, Superseded: c.Superseded, Bytes: c.Bytes,
-		PerType: c.PerType, GenericMembers: c.GenericMembers,
+		PerType: perType, GenericMembers: generic,
 	}
 }
 

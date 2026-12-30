@@ -8,6 +8,9 @@ The HTTP API of Archivist is the one its web interface uses. It speaks JSON, and
 are no API tokens. You can use it to import exports from a script or to read events into another program. The API has no
 version of its own and may change between minor releases.
 
+Every server describes its API in the OpenAPI 3.1 format at `/api/openapi.yaml`: all requests, their parameters and the
+shapes of the answers, for a client generator or an API browser. The tables below are the short form for people.
+
 ## Log in, import, query
 
 ```sh
@@ -150,8 +153,11 @@ The first two take the same filters:
 | `GET /healthz` | `ok` while the process runs |
 | `GET /readyz` | `ready` if the database and the file store work, otherwise `503` |
 | `GET /metrics` | Prometheus metrics, see [Reverse proxy](/docs/production/#watch-it) |
+| `GET /api/openapi.yaml` | the description of this API (OpenAPI 3.1) |
 
 ## Errors and limits
+
+A path under `/api/` that does not exist, or one asked with a method it does not take, answers `404` as JSON.
 
 An error is `{"error": "<text>"}` with one of these codes:
 
