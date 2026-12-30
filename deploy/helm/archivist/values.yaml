@@ -27,11 +27,26 @@ publicURL: ""
 
 # Cookies for HTTPS only. Leave on unless you really serve plain HTTP.
 cookieSecure: true
-# How many proxies stand between the client and the pod (an ingress
-# controller is one). The server takes the client's address from
-# X-Forwarded-For that many hops back; too high a number lets a client
-# choose its own address, and with it its own rate limits.
-trustedProxies: 1
+# How many proxies stand between the client and the pod. The server takes
+# the client's address from X-Forwarded-For that many hops back; too high a
+# number lets a client choose its own address, and with it its own rate
+# limits and login throttle. Unset (null) = 1 with ingress.enabled (the
+# controller), otherwise 0. Set it yourself when more stands in front (a CDN,
+# a load balancer before the controller) or when something else than the
+# chart's Ingress forwards to the Service.
+trustedProxies: null
+
+# /metrics (Prometheus) is open to whoever reaches the pod unless a token
+# guards it - and the Ingress routes every path. With an Ingress, or a
+# Service that is not ClusterIP, the chart therefore wants a token:
+#   kubectl create secret generic archivist-metrics \
+#     --from-literal=METRICS_TOKEN="$(openssl rand -hex 24)"
+metrics:
+  existingSecret: ""
+  key: METRICS_TOKEN
+  # Publish /metrics without a token all the same (you block the path at the
+  # controller, or the numbers may be public).
+  allowOpen: false
 
 # Further settings as plain environment variables (see .env.example), e.g.
 #   env:
@@ -41,8 +56,9 @@ trustedProxies: 1
 env: {}
 
 # Secrets of yours whose keys become environment variables - for what must
-# not stand in a values file: SECRETS_KEY, METRICS_TOKEN, SMTP_PASSWORD,
-# BLOB_S3_SECRET_KEY, ARCHIVIST_OIDC_<ID>_CLIENT_SECRET.
+# not stand in a values file: SECRETS_KEY, SMTP_PASSWORD, BLOB_S3_SECRET_KEY,
+# ARCHIVIST_OIDC_<ID>_CLIENT_SECRET. The chart refuses those names in env.
+# A name the chart or env sets wins over the same name in such a Secret.
 envFromSecrets: []
 
 # /data: uploads while they are imported, and every stored archive and media

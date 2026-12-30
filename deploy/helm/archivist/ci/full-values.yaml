@@ -10,6 +10,8 @@ env:
   ALLOW_SIGNUP: "1"
   GOMEMLIMIT: 2GiB
 envFromSecrets: [archivist-secrets]
+metrics:
+  existingSecret: archivist-metrics
 persistence:
   existingClaim: my-claim
 ingress:

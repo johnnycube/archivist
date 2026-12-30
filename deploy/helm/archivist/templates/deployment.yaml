@@ -1,6 +1,14 @@
 {{- if not .Values.database.existingSecret -}}
 {{- fail "database.existingSecret is required: the name of a Secret with the PostgreSQL connection string under the key DATABASE_URL (see values.yaml)" -}}
 {{- end -}}
+{{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) (not .Values.metrics.allowOpen) -}}
+{{- fail "metrics.existingSecret is required with an Ingress or a Service that is not ClusterIP: /metrics would be open to everybody. Name a Secret with METRICS_TOKEN, or set metrics.allowOpen=true if you block the path yourself (see values.yaml)" -}}
+{{- end -}}
+{{- range $label := list "app.kubernetes.io/name" "app.kubernetes.io/instance" -}}
+{{- if hasKey $.Values.podLabels $label -}}
+{{- fail (printf "podLabels: %s is the chart's own (the Service selects the pod by it)" $label) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -59,7 +67,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.database.existingSecret | quote }}
                   key: {{ .Values.database.key | quote }}
-            {{- include "archivist.env" . | nindent 12 }}
+            {{- with .Values.metrics.existingSecret }}
+            - name: METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.metrics.key | quote }}
+            {{- end }}
+            {{- include "archivist.env" . | trim | nindent 12 }}
           {{- with .Values.envFromSecrets }}
           envFrom:
             {{- range . }}

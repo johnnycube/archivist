@@ -36,6 +36,20 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- default (include "archivist.fullname" .) .Values.persistence.existingClaim -}}
 {{- end -}}
 
+{{/* Proxies in front: what the values say, else one for the chart's Ingress. */}}
+{{- define "archivist.trustedProxies" -}}
+{{- if kindIs "invalid" .Values.trustedProxies -}}
+{{- ternary "1" "0" .Values.ingress.enabled -}}
+{{- else -}}
+{{- .Values.trustedProxies | toString -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Whether something outside the cluster reaches the pod through the chart. */}}
+{{- define "archivist.published" -}}
+{{- if or .Values.ingress.enabled (ne .Values.service.type "ClusterIP") -}}true{{- end -}}
+{{- end -}}
+
 {{/*
 The plain settings: what the chart sets, then .Values.env over it. The
 address and the data directory are the chart's own (the probes, the Service
@@ -48,7 +62,12 @@ Secret only.
 {{- fail (printf "env.%s: the chart sets this itself (DATABASE_URL comes from database.existingSecret)" $fixed) -}}
 {{- end -}}
 {{- end -}}
-{{- $env := dict "MIGRATE" (ternary "1" "0" .Values.database.migrate) "COOKIE_SECURE" (ternary "1" "0" .Values.cookieSecure) "TRUSTED_PROXIES" (toString .Values.trustedProxies) "GOMEMLIMIT" .Values.goMemLimit -}}
+{{- range $name := keys .Values.env -}}
+{{- if or (eq $name "METRICS_TOKEN") (regexMatch "(SECRET|PASSWORD|TOKEN)|^SECRETS_KEY" $name) -}}
+{{- fail (printf "env.%s: a secret does not belong in the values - put it into a Secret and name that under envFromSecrets (METRICS_TOKEN: metrics.existingSecret)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- $env := dict "MIGRATE" (ternary "1" "0" .Values.database.migrate) "COOKIE_SECURE" (ternary "1" "0" .Values.cookieSecure) "TRUSTED_PROXIES" (include "archivist.trustedProxies" .) "GOMEMLIMIT" .Values.goMemLimit -}}
 {{- if .Values.publicURL -}}
 {{- $_ := set $env "PUBLIC_URL" .Values.publicURL -}}
 {{- end -}}

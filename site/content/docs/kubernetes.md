@@ -12,12 +12,14 @@ You need Helm (the chart is checked with Helm 4.3) and a checkout of the reposit
 
 ## Install
 
-1. Put the database's connection string into a Secret:
+1. Put the database's connection string into a Secret, and a token for the metrics into another:
 
    ```bash
    kubectl create namespace archivist
    kubectl -n archivist create secret generic archivist-db \
      --from-literal=DATABASE_URL='postgres://archivist:PASSWORD@HOST:5432/archivist?sslmode=require'
+   kubectl -n archivist create secret generic archivist-metrics \
+     --from-literal=METRICS_TOKEN="$(openssl rand -hex 24)"
    ```
 
 2. Write your settings into a file, `values.yaml`:
@@ -26,6 +28,8 @@ You need Helm (the chart is checked with Helm 4.3) and a checkout of the reposit
    database:
      existingSecret: archivist-db
    publicURL: https://archive.example.org
+   metrics:
+     existingSecret: archivist-metrics
    ingress:
      enabled: true
      className: nginx
@@ -41,7 +45,7 @@ You need Helm (the chart is checked with Helm 4.3) and a checkout of the reposit
 3. Install the chart and create the first account (signup is closed by default):
 
    ```bash
-   helm -n archivist install archivist deploy/helm/archivist -f values.yaml
+   helm -n archivist install archivist deploy/helm/archivist -f values.yaml --wait
    kubectl -n archivist exec deploy/archivist -- /app/archivist admin create-user -email you@example.org
    ```
 
@@ -55,9 +59,10 @@ The file `deploy/helm/archivist/values.yaml` describes every value. The importan
 |---|---|
 | `database.existingSecret` | Required. The Secret with `DATABASE_URL`. |
 | `publicURL` | The address people open. Passkeys, logins through a provider and password reset mails need it. |
-| `trustedProxies` | How many proxies stand in front of the pod. `1` fits one ingress controller. See [Reverse proxy](/docs/production/#tell-the-server-about-the-proxy). |
+| `metrics.existingSecret` | The Secret with `METRICS_TOKEN`. Required with an Ingress: `/metrics` answers everybody without a token, and the Ingress routes every path. `metrics.allowOpen: true` says you block the path yourself. |
+| `trustedProxies` | How many proxies stand in front of the pod. Unset, it is `1` with the chart's Ingress and `0` without. Set it when more stands in front, or when another proxy than the chart's Ingress forwards to the Service. Too high a number lets a client choose its own address and so its own rate limits. See [Reverse proxy](/docs/production/#tell-the-server-about-the-proxy). |
 | `env` | Any other setting of [Configuration](/docs/configuration/) as a plain variable, for example `ALLOW_SIGNUP: "1"`. |
-| `envFromSecrets` | Names of Secrets whose keys become variables. Use them for `SECRETS_KEY`, `METRICS_TOKEN`, `SMTP_PASSWORD`, `BLOB_S3_SECRET_KEY` and the client secrets of login providers. |
+| `envFromSecrets` | Names of Secrets whose keys become variables. Use them for `SECRETS_KEY`, `SMTP_PASSWORD`, `BLOB_S3_SECRET_KEY` and the client secrets of login providers; `env` refuses such names. A name that the chart or `env` sets wins over the same name in such a Secret. |
 | `persistence.size` | The size of the data volume. It holds every uploaded export and its media, unless you configure an [S3 store](/docs/storage/) through `env`. |
 | `image.tag`, `image.digest` | Another release than the chart's own, or an image pinned by digest. |
 
@@ -73,10 +78,13 @@ the annotations for ingress-nginx.
   gets no token for the Kubernetes API.
 - **Probes.** `/healthz` says the process runs, `/readyz` that the database and the file store answer.
 - **A volume that stays.** `helm uninstall` keeps the data volume (`persistence.keepOnUninstall`). Delete the claim
-  yourself if you want the data gone.
+  yourself if you want the data gone. A later install finds the volume again only under the same release name in the
+  same namespace; under another name it starts with an empty volume while the database still lists the old files. Name
+  the old claim in `persistence.existingClaim` then.
 
-The chart creates no NetworkPolicy and no ServiceMonitor. For metrics, set `METRICS_TOKEN` through a Secret and scrape
-`/metrics` on the Service's port, see [Reverse proxy](/docs/production/#watch-it).
+The chart creates no NetworkPolicy and no ServiceMonitor. Every pod in the cluster can reach the Service directly; if
+others share your cluster, admit only the ingress controller with a NetworkPolicy. Scrape `/metrics` on the Service's
+port with the token, see [Reverse proxy](/docs/production/#watch-it).
 
 ## Update
 

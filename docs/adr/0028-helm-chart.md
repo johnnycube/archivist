@@ -9,7 +9,7 @@ Archivist shipped as an image with a Compose file. People who run a
 Kubernetes cluster had to write the manifests themselves, and the details
 that matter are easy to miss: the server must not be scaled (uploads are
 staged on its volume, rate limits and the upload gate live in its memory),
-its drain on shutdown takes up to 45 s, and it needs nothing from the
+its drain on shutdown takes up to 50 s, and it needs nothing from the
 Kubernetes API.
 
 ## Decision
@@ -25,10 +25,21 @@ Kubernetes API.
   database well (backups, upgrades between major versions) is what an
   operator or a managed service is for.
 - **Secrets by reference only.** The chart takes names of Secrets
-  (`database.existingSecret`, `envFromSecrets`), never secret values, so
-  none end up in a values file or in the release's stored manifest.
+  (`database.existingSecret`, `metrics.existingSecret`, `envFromSecrets`),
+  and `env` refuses names that look like one (`*SECRET*`, `*PASSWORD*`,
+  `*TOKEN*`, `SECRETS_KEY*`), so none end up in a values file or in the
+  release's stored manifest by accident.
+- **`TRUSTED_PROXIES` follows the Ingress.** Unset, it is 1 with the
+  chart's Ingress and 0 without: a pod reached directly must not believe
+  `X-Forwarded-For`, or a client picks its own address and with it its own
+  rate limits. Compose defaults to 0 for the same reason.
+- **No open `/metrics` by accident.** The Ingress routes every path and
+  the server answers `/metrics` without a token unless one is set. With an
+  Ingress or a Service that is not `ClusterIP`, rendering fails without
+  `metrics.existingSecret`, unless `metrics.allowOpen` says the operator
+  blocks the path elsewhere.
 - **Plain settings pass through** `env`; the chart sets only what it has an
-  opinion on (`COOKIE_SECURE=1`, `TRUSTED_PROXIES=1`, `MIGRATE=1`,
+  opinion on (`COOKIE_SECURE=1`, `TRUSTED_PROXIES`, `MIGRATE=1`,
   `GOMEMLIMIT`) and refuses the three it relies on (`ADDR`, `DATA_DIR`,
   `DATABASE_URL`).
 - **Confined as in Compose**: uid 10001, read-only root, no capabilities,
@@ -47,6 +58,9 @@ Kubernetes API.
 - The chart is installed from a checkout; it is not published to a chart
   repository or as an OCI artifact yet. That needs a step in the release
   workflow.
+- Inside the cluster every pod reaches the Service directly; with
+  `trustedProxies` above 0 such a pod chooses its own client address. A
+  NetworkPolicy that admits only the ingress controller closes that.
 - No NetworkPolicy, ServiceMonitor or PodDisruptionBudget: each depends on
   the cluster (CNI, the Prometheus operator), and a disruption budget for
   one replica only blocks node drains.
