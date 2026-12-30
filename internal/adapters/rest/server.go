@@ -629,7 +629,7 @@ func (s *Server) handleImportDelete(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, app.ErrNotFound):
 		httpError(w, http.StatusNotFound, "job not found")
 	case errors.Is(err, app.ErrJobBusy):
-		httpError(w, http.StatusConflict, "import is running; try again when it finishes")
+		httpError(w, http.StatusConflict, "import is running, or has just run; try again when it has finished")
 	case err != nil:
 		s.serverError(w, r, err)
 	default:

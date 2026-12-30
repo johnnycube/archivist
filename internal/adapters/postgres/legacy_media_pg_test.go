@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +141,257 @@ func TestRecordBlobsWithPathsThatAreNoUTF8(t *testing.T) {
 		path := app.LedgerPath("whatsapp", name)
 		if _, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{{Path: path, Key: "s/sha256/9", Bytes: 9}}); err != nil {
 			t.Errorf("a path of %d bytes (name of %d): %v", len(path), len(name), err)
+		}
+	}
+}
+
+// Both lock the user, the import and its ledger; in different orders one of them
+// would be ended as a deadlock.
+func TestAnImportAndItsUserDeletedAtOnce(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	jobs, users := postgres.NewJobs(db), postgres.NewUsers(db)
+	media := make([]app.JobBlob, 3000)
+	for i := range media {
+		n := strconv.Itoa(i)
+		media[i] = app.JobBlob{Path: "s/" + n, Key: "s/sha256/" + n, Bytes: 1}
+	}
+	for round := range 8 {
+		u := env.NewUser(t)
+		id := env.NewJob(t, u)
+		if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+			t.Fatal(err)
+		}
+		job, _, err := jobs.Get(ctx, u, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var jobErr, userErr error
+		wg.Go(func() { _, _, jobErr = jobs.Delete(ctx, u, id, job.UpdatedAt) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * 3 * time.Millisecond) // into the other's transaction
+			userErr = users.Delete(ctx, u)
+		})
+		wg.Wait()
+		if jobErr != nil || userErr != nil {
+			t.Fatalf("round %d: deleting the import: %v, the user: %v", round, jobErr, userErr)
+		}
+	}
+}
+
+// The same for its events, which are not stored in the order they are locked in.
+func TestTheEventsOfAnImportAndItsUserDeletedAtOnce(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	events, users := postgres.NewEvents(db), postgres.NewUsers(db)
+	batches := make([][]domain.Event, 12)
+	for i := range 6000 {
+		b := len(batches) - 1 - i/500
+		batches[b] = append(batches[b], domain.Event{SourceID: "reddit", ExternalID: "post:" + strconv.Itoa(10_000+i), Type: "reddit.post", Category: domain.CategoryContent})
+	}
+	for round := range 8 {
+		u := env.NewUser(t)
+		account, job := env.NewAccount(t, u, "reddit"), env.NewJob(t, u)
+		for _, batch := range batches {
+			if _, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: job}, batch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		var eventsErr, userErr error
+		wg.Go(func() { _, eventsErr = events.DeleteByImport(ctx, u, job) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * 3 * time.Millisecond) // into the other's transaction
+			userErr = users.Delete(ctx, u)
+		})
+		wg.Wait()
+		if eventsErr != nil || userErr != nil {
+			t.Fatalf("round %d: deleting the events: %v, the user: %v", round, eventsErr, userErr)
+		}
+	}
+}
+
+// Two exports of one account hold the same events, in different orders.
+func TestAnImportDeletedWhileAnotherWritesItsEvents(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	events := postgres.NewEvents(db)
+	u := env.NewUser(t)
+	account := env.NewAccount(t, u, "reddit")
+	batch := make([]domain.Event, 500)
+	for i := range batch {
+		batch[i] = domain.Event{SourceID: "reddit", ExternalID: "post:" + strconv.Itoa(1000+i), Type: "reddit.post", Category: domain.CategoryContent}
+	}
+	reversed := slices.Clone(batch)
+	slices.Reverse(reversed)
+	for round := range 20 {
+		a, b := env.NewJob(t, u), env.NewJob(t, u)
+		// The last ones first, so that they are not stored in the order of their ids.
+		for _, part := range [][]domain.Event{batch[250:], batch[:250]} {
+			if _, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: a}, part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		var saveErr, deleteErr error
+		wg.Go(func() { _, saveErr = events.SaveBatch(ctx, u, account, app.ImportRun{JobID: b}, reversed) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * time.Millisecond)
+			_, deleteErr = events.DeleteByImport(ctx, u, a)
+		})
+		wg.Wait()
+		if saveErr != nil || deleteErr != nil {
+			t.Fatalf("round %d: saving: %v, deleting: %v", round, saveErr, deleteErr)
+		}
+		if n, err := events.DeleteByImport(ctx, u, b); err != nil || n != len(batch) {
+			t.Fatalf("round %d: the second import has %d events, %v; want %d", round, n, err, len(batch))
+		}
+	}
+}
+
+// An import that is being deleted is run: it adds an event, and then writes it
+// again together with one that the deletion has locked.
+func TestAnImportDeletedWhileItRuns(t *testing.T) {
+	db := emptyDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	env := envOf(db)
+	events := postgres.NewEvents(db)
+	u := env.NewUser(t)
+	account, job := env.NewAccount(t, u, "reddit"), env.NewJob(t, u)
+	save := func(run string, ids ...string) error {
+		var batch []domain.Event
+		for _, id := range ids {
+			batch = append(batch, domain.Event{SourceID: "reddit", ExternalID: id, Type: "reddit.post", Category: domain.CategoryContent})
+		}
+		_, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: job, RunID: run}, batch)
+		return err
+	}
+	// waiting returns once so many statements wait for a lock.
+	waiting := func(want int) {
+		t.Helper()
+		for n := 0; n < want; time.Sleep(5 * time.Millisecond) {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := save("1", "b"); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.ExecContext(ctx, `SELECT 1 FROM events WHERE user_id=$1 FOR UPDATE`, u); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var deleted int
+	var deleteErr, saveErr error
+	wg.Go(func() { deleted, deleteErr = events.DeleteByImport(ctx, u, job) })
+	waiting(1) // for b
+	if err := save("2", "a"); err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() { saveErr = save("2", "a", "b") })
+	waiting(2) // for b too, with a locked
+	if err := hold.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if deleteErr != nil || saveErr != nil || deleted != 1 {
+		t.Fatalf("deleting: %d, %v; saving: %v; want b deleted and no error", deleted, deleteErr, saveErr)
+	}
+	if n, err := events.DeleteByImport(ctx, u, job); err != nil || n != 2 {
+		t.Errorf("the run left %d events, %v; want a and b", n, err)
+	}
+}
+
+// The deletion of a large import holds the user's ledgers for a moment only,
+// also when the database knows nothing yet of the size of the import.
+func TestALargeImportIsDeletedQuickly(t *testing.T) {
+	for name, key := range map[string]func(i int) string{
+		"many files":                func(i int) string { return "s/sha256/" + strconv.Itoa(i) },
+		"one file under many names": func(int) string { return "s/sha256/same" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := emptyDB(t)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			env := envOf(db)
+			jobs := postgres.NewJobs(db)
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`ALTER TABLE import_job_blobs SET (autovacuum_enabled=false)`)
+			defer exec(`ALTER TABLE import_job_blobs RESET (autovacuum_enabled)`)
+			other := env.NewUser(t)
+			if _, err := jobs.RecordBlobs(ctx, other, env.NewJob(t, other), []app.JobBlob{{Path: "s/x", Key: "s/sha256/x", Bytes: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			exec(`ANALYZE import_job_blobs`)
+
+			u := env.NewUser(t)
+			id := env.NewJob(t, u)
+			media := make([]app.JobBlob, 40_000)
+			keys := map[string]bool{}
+			for i := range media {
+				media[i] = app.JobBlob{Path: "s/" + strconv.Itoa(i), Key: key(i), Bytes: 1}
+				keys[media[i].Key] = true
+			}
+			if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+				t.Fatal(err)
+			}
+			job, _, err := jobs.Get(ctx, u, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quick, cancel := context.WithTimeout(ctx, 5*time.Second) // it takes some 100 ms
+			defer cancel()
+			outcome, left, err := jobs.Delete(quick, u, id, job.UpdatedAt)
+			if want := min(len(keys), 10_000); err != nil || outcome != app.JobHasMedia || len(left) != want {
+				t.Fatalf("Delete = %v with %d keys, %v; want %d", outcome, len(left), err, want)
+			}
+		})
+	}
+}
+
+// More files than one step takes.
+func TestAnImportWithManyFilesIsDeletedInSteps(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	jobs := postgres.NewJobs(db)
+	u := env.NewUser(t)
+	id := env.NewJob(t, u)
+	media := make([]app.JobBlob, 10_001)
+	for i := range media {
+		n := strconv.Itoa(i)
+		media[i] = app.JobBlob{Path: "s/" + n, Key: "s/sha256/" + n, Bytes: 1}
+	}
+	if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := jobs.Get(ctx, u, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{10_000, 1, 0} {
+		outcome, left, err := jobs.Delete(ctx, u, id, job.UpdatedAt)
+		if err != nil || len(left) != want || (outcome == app.JobDeleted) != (want == 0) {
+			t.Fatalf("Delete = %v with %d keys, %v; want %d", outcome, len(left), err, want)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, id, left); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

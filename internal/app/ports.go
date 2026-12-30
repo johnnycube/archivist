@@ -642,10 +642,14 @@ type JobDeletion int
 const (
 	// JobNotFound: the user has no such job.
 	JobNotFound JobDeletion = iota
-	// JobBusy: the job is running and was left untouched.
+	// JobBusy says that the job is running, or was changed meanwhile, and was left
+	// untouched.
 	JobBusy
 	// JobDeleted: the job is gone.
 	JobDeleted
+	// JobHasMedia says that the job alone refers to blobs that are to be deleted
+	// first; it is still there.
+	JobHasMedia
 )
 
 // JobUsage is what a user's import jobs currently consume (quota input).
@@ -727,10 +731,18 @@ type Jobs interface {
 	// Recover's maxAttempts. ok is false when the user has no such job; a
 	// queued or running job yields ErrJobBusy.
 	Requeue(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
-	// Delete removes the job unless it is running. The status check and the
-	// removal are one atomic step, so a job a worker claimed a moment ago is
-	// never deleted from under it.
-	Delete(ctx context.Context, userID, id string) (JobDeletion, error)
+	// Delete removes the user's job, or says what keeps it. JobBusy: it is
+	// running, or was changed since seen, its UpdatedAt when the caller began
+	// to delete what belongs to it (a run in between stored some of it again).
+	// JobHasMedia: its ledger has blobs no other job of the user refers to.
+	// left are their keys, sorted, the first of them when there are many; the job has them under their UndeletedPath
+	// only from now on, for the caller to delete the blobs, ForgetBlobs and
+	// call Delete again. What another job has as undeleted is no reference: it
+	// is being deleted there.
+	//
+	// All of it is one atomic step, for a user also with RecordBlobs and
+	// ForgetBlobs: of two jobs that share a blob and are deleted at once the second learns of it.
+	Delete(ctx context.Context, userID, id string, seen time.Time) (outcome JobDeletion, left []string, err error)
 	// RequestCancel cancels the user's job, atomically with the status check:
 	// a queued job becomes an error job with domain.JobCancelledMessage at
 	// once; a running one gets CancelRequested, which its worker acts on. ok
@@ -744,16 +756,14 @@ type Jobs interface {
 	// last one counts. A job that is not the user's records nothing. Ledger
 	// entries go with the job row. orphaned are the blobs to delete: the keys
 	// (each once, with its size; no Path) the replaced entries had that no
-	// ledger entry of the user refers to any more. The same step gives each an
+	// ledger entry of the user refers to any more (one under an UndeletedPath
+	// does not). The same step gives each an
 	// entry under its UndeletedPath, so none is lost sight of when the answer
 	// or the deletion fails; ForgetBlobs removes it. Never nil.
 	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []JobBlob, err error)
 	// ForgetBlobs removes the entries the user's job has under the
 	// UndeletedPath of the keys: their blobs are deleted. It touches no other.
 	ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error
-	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
-	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
-	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)
 	// MediaKey resolves a file to the key its blob lies under. paths are the
 	// names it may be recorded by (its LedgerPath; its path as it is, by an
 	// earlier version), the preferred one first. It is looked for by all of

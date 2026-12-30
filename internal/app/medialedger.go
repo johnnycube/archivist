@@ -35,15 +35,18 @@ func LedgerPath(source, member string) string {
 // UndeletedPath is the ledger path of a blob no member of an archive refers to
 // (any more), and that may still be stored. Where a LedgerPath has its source
 // it has a word that is none, so no file has it.
-func UndeletedPath(key string) string { return LedgerPath("undeleted", key) }
+func UndeletedPath(key string) string { return LedgerPath(undeletedSource, key) }
+
+const undeletedSource = "undeleted"
+
+// UndeletedPrefix is what every UndeletedPath begins with, and no other path.
+const UndeletedPrefix = undeletedSource + "/"
 
 // mediaLedger records what a run stores (Jobs.RecordBlobs) — what the storage
 // quota counts and DeleteJob cleans up after — in batches as the run goes, and
 // deletes the blobs that entries replaced in it leave unreferenced. A batch is
 // lost only when the server crashes, or the database is still down when the run
-// has ended (settle); reprocessing the import records it then. Not covered:
-// another import of the user that has the same file and is deleted at the same
-// time (DeleteJob).
+// has ended (settle); reprocessing the import records it then.
 type mediaLedger struct {
 	jobs    Jobs
 	blobs   Blobs

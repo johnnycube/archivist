@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -335,6 +336,7 @@ func TestSignupLoginUseCase(t *testing.T) {
 // memBlobs is a write-once in-memory app.Blobs for tests. failDelete makes
 // Delete and DeleteUser fail, to exercise partial failures.
 type memBlobs struct {
+	mu         sync.Mutex // of Delete: two imports may be deleted at once
 	m          map[string][]byte
 	failDelete error
 }
@@ -363,6 +365,8 @@ func (b *memBlobs) Open(_ context.Context, userID, key string) (io.ReadCloser, e
 }
 
 func (b *memBlobs) Delete(_ context.Context, userID, key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.failDelete != nil {
 		return b.failDelete
 	}

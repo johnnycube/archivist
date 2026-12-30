@@ -208,20 +208,27 @@ func (s ImportService) ReprocessJob(ctx context.Context, userID, id string) (dom
 //
 //  1. Events the import owns.
 //  2. Preserved archive parts and staged uploads.
-//  3. The job row, atomically guarded against a running job.
+//  3. Media no other import of the user has, and with none left the job row:
+//     one step of the store, repeated until nothing is left (Jobs.Delete).
 //
 // The job row is the only handle to the rest: the archive keys derive from its
-// id, the staging refs live on it, and events point at it (the store nulls
-// that pointer when the row goes, after which they could never be attributed
-// to an import again). Removing it first and then failing on the blob store
-// would leave an archive — private data — that no user action can reach. With
-// the row last, every partial failure leaves the import listed; steps 1 and 2
-// are idempotent, so deleting again finishes the job.
+// id, the staging refs and the ledger of its media live on it, and events point
+// at it (the store nulls that pointer when the row goes, after which they could
+// never be attributed to an import again). Removing it first and then failing on
+// the blob store would leave an archive — private data — that no user action can
+// reach. With the row last, every partial failure leaves the import listed; the
+// other steps are idempotent, so deleting again finishes the job.
 //
-// A queued job can still be claimed by a worker between the check below and
-// step 3. Step 3 then reports the job busy and nothing is orphaned: the worker
-// may re-create the archive or events, but the row is still there, and
-// deleting once more after the run removes them.
+// A queued job can still be claimed by a worker meanwhile, which may store the
+// archive, media and events again. Step 3 then reports the job busy, also when
+// that run has ended: the row is still there, and deleting once more removes
+// them.
+//
+// Two gaps are left. ANOTHER import can lose a file that it found in place or
+// stored afresh, if a deletion takes the file before the import has recorded
+// it, or two deletions of the same import run at once; reprocessing that import
+// stores it again. And a file can stay behind that a run of THIS import stores
+// during the deletion without getting an answer from the store.
 func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (deleted int, err error) {
 	job, err := s.GetJob(ctx, userID, id)
 	if err != nil {
@@ -232,20 +239,6 @@ func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (delete
 	}
 	if deleted, err = s.Events.DeleteByImport(ctx, userID, id); err != nil {
 		return 0, err
-	}
-	// Media this import stored that no other import of the user did. (A run of
-	// another import that started meanwhile and found such a blob already in
-	// place would lose it; reprocessing that import stores it again.)
-	if s.Blobs != nil {
-		keys, err := s.Jobs.ExclusiveBlobs(ctx, userID, id)
-		if err != nil {
-			return deleted, err
-		}
-		for _, key := range keys {
-			if err := s.Blobs.Delete(ctx, userID, key); err != nil {
-				return deleted, fmt.Errorf("delete media: %w", err)
-			}
-		}
 	}
 	for i, ref := range job.ZipPaths {
 		if s.Blobs != nil {
@@ -259,16 +252,33 @@ func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (delete
 			}
 		}
 	}
-	switch outcome, err := s.Jobs.Delete(ctx, userID, id); {
-	case err != nil:
-		return deleted, err
-	case outcome == JobBusy:
-		return deleted, ErrJobBusy
-	default:
-		// JobNotFound here means a concurrent delete won; the import is gone
-		// either way.
-		return deleted, nil
+	for {
+		outcome, left, err := s.Jobs.Delete(ctx, userID, id, job.UpdatedAt)
+		switch {
+		case err != nil:
+			return deleted, err
+		case outcome == JobBusy:
+			return deleted, ErrJobBusy
+		case outcome != JobHasMedia:
+			// JobNotFound here means a concurrent delete won; the import is
+			// gone either way.
+			return deleted, nil
+		}
+		if err := s.deleteMedia(ctx, job, left); err != nil {
+			return deleted, err
+		}
 	}
+}
+
+func (s ImportService) deleteMedia(ctx context.Context, job domain.ImportJob, keys []string) error {
+	if s.Blobs != nil {
+		for _, key := range keys {
+			if err := s.Blobs.Delete(ctx, job.UserID, key); err != nil {
+				return fmt.Errorf("delete media: %w", err)
+			}
+		}
+	}
+	return s.Jobs.ForgetBlobs(ctx, job.UserID, job.ID, keys)
 }
 
 // GetJob returns one job of the user, or ErrNotFound.

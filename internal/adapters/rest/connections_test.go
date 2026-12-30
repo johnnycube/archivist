@@ -219,7 +219,7 @@ func TestRenameConnection(t *testing.T) {
 	if code, body := rename(private.ID, `{"label":"later"}`, c); code != http.StatusConflict || !strings.Contains(body, "queued or running") || strings.Contains(body, "code") {
 		t.Errorf("rename during an import = %d %s; want 409 without a code", code, body)
 	}
-	if _, err := store.Jobs.Delete(t.Context(), waiting.UserID, waiting.ID); err != nil {
+	if _, _, err := store.Jobs.Delete(t.Context(), waiting.UserID, waiting.ID, waiting.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 
