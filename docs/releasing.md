@@ -20,6 +20,8 @@ major version is 0, a minor release may break things, and the
    ```bash
    git cliff --unreleased --tag v0.2.0 --prepend CHANGELOG.md   # the new section, from the commits
    # frontend/package.json "version": "0.2.0", then: make web
+   # deploy/helm/archivist/Chart.yaml appVersion: "0.2.0" (make lint fails otherwise),
+   #   and its version if the chart changed since the last release
    git commit -am "chore(release): v0.2.0"
    ```
    Read the generated changelog: every `BREAKING` entry needs a line in

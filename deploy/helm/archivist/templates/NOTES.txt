@@ -1,0 +1,38 @@
+Archivist ({{ include "archivist.image" . }}) is starting as {{ include "archivist.fullname" . }} in {{ .Release.Namespace }}.
+
+Signup is closed unless you opened it. Once the pod is ready
+(kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "archivist.fullname" . }}), create the first account:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "archivist.fullname" . }} -- /app/archivist admin create-user -email you@example.org
+{{ if .Values.ingress.enabled }}
+Then open {{ if .Values.publicURL }}{{ .Values.publicURL }}{{ else if hasPrefix "*." .Values.ingress.host }}one of the hosts under {{ .Values.ingress.host }}{{ else }}https://{{ .Values.ingress.host }}{{ end }}
+{{- else }}
+No ingress was asked for. To look at it from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "archivist.fullname" . }} 8080:{{ .Values.service.port }}
+
+Over that plain-HTTP forward a login needs cookieSecure=false; behind HTTPS leave it on.
+{{- end }}
+{{- if and (ne .Values.service.type "ClusterIP") (ne (include "archivist.trustedProxies" .) "0") }}
+
+WARNING: the Service is of type {{ .Values.service.type }} and trustedProxies is {{ include "archivist.trustedProxies" . }}. A client that reaches
+the Service without passing that many proxies chooses its own address, and with it its own rate limits.
+{{- end }}
+{{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) }}
+
+WARNING: metrics.allowOpen is set and metrics.existingSecret is not: unless METRICS_TOKEN reaches the pod
+another way, /metrics answers without a token. Block the path where you publish the Service.
+{{- end }}
+{{- if and (not (include "archivist.published" .)) (not .Values.metrics.existingSecret) }}
+
+/metrics answers without a token (metrics.existingSecret is not set). If an Ingress or a route of your own
+forwards to this Service, block that path there or set the token.
+{{- end }}
+{{- if not .Values.publicURL }}
+
+publicURL is not set: passkeys, OpenID Connect logins and password reset mails stay off.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+persistence.enabled is false: uploads and stored files are LOST when the pod restarts.
+{{- end }}
