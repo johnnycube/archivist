@@ -274,9 +274,9 @@ WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, 
 	return rows.Err()
 }
 
-// MediaKey looks the path up in the job's ledger, then in the user's most
-// recent job that recorded it.
-func (j *Jobs) MediaKey(ctx context.Context, userID, jobID, path string) (string, bool, error) {
+// MediaKey looks the paths up in the job's ledger, then in the user's most
+// recent job that recorded one.
+func (j *Jobs) MediaKey(ctx context.Context, userID, jobID string, paths ...string) (string, bool, error) {
 	if !isUUID(userID) {
 		return "", false, nil
 	}
@@ -286,9 +286,9 @@ func (j *Jobs) MediaKey(ctx context.Context, userID, jobID, path string) (string
 	var key string
 	err := j.db.QueryRowContext(ctx, `
 SELECT b.key FROM import_job_blobs b JOIN import_jobs j ON j.id = b.job_id
-WHERE b.user_id=$1 AND b.path=$3
-ORDER BY (b.job_id::text = $2) DESC, j.created_at DESC, j.id DESC
-LIMIT 1`, userID, jobID, path).Scan(&key)
+WHERE b.user_id=$1 AND b.path = ANY($3::text[])
+ORDER BY (b.job_id::text = $2) DESC, j.created_at DESC, j.id DESC, array_position($3::text[], b.path)
+LIMIT 1`, userID, jobID, pq.Array(paths)).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

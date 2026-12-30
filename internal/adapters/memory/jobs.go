@@ -281,13 +281,13 @@ func (j *Jobs) ExclusiveBlobs(_ context.Context, userID, jobID string) ([]string
 	return keys, nil
 }
 
-// MediaKey looks the path up in the job's ledger, then in the user's most
-// recent job that recorded it.
-func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, bool, error) {
+// MediaKey looks the paths up in the job's ledger, then in the user's most
+// recent job that recorded one.
+func (j *Jobs) MediaKey(_ context.Context, userID, jobID string, paths ...string) (string, bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if job, ok := j.m[jobID]; ok && job.UserID == userID {
-		if e, ok := j.blobs[jobID][path]; ok {
+		if e, ok := firstEntry(j.blobs[jobID], paths); ok {
 			return e.key, true, nil
 		}
 	}
@@ -295,7 +295,7 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 	key, found := "", false
 	for id, ledger := range j.blobs {
 		job := j.m[id]
-		e, ok := ledger[path]
+		e, ok := firstEntry(ledger, paths)
 		if !ok || job.UserID != userID {
 			continue
 		}
@@ -304,6 +304,15 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 		}
 	}
 	return key, found, nil
+}
+
+func firstEntry(ledger map[string]ledgerEntry, paths []string) (ledgerEntry, bool) {
+	for _, p := range paths {
+		if e, ok := ledger[p]; ok {
+			return e, true
+		}
+	}
+	return ledgerEntry{}, false
 }
 
 func (j *Jobs) Claim(_ context.Context) (domain.ImportJob, bool, error) {

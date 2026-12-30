@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/domain"
@@ -70,10 +71,26 @@ func (l *mediaLedger) record(ctx context.Context) error {
 		return serverFault{err}
 	}
 	l.pending = l.pending[:0]
-	for _, b := range orphaned {
-		// Not stopped by a cancellation either: the ledger has let go of it.
-		if err := l.blobs.Delete(context.WithoutCancel(ctx), l.job.UserID, b.Key); err != nil {
-			l.pending = append(l.pending, JobBlob{Path: LedgerPath(undeletedSource, b.Key), Key: b.Key, Bytes: b.Bytes})
+	l.pending = append(l.pending, l.remove(ctx, orphaned)...)
+	return nil
+}
+
+// orphanTimeout bounds the deletions after one record: a store that hangs or
+// retries must hold up neither the run's budget and its cancellation nor the
+// imports that wait for the worker.
+const orphanTimeout = 15 * time.Second
+
+// remove deletes the blobs until one cannot be, and returns the entries for
+// that one and the rest.
+func (l *mediaLedger) remove(ctx context.Context, orphaned []JobBlob) (kept []JobBlob) {
+	ctx, cancel := context.WithTimeout(ctx, orphanTimeout)
+	defer cancel()
+	for i, b := range orphaned {
+		if err := l.blobs.Delete(ctx, l.job.UserID, b.Key); err != nil {
+			for _, b := range orphaned[i:] {
+				kept = append(kept, JobBlob{Path: LedgerPath(undeletedSource, b.Key), Key: b.Key, Bytes: b.Bytes})
+			}
+			return kept
 		}
 	}
 	return nil

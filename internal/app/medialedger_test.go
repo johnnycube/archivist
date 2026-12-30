@@ -203,14 +203,14 @@ func (e cancelAfterMedia) Import(_ context.Context, _ string, in app.ArchiveInpu
 	return nil, context.Canceled
 }
 
-// ctxBlobs refuses to delete for a cancelled run, as the stores do.
-type ctxBlobs struct{ *memBlobs }
+// ctxJobs refuses to record for a cancelled run, as the database does.
+type ctxJobs struct{ app.Jobs }
 
-func (b ctxBlobs) Delete(ctx context.Context, userID, key string) error {
+func (j ctxJobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	return b.memBlobs.Delete(ctx, userID, key)
+	return j.Jobs.RecordBlobs(ctx, userID, jobID, blobs)
 }
 
 func TestMediaOfACancelledRunIsRecorded(t *testing.T) {
@@ -218,13 +218,45 @@ func TestMediaOfACancelledRunIsRecorded(t *testing.T) {
 	defer cancel()
 	blobs := newMemBlobs()
 	a := newImportApp(t, blobs)
-	a.Worker.Blobs, a.Worker.Engine = ctxBlobs{blobs}, cancelAfterMedia{cancel}
+	a.Worker.Jobs, a.Worker.Engine = ctxJobs{a.Worker.Jobs}, cancelAfterMedia{cancel}
 	if _, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZip(t))}); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = a.Worker.ProcessNext(ctx) // cancelled: what it returns is not the point
 	if use, err := a.Import.Jobs.Usage(context.Background(), "u1"); err != nil || use.BlobBytes != 3 || len(blobs.media()) != 1 {
 		t.Errorf("BlobBytes = %d, %v, stored %v; want the last file only", use.BlobBytes, err, blobs.media())
+	}
+}
+
+// downBlobs counts the deletions a store that is down is asked for.
+type downBlobs struct {
+	*memBlobs
+	asked     *int
+	unbounded *bool
+}
+
+func (b downBlobs) Delete(ctx context.Context, _, _ string) error {
+	*b.asked++
+	if _, ok := ctx.Deadline(); !ok {
+		*b.unbounded = true
+	}
+	return errors.New("store down")
+}
+
+// A store that is down is not asked for every replaced file in turn, and never
+// without a time limit; all of them stay recorded.
+func TestReplacedMediaDoesNotWaitForAStoreThatIsDown(t *testing.T) {
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	asked, unbounded := 0, false
+	a.Worker.Blobs = downBlobs{blobs, &asked, &unbounded}
+	members := make([][2]string, 100)
+	for i := range members {
+		members[i] = [2]string{"x.jpg", fmt.Sprintf("%03d", i)}
+	}
+	runMedia(t, a, blobs, zipInOrder(t, members...), 300, 100)
+	if asked != 1 || unbounded {
+		t.Errorf("%d deletions asked for (one without a time limit: %v), want 1", asked, unbounded)
 	}
 }
 

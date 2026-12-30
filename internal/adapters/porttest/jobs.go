@@ -764,6 +764,21 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 				t.Errorf("MediaKey(%s) = %q, %v, %v; want %q", c.path, got, ok, err, c.want)
 			}
 		}
+		// By several names: the job's own entry comes before another job's,
+		// whichever name it has; within a job the first name counts.
+		for _, c := range []struct {
+			job, want string
+			paths     []string
+		}{
+			{a.ID, "s/sha256/ccc", []string{"s/other-name.jpg", "s/only-a.jpg"}},
+			{b.ID, "s/sha256/aaa", []string{"s/only-a.jpg", "s/other-name.jpg"}},
+			{b.ID, "s/sha256/bbb", []string{"s/IMG-1.jpg", "s/other-name.jpg"}},
+			{b.ID, "s/sha256/aaa", []string{"s/other-name.jpg", "s/IMG-1.jpg"}},
+		} {
+			if got, ok, err := jobs.MediaKey(ctx, u, c.job, c.paths...); err != nil || !ok || got != c.want {
+				t.Errorf("MediaKey(%v) = %q, %v, %v; want %q", c.paths, got, ok, err, c.want)
+			}
+		}
 		for _, c := range []struct{ user, job, path string }{
 			{u, a.ID, "s/never.jpg"}, {other, o.ID, "s/only-a.jpg"}, {u, unknownID, "s/nope"}, {malformedID, a.ID, "s/IMG-1.jpg"},
 		} {

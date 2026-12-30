@@ -750,12 +750,13 @@ type Jobs interface {
 	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
 	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
 	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)
-	// MediaKey resolves path (a LedgerPath) to the key its blob
-	// lies under: in the ledger of the user's job jobID, else in the ledger of
-	// the user's most recent job that recorded the path; ok is false when no
-	// job of the user did (media stored before the ledger existed, seeded
-	// media).
-	MediaKey(ctx context.Context, userID, jobID, path string) (key string, ok bool, err error)
+	// MediaKey resolves a file to the key its blob lies under. paths are the
+	// names it may be recorded by (its LedgerPath; its path as it is, by an
+	// earlier version), the preferred one first. It is looked for by all of
+	// them in the ledger of the user's job jobID, then in the ledger of the
+	// user's most recent job that recorded one; ok is false when no job of the
+	// user did (media stored before the ledger existed, seeded media).
+	MediaKey(ctx context.Context, userID, jobID string, paths ...string) (key string, ok bool, err error)
 	// ReleaseLegacyMedia follows a completed run of the user's job. If the
 	// job's earlier runs stored media under its path (before content
 	// addressing: an import older than migration 0025), it returns the paths
