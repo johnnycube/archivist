@@ -21,7 +21,8 @@ database:
   # Apply schema migrations when the server starts.
   migrate: true
 
-# The address people open, e.g. https://archive.example.org. Needed for
+# The address people open, e.g. https://archive.example.org (no path, no
+# slash at the end). Needed for
 # passkeys, OpenID Connect logins and password reset mails.
 publicURL: ""
 
@@ -62,7 +63,8 @@ env: {}
 envFromSecrets: []
 
 # /data: uploads while they are imported, and every stored archive and media
-# file unless an S3 store is configured (BLOB_S3_* in env).
+# file unless an S3 store is configured (BLOB_S3_* in env; its access key and
+# secret key through envFromSecrets).
 persistence:
   enabled: true
   # A claim of yours instead of one the chart creates.

@@ -1,11 +1,11 @@
-Archivist {{ default .Chart.AppVersion .Values.image.tag }} is starting as {{ include "archivist.fullname" . }} in {{ .Release.Namespace }}.
+Archivist ({{ include "archivist.image" . }}) is starting as {{ include "archivist.fullname" . }} in {{ .Release.Namespace }}.
 
 Signup is closed unless you opened it. Once the pod is ready
 (kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "archivist.fullname" . }}), create the first account:
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "archivist.fullname" . }} -- /app/archivist admin create-user -email you@example.org
 {{ if .Values.ingress.enabled }}
-Then open https://{{ .Values.ingress.host }}
+Then open https://{{ .Values.ingress.host | trimPrefix "*." }}
 {{- else }}
 No ingress was asked for. To look at it from your machine:
 
@@ -21,6 +21,11 @@ the Service without passing that many proxies chooses its own address, and with 
 {{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) }}
 
 WARNING: metrics.allowOpen is set: /metrics answers without a token. Block the path where you publish the Service.
+{{- end }}
+{{- if and (not (include "archivist.published" .)) (not .Values.metrics.existingSecret) }}
+
+/metrics answers without a token (metrics.existingSecret is not set). If an Ingress or a route of your own
+forwards to this Service, block that path there or set the token.
 {{- end }}
 {{- if not .Values.publicURL }}
 

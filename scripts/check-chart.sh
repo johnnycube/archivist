@@ -21,30 +21,47 @@ for values in "$chart"/ci/*-values.yaml; do
 done
 
 # What must not render: no database, a setting the chart owns, an unknown value.
+# refuses <what> <words of the expected message> <helm arguments>: a refusal
+# for another reason (a renamed value, a typo here) does not count.
 refuses() {
 	what="$1"
-	shift
-	if helm template check "$chart" "$@" >/dev/null 2>&1; then
+	why="$2"
+	shift 2
+	if err="$(helm template check "$chart" "$@" 2>&1 >/dev/null)"; then
 		echo "chart: renders although $what" >&2
+		status=1
+	elif ! printf '%s\n' "$err" | grep -qF "$why"; then
+		echo "chart: refused when $what, but not for that reason: $err" >&2
 		status=1
 	fi
 }
+pub="--set ingress.enabled=true --set ingress.host=a.example.org"
 min="$chart/ci/minimal-values.yaml"
-refuses "no database secret is named"
-refuses "env sets DATABASE_URL" -f "$min" --set env.DATABASE_URL=x
-refuses "env sets ADDR" -f "$min" --set env.ADDR=:1
-refuses "a value is unknown" -f "$min" --set nonsense=1
-refuses "env sets DATA_DIR" -f "$min" --set env.DATA_DIR=/x
-refuses "env carries a secret" -f "$min" --set-string env.SMTP_PASSWORD=x
-refuses "the ingress has no host" -f "$min" --set ingress.enabled=true --set metrics.allowOpen=true
-refuses "the ingress host is no host name" -f "$min" --set ingress.enabled=true --set metrics.allowOpen=true --set-string "ingress.host=https://a b/"
-refuses "an Ingress publishes /metrics without a token" -f "$min" --set ingress.enabled=true --set ingress.host=a.example.org
-refuses "a LoadBalancer publishes /metrics without a token" -f "$min" --set service.type=LoadBalancer
-refuses "a pod label of the selector is overridden" -f "$min" --set-string 'podLabels.app\.kubernetes\.io/name=x'
+refuses "no database secret is named" "database.existingSecret is required"
+refuses "a value is unknown" "additional properties 'nonsense' not allowed" -f "$min" --set nonsense=1
+for name in DATABASE_URL ADDR DATA_DIR; do
+	refuses "env sets $name" "the chart sets this itself" -f "$min" --set-string "env.$name=x"
+done
+for name in SMTP_PASSWORD METRICS_TOKEN SECRETS_KEY SECRETS_KEY_PREVIOUS BLOB_S3_SECRET_KEY ARCHIVIST_OIDC_X_CLIENT_SECRET; do
+	refuses "env carries $name" "a secret does not belong in the values" -f "$min" --set-string "env.$name=x"
+done
+refuses "the ingress has no host" "ingress.host is required" -f "$min" --set ingress.enabled=true --set metrics.allowOpen=true
+for host in "https://a b/" "*" "*a.example.org" "A.example.org"; do
+	refuses "the ingress host is '$host'" "/ingress/host" -f "$min" --set ingress.enabled=true --set metrics.allowOpen=true --set-string "ingress.host=$host"
+done
+# shellcheck disable=SC2086 # $pub is flags, split on purpose
+refuses "an Ingress publishes /metrics without a token" "metrics.existingSecret is required" -f "$min" $pub
+for type in LoadBalancer NodePort; do
+	refuses "a $type publishes /metrics without a token" "metrics.existingSecret is required" -f "$min" --set service.type=$type
+done
+refuses "a pod label of the selector is overridden" "is the chart's own" -f "$min" --set-string 'podLabels.app\.kubernetes\.io/name=x'
+# A setting that only looks like a secret's name passes.
+helm template check "$chart" -f "$min" --set-string env.ARCHIVIST_OIDC_TOKENS_ISSUER=https://x >/dev/null || status=1
+helm template check "$chart" -f "$min" --set metrics.allowOpen=true --set ingress.enabled=true --set-string 'ingress.host=*.example.org' >/dev/null || status=1
 
 # The number of trusted proxies follows the Ingress unless the values say it.
 proxies() {
-	helm template check "$chart" -f "$min" "$@" | grep -A1 'name: TRUSTED_PROXIES' | sed -nE 's/^ *value: "([0-9]+)"$/\1/p'
+	helm template check "$chart" -f "$min" "$@" | sed -n '/name: "TRUSTED_PROXIES"/{n;s/^ *value: "\(.*\)"$/[\1]/p;}'
 }
 expect() {
 	if [ "$2" != "$3" ]; then
@@ -52,16 +69,23 @@ expect() {
 		status=1
 	fi
 }
-expect "without an Ingress" "$(proxies)" 0
-expect "with a LoadBalancer" "$(proxies --set service.type=LoadBalancer --set metrics.allowOpen=true)" 0
-expect "with an Ingress" "$(proxies --set ingress.enabled=true --set ingress.host=a.example.org --set metrics.allowOpen=true)" 1
-expect "when the values say 3" "$(proxies --set trustedProxies=3)" 3
-expect "when env says 5" "$(proxies --set-string env.TRUSTED_PROXIES=5)" 5
+open="--set metrics.allowOpen=true"
+# shellcheck disable=SC2086 # $pub and $open are flags, split on purpose
+{
+	expect "without an Ingress" "$(proxies)" "[0]"
+	expect "with a LoadBalancer" "$(proxies --set service.type=LoadBalancer $open)" "[0]"
+	expect "with an Ingress" "$(proxies $pub $open)" "[1]"
+	expect "with an Ingress when the values say 0" "$(proxies $pub $open --set trustedProxies=0)" "[0]"
+	expect "when the values say 3" "$(proxies --set trustedProxies=3)" "[3]"
+	expect "when env says 5" "$(proxies --set-string env.TRUSTED_PROXIES=5)" "[5]"
+	# An empty value in env is a value: it must not fall back to the chart's 1.
+	expect "with an Ingress when env blanks it" "$(proxies $pub $open --set-string env.TRUSTED_PROXIES=)" "[]"
+}
 
 # One pod that holds nothing it does not need, with the chart's defaults
 # (podSecurityContext and securityContext are the operator's to change).
 out="$(helm template check "$chart" -f "$chart/ci/full-values.yaml" --show-only templates/deployment.yaml)"
-for want in "  replicas: 1" "    type: Recreate" "      automountServiceAccountToken: false" "            readOnlyRootFilesystem: true" "        runAsNonRoot: true" "            allowPrivilegeEscalation: false"; do
+for want in "  replicas: 1" "    type: Recreate" "      automountServiceAccountToken: false" "            readOnlyRootFilesystem: true" "        runAsNonRoot: true" "            allowPrivilegeEscalation: false" "              - ALL" "          type: RuntimeDefault"; do
 	if ! printf '%s\n' "$out" | grep -qxF "$want"; then
 		echo "chart: the rendered Deployment lacks '$want'" >&2
 		status=1

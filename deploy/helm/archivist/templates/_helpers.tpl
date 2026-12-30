@@ -63,7 +63,7 @@ Secret only.
 {{- end -}}
 {{- end -}}
 {{- range $name := keys .Values.env -}}
-{{- if or (eq $name "METRICS_TOKEN") (regexMatch "(SECRET|PASSWORD|TOKEN)|^SECRETS_KEY" $name) -}}
+{{- if or (eq $name "METRICS_TOKEN") (regexMatch "(_SECRET|_SECRET_KEY|_PASSWORD|_TOKEN)$|^SECRETS_KEY" $name) -}}
 {{- fail (printf "env.%s: a secret does not belong in the values - put it into a Secret and name that under envFromSecrets (METRICS_TOKEN: metrics.existingSecret)" $name) -}}
 {{- end -}}
 {{- end -}}
@@ -71,9 +71,12 @@ Secret only.
 {{- if .Values.publicURL -}}
 {{- $_ := set $env "PUBLIC_URL" .Values.publicURL -}}
 {{- end -}}
-{{- $env = merge (deepCopy .Values.env) $env -}}
+{{- /* Not merge: it would take an empty value in .Values.env for "not set". */ -}}
+{{- range $name, $value := .Values.env -}}
+{{- $_ := set $env $name $value -}}
+{{- end -}}
 {{- range $name := keys $env | sortAlpha }}
-- name: {{ $name }}
+- name: {{ $name | quote }}
   value: {{ get $env $name | quote }}
 {{- end }}
 {{- end -}}

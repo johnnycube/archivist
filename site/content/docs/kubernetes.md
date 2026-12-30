@@ -42,6 +42,9 @@ You need Helm (the chart is checked with Helm 4.3) and a checkout of the reposit
      size: 100Gi
    ```
 
+   `tlsSecret` names a TLS Secret that you or cert-manager create; without the value the controller answers with its
+   default certificate.
+
 3. Install the chart and create the first account (signup is closed by default):
 
    ```bash
@@ -59,11 +62,11 @@ The file `deploy/helm/archivist/values.yaml` describes every value. The importan
 |---|---|
 | `database.existingSecret` | Required. The Secret with `DATABASE_URL`. |
 | `publicURL` | The address people open. Passkeys, logins through a provider and password reset mails need it. |
-| `metrics.existingSecret` | The Secret with `METRICS_TOKEN`. Required with an Ingress: `/metrics` answers everybody without a token, and the Ingress routes every path. `metrics.allowOpen: true` says you block the path yourself. |
+| `metrics.existingSecret` | The Secret with `METRICS_TOKEN`. Required with an Ingress or a Service of another type than `ClusterIP`: `/metrics` answers everybody without a token, and the Ingress routes every path. `metrics.allowOpen: true` says you block the path yourself. |
 | `trustedProxies` | How many proxies stand in front of the pod. Unset, it is `1` with the chart's Ingress and `0` without. Set it when more stands in front, or when another proxy than the chart's Ingress forwards to the Service. Too high a number lets a client choose its own address and so its own rate limits. See [Reverse proxy](/docs/production/#tell-the-server-about-the-proxy). |
 | `env` | Any other setting of [Configuration](/docs/configuration/) as a plain variable, for example `ALLOW_SIGNUP: "1"`. |
 | `envFromSecrets` | Names of Secrets whose keys become variables. Use them for `SECRETS_KEY`, `SMTP_PASSWORD`, `BLOB_S3_SECRET_KEY` and the client secrets of login providers; `env` refuses such names. A name that the chart or `env` sets wins over the same name in such a Secret. |
-| `persistence.size` | The size of the data volume. It holds every uploaded export and its media, unless you configure an [S3 store](/docs/storage/) through `env`. |
+| `persistence.size` | The size of the data volume. It holds every uploaded export and its media, unless you configure an [S3 store](/docs/storage/) through `env` (its two keys through `envFromSecrets`). |
 | `image.tag`, `image.digest` | Another release than the chart's own, or an image pinned by digest. |
 
 Uploads are large (8 GiB per request by default). Your ingress controller must allow that size; the example above shows
@@ -79,7 +82,7 @@ the annotations for ingress-nginx.
 - **Probes.** `/healthz` says the process runs, `/readyz` that the database and the file store answer.
 - **A volume that stays.** `helm uninstall` keeps the data volume (`persistence.keepOnUninstall`). Delete the claim
   yourself if you want the data gone. A later install finds the volume again only under the same release name in the
-  same namespace; under another name it starts with an empty volume while the database still lists the old files. Name
+  same namespace; under another name (also after a change of `nameOverride` or `fullnameOverride`) it starts with an empty volume while the database still lists the old files. Name
   the old claim in `persistence.existingClaim` then.
 
 The chart creates no NetworkPolicy and no ServiceMonitor. Every pod in the cluster can reach the Service directly; if
