@@ -114,9 +114,7 @@
   // Opens the element as a modal dialog for as long as it is in the page.
   // The browser gives the focus back only when the dialog is closed while it
   // is still in the page; here it leaves the page, so the action does it.
-  let gone = false; // the dialog left the page: its late close event is no news
   function modal(node) {
-    gone = false;
     const opener = document.activeElement;
     const id = event?.id;
     node.showModal();
@@ -125,7 +123,6 @@
     node.querySelector('#ev-title')?.focus();
     return {
       destroy() {
-        gone = true;
         if (node.open) node.close();
         // Opened with the keyboard shortcut, or the list was loaded again
         // behind the dialog: the event's own card, if it is still there.
@@ -178,7 +175,7 @@
     aria-labelledby="ev-title"
     style="--src:{p.color}"
     on:cancel={(e) => (e.preventDefault(), close())}
-    on:close={() => gone || dispatch('close')}
+    on:close={(e) => e.currentTarget.isConnected && dispatch('close')}
     on:click|self={() => close()}
   >
     <div class="card inner">

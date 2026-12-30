@@ -137,7 +137,7 @@
     if (e.key === 'j' || e.key === 'k') {
       e.preventDefault();
       sel = e.key === 'j' ? Math.min(sel + 1, flat.length - 1) : Math.max(sel - 1, 0);
-      const el = document.querySelector(`[data-eid="${flat[sel]?.id}"]`);
+      const el = document.querySelector(`[data-eid="${CSS.escape(flat[sel]?.id || '')}"]`);
       el?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
       // The keyboard focus goes where the selection goes: Enter then acts on
       // what is highlighted, and Tab continues from there.
