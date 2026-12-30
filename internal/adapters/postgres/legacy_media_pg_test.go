@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +141,42 @@ func TestRecordBlobsWithPathsThatAreNoUTF8(t *testing.T) {
 		path := app.LedgerPath("whatsapp", name)
 		if _, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{{Path: path, Key: "s/sha256/9", Bytes: 9}}); err != nil {
 			t.Errorf("a path of %d bytes (name of %d): %v", len(path), len(name), err)
+		}
+	}
+}
+
+// Both lock the user, the import and its ledger; in different orders one of them
+// would be ended as a deadlock.
+func TestAnImportAndItsUserDeletedAtOnce(t *testing.T) {
+	db := emptyDB(t)
+	ctx := context.Background()
+	env := envOf(db)
+	jobs, users := postgres.NewJobs(db), postgres.NewUsers(db)
+	media := make([]app.JobBlob, 3000)
+	for i := range media {
+		n := strconv.Itoa(i)
+		media[i] = app.JobBlob{Path: "s/" + n, Key: "s/sha256/" + n, Bytes: 1}
+	}
+	for round := range 8 {
+		u := env.NewUser(t)
+		id := env.NewJob(t, u)
+		if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+			t.Fatal(err)
+		}
+		job, _, err := jobs.Get(ctx, u, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var jobErr, userErr error
+		wg.Go(func() { _, _, jobErr = jobs.Delete(ctx, u, id, job.UpdatedAt) })
+		wg.Go(func() {
+			time.Sleep(time.Duration(round) * 3 * time.Millisecond) // into the other's transaction
+			userErr = users.Delete(ctx, u)
+		})
+		wg.Wait()
+		if jobErr != nil || userErr != nil {
+			t.Fatalf("round %d: deleting the import: %v, the user: %v", round, jobErr, userErr)
 		}
 	}
 }

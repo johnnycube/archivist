@@ -222,8 +222,8 @@ func (s ImportService) ReprocessJob(ctx context.Context, userID, id string) (dom
 // A queued job can still be claimed by a worker meanwhile, which may store the
 // archive, media and events again. Step 3 then reports the job busy, also when
 // that run has ended: the row is still there, and deleting once more removes
-// them. (A run of ANOTHER import that found a blob in place and has not recorded
-// it yet can lose it to step 3; reprocessing that import stores it again.)
+// them. (ANOTHER import that found a blob in place, and had not recorded it when
+// step 3 took it, loses it; reprocessing that import stores it again.)
 func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (deleted int, err error) {
 	job, err := s.GetJob(ctx, userID, id)
 	if err != nil {

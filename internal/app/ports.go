@@ -647,8 +647,8 @@ const (
 	JobBusy
 	// JobDeleted: the job is gone.
 	JobDeleted
-	// JobHasMedia says that the job alone refers to blobs that are to be deleted first;
-	// it was left untouched.
+	// JobHasMedia says that the job alone refers to blobs that are to be deleted
+	// first; it is still there.
 	JobHasMedia
 )
 

@@ -431,7 +431,7 @@ func (b meanwhileBlobs) Delete(ctx context.Context, userID, key string) error {
 	return b.memBlobs.Delete(ctx, userID, key)
 }
 
-// Whatever runs or is deleted while an import is being deleted, no file is left
+// Whatever happens to another import while one is being deleted, no file is left
 // once all imports are deleted.
 func TestDeletingAnImportWhileOthersChangeLeavesNothing(t *testing.T) {
 	ctx := context.Background()
@@ -445,11 +445,6 @@ func TestDeletingAnImportWhileOthersChangeLeavesNothing(t *testing.T) {
 			run(t, a, second)
 			if _, err := imports.DeleteJob(ctx, "u1", second); err != nil {
 				t.Error(err)
-			}
-		},
-		"it was queued and runs": func(t *testing.T, a *app.App, _ app.ImportService, _, _ string) {
-			if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
-				t.Error(did, err)
 			}
 		},
 	} {
@@ -469,14 +464,9 @@ func TestDeletingAnImportWhileOthersChangeLeavesNothing(t *testing.T) {
 					t.Fatal(did, err)
 				}
 			}
-			if strings.HasPrefix(name, "it was queued") {
-				if _, err := a.Import.ReprocessJob(ctx, "u1", first); err != nil {
-					t.Fatal(err)
-				}
-			}
 			imports := a.Import
 			imports.Blobs = meanwhileBlobs{blobs, &sync.Once{}, func() { meanwhile(t, a, a.Import, first, second) }}
-			if _, err := imports.DeleteJob(ctx, "u1", first); err != nil && !errors.Is(err, app.ErrJobBusy) {
+			if _, err := imports.DeleteJob(ctx, "u1", first); err != nil {
 				t.Fatal(err)
 			}
 			for _, id := range []string{first, second} { // what the user still sees
@@ -488,6 +478,86 @@ func TestDeletingAnImportWhileOthersChangeLeavesNothing(t *testing.T) {
 				t.Errorf("%v survived the deletion of every import", left)
 			}
 		})
+	}
+}
+
+// A queued import that a worker ran while it was being deleted is still listed,
+// with all the run stored, and goes with the next deletion.
+func TestAnImportThatRanWhileItWasDeletedStays(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "123"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports := a.Import
+	// Its events are gone by then, the archive and the media are not.
+	imports.Events = deletedEvents{a.Import.Events, func() {
+		if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+			t.Error(did, err)
+		}
+	}}
+	if _, err := imports.DeleteJob(ctx, "u1", job.ID); !errors.Is(err, app.ErrJobBusy) {
+		t.Errorf("DeleteJob = %v; want ErrJobBusy", err)
+	}
+	if got, err := a.Import.GetJob(ctx, "u1", job.ID); err != nil || got.Status != domain.JobDone {
+		t.Fatalf("the import is %q, %v; want done", got.Status, err)
+	}
+	if _, err := a.Import.DeleteJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left := blobs.keys(); len(left) != 0 {
+		t.Errorf("%v survived the deletion", left)
+	}
+}
+
+// deletedEvents calls after the deletion of an import's events.
+type deletedEvents struct {
+	app.EventRepository
+	then func()
+}
+
+func (e deletedEvents) DeleteByImport(ctx context.Context, userID, jobID string) (int, error) {
+	n, err := e.EventRepository.DeleteByImport(ctx, userID, jobID)
+	e.then()
+	return n, err
+}
+
+// stuckMedia cannot delete media.
+type stuckMedia struct{ *memBlobs }
+
+func (b stuckMedia) Delete(ctx context.Context, userID, key string) error {
+	if strings.Contains(key, "/sha256/") {
+		return errors.New("object store down")
+	}
+	return b.memBlobs.Delete(ctx, userID, key)
+}
+
+func TestMediaThatCouldNotBeDeletedStillCounts(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "123"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+		t.Fatal(did, err)
+	}
+	imports := a.Import
+	imports.Blobs = stuckMedia{blobs}
+	if _, err := imports.DeleteJob(ctx, "u1", job.ID); err == nil {
+		t.Error("DeleteJob succeeded with a file still stored")
+	}
+	if use, err := a.Import.Jobs.Usage(ctx, "u1"); err != nil || use.BlobBytes != 3 {
+		t.Errorf("BlobBytes = %d, %v; want 3", use.BlobBytes, err)
+	}
+	if _, err := a.Import.DeleteJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left := blobs.keys(); len(left) != 0 {
+		t.Errorf("%v survived the second deletion", left)
 	}
 }
 
