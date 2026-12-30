@@ -550,6 +550,7 @@
     />
 
     <main>
+      <h1 class="vh">Timeline</h1>
       {#if filters.thread}
         <div class="thread">
           <span>
@@ -657,7 +658,7 @@
     text-transform: uppercase;
   }
   .dimmer {
-    opacity: 0.6;
+    opacity: 0.8; /* 0.6 left the text at 3.5:1 */
   }
   @media (max-width: 820px) {
     .layout {

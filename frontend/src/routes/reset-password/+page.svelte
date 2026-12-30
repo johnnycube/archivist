@@ -54,7 +54,7 @@
 
 <svelte:head><title>New password · Archivist</title></svelte:head>
 
-<div class="wrap">
+<main class="wrap">
   <img class="logo" src="/favicon.svg" alt="" width="56" height="56" />
   <div class="kicker" style="text-align:center">Archivist</div>
   <h1>New password</h1>
@@ -93,7 +93,7 @@
       {#if error}<div class="err">{error}</div>{/if}
     {/if}
   </div>
-</div>
+</main>
 
 <style>
   .wrap {

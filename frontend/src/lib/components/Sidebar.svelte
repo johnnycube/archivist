@@ -77,7 +77,7 @@
 
 <aside>
   <div class="card">
-    <h3>Search</h3>
+    <h2>Search</h2>
     <input placeholder="full-text…" bind:value={filters.q} on:input={() => dispatch('change')} />
     <div class="row" style="margin-top:8px">
       <div class="datecol">
@@ -104,7 +104,7 @@
   </div>
 
   <div class="card">
-    <h3>View</h3>
+    <h2>View</h2>
     <label class="check">
       <input type="checkbox" bind:checked={groupRepeats} on:change={() => dispatch('pref')} />
       <span>Group repetitive events</span>
@@ -132,7 +132,7 @@
 
   {#each [['categories', 'Category'], ['sources', 'Source'], ['types', 'Type']] as [key, title]}
     <div class="card">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       {#if facets[key] && facets[key].length}
         <div class="facets">
           {#each facets[key] as f}
@@ -167,7 +167,7 @@
 
   {#if choices.length}
     <div class="card">
-      <h3>Connection</h3>
+      <h2>Connection</h2>
       <div class="facets">
         {#each choices as c (c.id)}
           <div
@@ -195,7 +195,7 @@
 
   {#if tagList.length}
     <div class="card">
-      <h3>Tag</h3>
+      <h2>Tag</h2>
       <div class="facets">
         {#each tagList as t (t.tag)}
           <div
@@ -225,7 +225,7 @@
     padding: 16px;
     min-width: 0;
   }
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

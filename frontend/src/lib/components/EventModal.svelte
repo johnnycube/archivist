@@ -111,6 +111,19 @@
   function close() {
     if (mayLeave()) dispatch('close');
   }
+  // Opens the element as a modal dialog for as long as it is in the page.
+  // The browser gives the focus back only when the dialog is closed while it
+  // is still in the page; here it leaves the page, so the action does it.
+  function modal(node) {
+    const opener = document.activeElement;
+    node.showModal();
+    return {
+      destroy() {
+        if (node.open) node.close();
+        if (opener?.isConnected) opener.focus();
+      }
+    };
+  }
   function showThread() {
     if (mayLeave()) dispatch('thread', event);
   }
@@ -134,11 +147,25 @@
       : 'undated';
 </script>
 
-<svelte:window on:keydown={(e) => e.key === 'Escape' && event && close()} />
-
 {#if event}
-  <div class="backdrop" on:click|self={() => close()} role="presentation">
-    <div class="card modal" style="--src:{p.color}">
+  <!-- A native modal dialog: the browser keeps the focus inside it, makes the
+       page behind it inert and gives the focus back to the card on close.
+       Escape goes through close() (a typed note asks first): as a key press
+       inside the dialog, and as the browser's own request to close when the
+       focus is elsewhere. A click on the backdrop lands on the dialog element
+       itself. Should the browser close it all the same, on:close keeps the
+       page in step. -->
+  <dialog
+    class="modal"
+    use:modal
+    aria-labelledby="ev-title"
+    style="--src:{p.color}"
+    on:keydown={(e) => e.key === 'Escape' && (e.preventDefault(), close())}
+    on:cancel={(e) => (e.preventDefault(), close())}
+    on:close={() => dispatch('close')}
+    on:click|self={() => close()}
+  >
+    <div class="card inner">
       <div class="row" style="gap:8px">
         <span class="chip">{p.label}</span>
         <span class="badge cat-{cat}">{cat}</span>
@@ -155,7 +182,7 @@
           {favourite ? '★' : '☆'} Favourite
         </button>
       </div>
-      <h2>{event.title || '(no title)'}</h2>
+      <h2 id="ev-title">{event.title || '(no title)'}</h2>
       <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
       {#if event.media && event.media.length}
         {#if isImage(event.media[0]) && mediaUrl(event, 0) && !imgBroken}
@@ -265,7 +292,7 @@
         <button on:click={() => close()}>Close</button>
       </div>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
@@ -331,29 +358,32 @@
     font: inherit;
     margin-bottom: 6px;
   }
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    z-index: 20;
-  }
   .modal {
-    max-width: 640px;
+    max-width: min(640px, calc(100vw - 40px));
     width: 100%;
     max-height: 82vh;
+    padding: 0;
+    border: 0;
+    border-radius: 14px;
+    background: none;
+    color: var(--ink);
     overflow: auto;
+  }
+  .modal::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .inner {
+    margin: 0;
     border-top: 3px solid var(--src);
   }
+  /* The source's colour is picked for marks, not for text: lighten it for
+     the label so that it reads on its own tint (LinkedIn's blue did not). */
   .chip {
     font-size: 11px;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    color: var(--src);
+    color: color-mix(in srgb, var(--src) 55%, white);
     border: 1px solid color-mix(in srgb, var(--src) 45%, transparent);
     background: color-mix(in srgb, var(--src) 14%, transparent);
   }

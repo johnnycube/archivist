@@ -53,7 +53,8 @@ button:hover {
   border-color: var(--accent);
 }
 input,
-select {
+select,
+textarea {
   font: inherit;
   background: var(--panel2);
   color: var(--ink);
@@ -71,6 +72,19 @@ select {
 }
 .muted {
   color: var(--muted);
+}
+/* For assistive technology only: a heading or a name that sighted users get
+   from the layout. */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .card {
   background: var(--panel);

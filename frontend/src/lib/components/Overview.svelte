@@ -610,7 +610,7 @@
     color: var(--muted);
   }
   .hint {
-    opacity: 0.7;
+    opacity: 0.8; /* 0.7 left the text at 4.3:1 */
   }
 
   @media (max-width: 900px) {

@@ -250,13 +250,14 @@
   <Header {user} on:logout={logout} />
 
   <main>
+    <h1 class="vh">Account</h1>
     <div class="card">
-      <h3>Signed in as</h3>
+      <h2>Signed in as</h2>
       <div>{user.email}</div>
     </div>
 
     <div class="card">
-      <h3>{user.has_password ? 'Change password' : 'Set a password'}</h3>
+      <h2>{user.has_password ? 'Change password' : 'Set a password'}</h2>
       <p class="muted note">
         {user.has_password
           ? 'Changing your password signs out every other session.'
@@ -287,7 +288,7 @@
 
     {#if reauth}
       <div class="card">
-        <h3>Log in again to confirm</h3>
+        <h2>Log in again to confirm</h2>
         <p class="muted note">
           This account has no password, so changes like this one are confirmed by a recent login.
           Log in through your provider again, come back to this page and repeat the change within 10
@@ -305,7 +306,7 @@
 
     {#if providers.length || logins.length}
       <div class="card">
-        <h3>Linked logins</h3>
+        <h2>Linked logins</h2>
         <p class="muted note">
           Each linked login can open this account, as your password does. Remove any you do not
           recognise; removing one signs out every other session. Linking takes you to the provider
@@ -352,7 +353,7 @@
     {/if}
 
     <div class="card">
-      <h3>Sessions</h3>
+      <h2>Sessions</h2>
       <p class="muted note">
         Where this account is signed in. Sign out any you do not recognise, then change your
         password. The device name is what the browser reported at login.
@@ -386,7 +387,7 @@
 
     {#if activity.length}
       <div class="card">
-        <h3>Recent activity</h3>
+        <h2>Recent activity</h2>
         <p class="muted note">
           Logins and changes to this account, newest first. If something here was not you, change
           your password and sign out the other sessions.
@@ -407,7 +408,7 @@
     {/if}
 
     <div class="card">
-      <h3>Export</h3>
+      <h2>Export</h2>
       <p class="muted note">
         Every event of your archive as one file, one JSON object per line, newest first. The last
         line says that the export is complete; a file without it was cut off. Photos and other media
@@ -419,7 +420,7 @@
     </div>
 
     <div class="card danger">
-      <h3>Delete account</h3>
+      <h2>Delete account</h2>
       <p class="muted note">
         Deletes your account and your entire archive — every imported event, media file, and import
         record. There is no undo.
@@ -452,7 +453,7 @@
     margin: 0 auto;
     padding: 18px;
   }
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

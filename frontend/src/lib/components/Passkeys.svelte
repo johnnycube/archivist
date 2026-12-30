@@ -79,7 +79,7 @@
 
 {#if status && status.available}
   <div class="card">
-    <h3>Passkeys</h3>
+    <h2>Passkeys</h2>
     <p class="muted note">
       A passkey logs you in with your fingerprint, face or device PIN instead of the password. It
       lives on your device or in your password manager, and works only at this server's address.
@@ -127,7 +127,7 @@
 {/if}
 
 <style>
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

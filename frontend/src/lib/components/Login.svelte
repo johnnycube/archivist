@@ -119,7 +119,7 @@
   }
 </script>
 
-<div class="wrap">
+<main class="wrap">
   <img class="logo" src="/favicon.svg" alt="" width="56" height="56" />
   <div class="kicker" style="text-align:center">Archivist</div>
   <h1>Your personal archive</h1>
@@ -248,7 +248,7 @@
       {/if}
     {/if}
   </div>
-</div>
+</main>
 
 <style>
   .wrap {
