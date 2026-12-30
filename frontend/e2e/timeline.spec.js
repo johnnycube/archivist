@@ -2,17 +2,27 @@
 import { test, expect } from '@playwright/test';
 import { ungrouped, dialog } from './helpers.js';
 
+// The id an event has at its source: the dialog shows it, and unlike the
+// title no two events share it.
+async function externalId(page, id) {
+  const res = await page.request.get(`/api/events/${id}`);
+  return `"external_id": "${(await res.json()).external_id}"`;
+}
+
 test.beforeEach(async ({ page }) => {
   await ungrouped(page);
 });
 
 test('Enter on a card opens its event; Escape closes and the focus returns', async ({ page }) => {
-  const card = page.locator('.ev .open').first();
-  const title = (await card.innerText()).trim();
+  const first = page.locator('.ev').first();
+  const card = first.locator('.open');
+  const id = await first.getAttribute('data-eid');
+  const changes = [];
+  page.on('request', (r) => r.method() === 'POST' && changes.push(r.url()));
   await card.focus();
   await page.keyboard.press('Enter');
   await expect(dialog(page)).toBeVisible();
-  await expect(dialog(page).getByRole('heading', { level: 2 })).toHaveText(title);
+  await expect(dialog(page).locator('pre')).toContainText(await externalId(page, id));
   // It starts at the title, not at the favourite toggle: more Enters change nothing.
   await expect(page.locator('#ev-title')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -21,13 +31,26 @@ test('Enter on a card opens its event; Escape closes and the focus returns', asy
     'false'
   );
   // Tab stays inside the dialog.
+  // Tab stays inside the dialog (between two rounds the focus is in the
+  // browser's own controls, which the page sees as its body).
+  const where = [];
   for (let i = 0; i < 25; i++) {
     await page.keyboard.press('Tab');
-    expect(await page.evaluate(() => !document.activeElement.closest('.ev'))).toBe(true);
+    where.push(
+      await page.evaluate(() => {
+        const el = document.activeElement;
+        if (el.closest('dialog[open]')) return 'dialog';
+        return el === document.body ? 'body' : el.outerHTML.slice(0, 80);
+      })
+    );
   }
+  expect(where.filter((w) => w !== 'dialog' && w !== 'body')).toEqual([]);
+  expect(where.filter((w) => w === 'dialog').length).toBeGreaterThan(15);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
   await expect(card).toBeFocused();
+  expect(changes).toEqual([]);
+  await expect(first.locator('.star')).toHaveCount(0);
 });
 
 test('a click on the card or on the backdrop', async ({ page }) => {
@@ -50,9 +73,8 @@ test('j and k move the selection and the focus together; o opens it', async ({ p
   await expect(page.locator('.ev.selected')).not.toHaveAttribute('data-eid', second);
   await page.keyboard.press('j');
   await expect(page.locator('.ev.selected')).toHaveAttribute('data-eid', second);
-  const title = (await selected.locator('.open').innerText()).trim();
   await page.keyboard.press('o');
-  await expect(dialog(page).getByRole('heading', { level: 2 })).toHaveText(title || '(no title)');
+  await expect(dialog(page).locator('pre')).toContainText(await externalId(page, second));
 });
 
 test('a typed note is not discarded without asking', async ({ page }) => {
@@ -74,6 +96,12 @@ test('a star, a note and a tag stay; the tag filters the timeline', async ({ pag
   const tag = 'e2e ' + Date.now().toString(36);
   const first = page.locator('.ev').first();
   const id = await first.getAttribute('data-eid');
+  // Whatever an earlier, failed run left on the event goes first.
+  const reset = await page.request.post(`/api/events/${id}/annotation`, {
+    data: { favourite: false, note: '', tags: [] }
+  });
+  expect(reset.ok()).toBe(true);
+  await page.reload();
   await first.locator('.open').click();
   await dialog(page)
     .getByRole('button', { name: /Favourite/ })

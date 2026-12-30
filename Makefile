@@ -151,7 +151,7 @@ icons: ## Render the favicon/app icons in frontend/static from favicon.svg (resv
 	$(MAKE) web
 
 clean: ## Remove caches and local binaries (keeps the committed internal/webui/dist)
-	rm -rf frontend/.svelte-kit frontend/node_modules/.vite
+	rm -rf frontend/.svelte-kit frontend/node_modules/.vite frontend/test-results frontend/playwright-report frontend/.e2e-data
 	rm -f archivist server archivist-demo
 	go clean
 

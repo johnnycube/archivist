@@ -11,7 +11,16 @@ import globals from 'globals';
 // `npx eslint --prune-suppressions` drops entries as the code is cleaned up.
 
 export default [
-  { ignores: ['.svelte-kit/', 'node_modules/', 'coverage/'] },
+  {
+    ignores: [
+      '.svelte-kit/',
+      'node_modules/',
+      'coverage/',
+      'test-results/',
+      'playwright-report/',
+      '.e2e-data/'
+    ]
+  },
   js.configs.recommended,
   ...svelte.configs.recommended,
   {

@@ -211,7 +211,8 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   view, the event dialog by keyboard and mouse, annotations, an import through
   the form. One worker, one login (`auth.setup.js`; the login rate limit).
   Not part of `make check`: they need a browser (`npx playwright install
-  chromium`, or `E2E_CHROMIUM=/usr/bin/chromium make e2e`). A new view or
+  chromium`, or `E2E_CHROMIUM=/usr/bin/chromium make e2e`) and the `zip`
+  program. The server's data goes to `frontend/.e2e-data` (`make clean`). A new view or
   dialog gets a line in `e2e/a11y.spec.js`.
 - Known memory-vs-PostgreSQL differences: search tokenization (memory returns a
   superset), timestamp precision (PostgreSQL: microseconds).

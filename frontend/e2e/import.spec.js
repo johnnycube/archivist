@@ -4,7 +4,8 @@ import { mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 
-// The Reddit fixture of the provider's own tests, zipped as an export is.
+// The Reddit fixture of the provider's own tests, zipped as an export is
+// (with the zip program; the tests run in frontend/).
 function redditExport() {
   const from = resolve('..', 'providers', 'reddit', 'testdata');
   const dir = resolve('test-results', 'exports');
@@ -25,12 +26,16 @@ test('import a Reddit export and find its events', async ({ page }) => {
 
   const row = page.locator('tbody tr', { hasText: label });
   await expect(row.locator('.badge')).toHaveText('done', { timeout: 20_000 });
-  await expect(row).toContainText('new');
+  await expect(row).toContainText(/[1-9]\d* new/);
 
   await page.goto('/');
   const connection = page.getByRole('button', { name: new RegExp(label) });
   await connection.click();
   await expect(connection).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.ev, .cl').first()).toBeVisible();
-  await expect(page.locator('.ev .src, .cl .src').first()).toHaveText('Reddit');
+  await expect(page).toHaveURL(/[?&]connection=/);
+  // Only this import is left, and a post of the fixture is among it.
+  const group = page.getByLabel('Group repetitive events');
+  if (await group.isChecked()) await group.uncheck();
+  await expect(page.locator('.ev .title', { hasText: 'Why I moved to Rust' })).toHaveCount(1);
+  await expect(page.locator('.ev .title', { hasText: 'Weekly self-hosting wins' })).toHaveCount(0);
 });
