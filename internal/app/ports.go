@@ -740,7 +740,8 @@ type Jobs interface {
 	RequestCancel(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
 	// RecordBlobs notes what a run of the user's job stored (the job's
 	// ledger): per path, the key and size. Recording a path again replaces its
-	// key and size; a job that is not the user's records nothing. Ledger
+	// key and size, also within one call: of entries with the same path the
+	// last one counts. A job that is not the user's records nothing. Ledger
 	// entries go with the job row. orphaned are the keys the replaced entries
 	// had that no ledger entry of the user refers to any more — blobs to
 	// delete (a reprocess moving media recorded under its path, before

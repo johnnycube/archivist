@@ -171,7 +171,9 @@ FROM import_jobs WHERE status IN ('queued','running')`).Scan(&st.Queued, &st.Run
 
 // RecordBlobs upserts the entries in one statement (one jsonb parameter),
 // only if the job is the user's, inside a transaction that first reads the
-// keys the entries replace and afterwards reports those now unreferenced.
+// keys the entries replace and afterwards reports those now unreferenced. Of
+// entries with the same path (an archive may name two members alike) the last
+// one counts, and the keys of the others are replaced like recorded ones.
 func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
 	orphaned := []string{}
 	if len(blobs) == 0 || !isUUID(userID) || !isUUID(jobID) {
@@ -182,9 +184,18 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 		Key   string `json:"key"`
 		Bytes int64  `json:"bytes"`
 	}
-	rows := make([]entry, len(blobs))
-	for i, b := range blobs {
-		rows[i] = entry{Path: clean(b.Path), Key: clean(b.Key), Bytes: b.Bytes}
+	rows := make([]entry, 0, len(blobs))
+	at := make(map[string]int, len(blobs)) // path → its row
+	var superseded []string                // keys another entry of this call replaces
+	for _, b := range blobs {
+		e := entry{Path: clean(b.Path), Key: clean(b.Key), Bytes: b.Bytes}
+		if i, dup := at[e.Path]; dup {
+			superseded = append(superseded, rows[i].Key)
+			rows[i] = e
+			continue
+		}
+		at[e.Path] = len(rows)
+		rows = append(rows, e)
 	}
 	payload, err := json.Marshal(rows)
 	if err != nil {
@@ -202,18 +213,25 @@ WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 INSERT INTO import_job_blobs (job_id, user_id, path, key, bytes)
 SELECT j.id, j.user_id, x.path, x.key, x.bytes
-FROM import_jobs j, (SELECT DISTINCT ON (path) * FROM jsonb_to_recordset($3::jsonb) AS r(path text, key text, bytes bigint)) AS x
+FROM import_jobs j, jsonb_to_recordset($3::jsonb) AS x(path text, key text, bytes bigint)
 WHERE j.id=$2 AND j.user_id=$1
-ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload); err != nil {
+ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload)
+	if err != nil {
 		return nil, err
 	}
-	if len(replaced) > 0 {
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 { // not the user's job: nothing recorded, nothing replaced
+		return orphaned, tx.Commit()
+	}
+	if replaced = append(replaced, superseded...); len(replaced) > 0 {
 		if orphaned, err = queryStrings(ctx, tx, `
-SELECT k FROM unnest($2::text[]) AS k
-WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)`, userID, pq.Array(replaced)); err != nil {
+SELECT DISTINCT k FROM unnest($2::text[]) AS k
+WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)
+ORDER BY k`, userID, pq.Array(replaced)); err != nil {
 			return nil, err
 		}
 	}

@@ -828,6 +828,33 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		}
 	})
 
+	t.Run("of entries with the same path in one call the last counts and the others' keys are reported", func(t *testing.T) {
+		jobs, env := factory(t)
+		u, other := env.NewUser(t), env.NewUser(t)
+		a := newJob(t, jobs, u, 0)
+		entries := []app.JobBlob{
+			{Path: "s/x.jpg", Key: "s/sha256/one", Bytes: 1},
+			{Path: "s/kept.jpg", Key: "s/sha256/kept", Bytes: 10},
+			{Path: "s/x.jpg", Key: "s/sha256/kept", Bytes: 10}, // replaced too, but kept.jpg has it
+			{Path: "s/x.jpg", Key: "s/sha256/two", Bytes: 2},
+			{Path: "s/x.jpg", Key: "s/sha256/one", Bytes: 1},
+			{Path: "s/x.jpg", Key: "s/sha256/three", Bytes: 3},
+		}
+		if orphaned, err := jobs.RecordBlobs(ctx, other, a.ID, entries); err != nil || orphaned == nil || len(orphaned) != 0 {
+			t.Errorf("another user's RecordBlobs = %#v, %v; want empty", orphaned, err)
+		}
+		orphaned, err := jobs.RecordBlobs(ctx, u, a.ID, entries)
+		if err != nil || !slices.Equal(orphaned, []string{"s/sha256/one", "s/sha256/two"}) {
+			t.Errorf("RecordBlobs = %v, %v; want [s/sha256/one s/sha256/two]", orphaned, err)
+		}
+		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/three" {
+			t.Errorf("MediaKey = %q, want the last entry's", got)
+		}
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 13 {
+			t.Errorf("BlobBytes = %d, want 13", use.BlobBytes)
+		}
+	})
+
 	t.Run("ReleaseLegacyMedia: a job created now never stored media by path", func(t *testing.T) {
 		jobs, env := factory(t)
 		u, other := env.NewUser(t), env.NewUser(t)
