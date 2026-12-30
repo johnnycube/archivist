@@ -74,6 +74,7 @@ describe('labelProblem', () => {
     expect(labelProblem('a\nb', list[0], list)).toMatch(/control/);
     expect(labelProblem('a\u0085b', list[0], list)).toMatch(/control/);
     expect(labelProblem('a\u200bb', list[0], list)).toMatch(/invisible/);
+    expect(labelProblem('a\u2028b', list[0], list)).toMatch(/invisible/);
     expect(labelProblem(' alt ', list[0], list)).toMatch(/Another connection/);
   });
 

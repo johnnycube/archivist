@@ -38,9 +38,9 @@ export function knownConnections(ids, connections) {
 // The server's limit for a label, in bytes of UTF-8 (app.MaxLabelBytes).
 export const MAX_LABEL_BYTES = 200;
 
-// A control or invisible formatting character (Unicode categories Cc and
-// Cf), as the server refuses it.
-const CONTROL = /[\p{Cc}\p{Cf}]/u;
+// A control or invisible formatting character or a line separator (Unicode
+// categories Cc, Cf, Zl, Zp), as the server refuses it.
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 // labelProblem(label, connection, connections) is what keeps `connection`
 // from being renamed to `label`, '' when nothing does. It says what the

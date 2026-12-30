@@ -34,6 +34,7 @@ func TestNormalizeLabel(t *testing.T) {
 		"a C1 control":         "a\u0085b",
 		"a zero-width space":   "a\u200bb",
 		"a direction override": "a\u202eb",
+		"a line separator":     "a\u2028b",
 	} {
 		if got, err := app.NormalizeLabel(in); !errors.Is(err, app.ErrBadLabel) || got != "" {
 			t.Errorf("%s: NormalizeLabel(%q) = %q, %v; want ErrBadLabel", name, in, got, err)

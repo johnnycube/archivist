@@ -17,7 +17,10 @@
   $: current = connections.find((c) => c.id === editing) || null;
   $: problem = current ? labelProblem(label, current, connections) : '';
 
+  // One rename at a time: while one is on its way no other form opens, so
+  // its answer is said where it belongs.
   async function edit(c) {
+    if (saving) return;
     editing = c.id;
     label = c.label;
     err = '';
@@ -40,15 +43,17 @@
     if (!labelChanged(label, current)) return stop(id);
     saving = true;
     err = '';
+    let renamed;
     try {
-      const renamed = await api.renameConnection(id, label.trim());
-      dispatch('renamed', renamed);
-      await stop(id);
+      renamed = await api.renameConnection(id, label.trim());
     } catch (e) {
       err = renameError(e);
+      return;
     } finally {
       saving = false;
     }
+    dispatch('renamed', renamed);
+    await stop(id); // after saving ended: the button it focuses is enabled again
   }
 </script>
 
@@ -72,10 +77,10 @@
                   autocomplete="off"
                   aria-invalid={problem || err ? 'true' : undefined}
                   aria-describedby={problem || err ? 'conn-problem-' + c.id : undefined}
-                  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && stop(c.id)}
+                  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && !saving && stop(c.id)}
                 />
                 <button type="submit" disabled={saving || !!problem}>Save</button>
-                <button type="button" on:click={() => stop(c.id)}>Cancel</button>
+                <button type="button" disabled={saving} on:click={() => stop(c.id)}>Cancel</button>
               </div>
               {#if problem || err}
                 <div class="err" id="conn-problem-{c.id}" role="alert">{problem || err}</div>
@@ -91,6 +96,7 @@
               id="conn-rename-{c.id}"
               type="button"
               aria-label="Rename {platform(c.source).label} / {c.label}"
+              disabled={saving}
               on:click={() => edit(c)}
             >
               Rename
