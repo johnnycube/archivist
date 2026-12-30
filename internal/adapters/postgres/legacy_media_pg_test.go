@@ -120,7 +120,7 @@ func TestRecordBlobsWithPathsThatAreNoUTF8(t *testing.T) {
 	orphaned, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{
 		{Path: "s/caf\xe9.jpg", Key: "s/sha256/1", Bytes: 1}, {Path: "s/caf\xe8.jpg", Key: "s/sha256/2", Bytes: 2}, {Path: "s/y.jpg", Key: "s/sha256/3", Bytes: 4},
 	})
-	if err != nil || len(orphaned) != 1 || orphaned[0] != "s/sha256/1" {
+	if err != nil || len(orphaned) != 1 || orphaned[0] != (app.JobBlob{Key: "s/sha256/1", Bytes: 1}) {
 		t.Fatalf("RecordBlobs = %v, %v; want [s/sha256/1]", orphaned, err)
 	}
 	if got, ok, err := jobs.MediaKey(ctx, u, job, app.LedgerPath("s", "caf\xe9.jpg")); err != nil || !ok || got != "s/sha256/2" {

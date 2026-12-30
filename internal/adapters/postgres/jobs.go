@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -174,8 +176,8 @@ FROM import_jobs WHERE status IN ('queued','running')`).Scan(&st.Queued, &st.Run
 // keys the entries replace and afterwards reports those now unreferenced. Of
 // entries with the same path (an archive may name two members alike) the last
 // one counts, and the keys of the others are replaced like recorded ones.
-func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
-	orphaned := []string{}
+func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
+	orphaned := []app.JobBlob{}
 	if len(blobs) == 0 || !isUUID(userID) || !isUUID(jobID) {
 		return orphaned, nil
 	}
@@ -186,12 +188,12 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 	}
 	rows := make([]entry, 0, len(blobs))
 	at := make(map[string]int, len(blobs)) // path → its row
-	var superseded []string                // keys another entry of this call replaces
+	replaced := map[string]int64{}         // key → size, of the entries that are
 	for _, b := range blobs {
 		// Compared as the database will: JSON replaces what is no UTF-8.
 		e := entry{Path: string([]rune(clean(b.Path))), Key: clean(b.Key), Bytes: b.Bytes}
 		if i, dup := at[e.Path]; dup {
-			superseded = append(superseded, rows[i].Key)
+			replaced[rows[i].Key] = rows[i].Bytes
 			rows[i] = e
 			continue
 		}
@@ -207,11 +209,8 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op after Commit
-	// The keys this upsert replaces (an entry of the same path, another key).
-	replaced, err := queryStrings(ctx, tx, `
-SELECT DISTINCT b.key FROM import_job_blobs b, jsonb_to_recordset($3::jsonb) AS x(path text, key text)
-WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, jobID, payload)
-	if err != nil {
+	// The entries this upsert replaces: of the same path, with another key.
+	if err := replacedKeys(ctx, tx, userID, jobID, payload, replaced); err != nil {
 		return nil, err
 	}
 	res, err := tx.ExecContext(ctx, `
@@ -228,15 +227,51 @@ ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.
 	} else if n == 0 { // not the user's job: nothing recorded, nothing replaced
 		return orphaned, tx.Commit()
 	}
-	if replaced = append(replaced, superseded...); len(replaced) > 0 {
-		if orphaned, err = queryStrings(ctx, tx, `
-SELECT DISTINCT k FROM unnest($2::text[]) AS k
-WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)
-ORDER BY k`, userID, pq.Array(replaced)); err != nil {
-			return nil, err
-		}
+	if orphaned, err = unreferenced(ctx, tx, userID, replaced); err != nil {
+		return nil, err
 	}
 	return orphaned, tx.Commit()
+}
+
+// unreferenced are those of the keys (with their sizes) no ledger entry of the
+// user has, sorted; never nil.
+func unreferenced(ctx context.Context, tx *sql.Tx, userID string, keys map[string]int64) ([]app.JobBlob, error) {
+	out := []app.JobBlob{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	unused, err := queryStrings(ctx, tx, `
+SELECT k FROM unnest($2::text[]) AS k
+WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)
+ORDER BY k COLLATE "C"`, userID, pq.Array(slices.Collect(maps.Keys(keys))))
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range unused {
+		out = append(out, app.JobBlob{Key: k, Bytes: keys[k]})
+	}
+	return out, nil
+}
+
+// replacedKeys adds the key and size of every recorded entry the payload has
+// another key for.
+func replacedKeys(ctx context.Context, tx *sql.Tx, userID, jobID string, payload []byte, into map[string]int64) error {
+	rows, err := tx.QueryContext(ctx, `
+SELECT b.key, b.bytes FROM import_job_blobs b, jsonb_to_recordset($3::jsonb) AS x(path text, key text)
+WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, jobID, payload)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var key string
+		var size int64
+		if err := rows.Scan(&key, &size); err != nil {
+			return err
+		}
+		into[key] = size
+	}
+	return rows.Err()
 }
 
 // MediaKey looks the path up in the job's ledger, then in the user's most

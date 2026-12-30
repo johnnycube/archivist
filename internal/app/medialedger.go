@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -33,24 +31,23 @@ func LedgerPath(source, member string) string {
 	return path
 }
 
+// undeletedSource stands where a ledger path has its source, for blobs no
+// member of an archive refers to any more: no source has this id.
+const undeletedSource = "undeleted"
+
 // mediaLedger records what a run stores (Jobs.RecordBlobs) — what the storage
 // quota counts and DeleteJob cleans up after — in batches as the run goes, so
 // a crash of the server loses at most one, and deletes the blobs that entries
 // replaced in it leave unreferenced.
 type mediaLedger struct {
-	jobs  Jobs
-	blobs Blobs
-	job   domain.ImportJob
-
+	jobs    Jobs
+	blobs   Blobs
+	job     domain.ImportJob
 	pending []JobBlob
-	// undeleted are replaced blobs whose deletion failed: key → size, as far
-	// as this run knows it.
-	undeleted map[string]int64
 }
 
 // add notes a stored blob.
 func (l *mediaLedger) add(ctx context.Context, b JobBlob) error {
-	delete(l.undeleted, b.Key) // wanted again
 	l.pending = append(l.pending, b)
 	if len(l.pending) >= ledgerBatch {
 		return l.record(ctx)
@@ -58,8 +55,9 @@ func (l *mediaLedger) add(ctx context.Context, b JobBlob) error {
 	return nil
 }
 
-// record writes the pending entries. A replaced blob that cannot be deleted
-// now is left to settle.
+// record writes the pending entries and deletes the blobs nothing refers to
+// after it. One that cannot be deleted goes back into the ledger, pending
+// again: it counts, and is deleted with the import.
 func (l *mediaLedger) record(ctx context.Context) error {
 	if len(l.pending) == 0 {
 		return nil
@@ -71,44 +69,21 @@ func (l *mediaLedger) record(ctx context.Context) error {
 		// deleted with nothing.
 		return serverFault{err}
 	}
-	size := make(map[string]int64, len(l.pending))
-	for _, b := range l.pending {
-		size[b.Key] = b.Bytes
-	}
 	l.pending = l.pending[:0]
-	for _, key := range orphaned {
-		if err := l.blobs.Delete(ctx, l.job.UserID, key); err != nil {
-			if l.undeleted == nil {
-				l.undeleted = map[string]int64{}
-			}
-			l.undeleted[key] = size[key]
+	for _, b := range orphaned {
+		// Not stopped by a cancellation either: the ledger has let go of it.
+		if err := l.blobs.Delete(context.WithoutCancel(ctx), l.job.UserID, b.Key); err != nil {
+			l.pending = append(l.pending, JobBlob{Path: LedgerPath(undeletedSource, b.Key), Key: b.Key, Bytes: b.Bytes})
 		}
 	}
 	return nil
 }
 
-// settle ends the run: it records what is pending and deletes what record
-// could not. A blob that still cannot be deleted goes back into the ledger,
-// under its key, so that it counts and is deleted with the import. ctx must
-// not end with the run's.
+// settle ends the run: it records what is pending, and what the deletions that
+// follow from it leave. ctx must not end with the run's.
 func (l *mediaLedger) settle(ctx context.Context) error {
 	if err := l.record(ctx); err != nil {
 		return err
 	}
-	var kept []JobBlob
-	var cause error
-	for key, size := range l.undeleted {
-		if err := l.blobs.Delete(ctx, l.job.UserID, key); err != nil {
-			kept = append(kept, JobBlob{Path: key, Key: key, Bytes: size})
-			cause = err
-		}
-	}
-	l.undeleted = nil
-	if len(kept) == 0 {
-		return nil
-	}
-	if _, err := l.jobs.RecordBlobs(ctx, l.job.UserID, l.job.ID, kept); err != nil {
-		return serverFault{fmt.Errorf("delete superseded media: %w", errors.Join(cause, err))}
-	}
-	return nil
+	return l.record(ctx)
 }

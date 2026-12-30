@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +141,126 @@ func TestMediaOfACrashedRunIsRecorded(t *testing.T) {
 	got := runMedia(t, a, blobs, buildZip(t), 3, 1)
 	if got.Status != domain.JobError || !strings.Contains(got.Error, "crashed") {
 		t.Errorf("job = %s %q, want the crash", got.Status, got.Error)
+	}
+}
+
+// Also when the two members are in different batches of the ledger: the size
+// comes from the entry that was replaced.
+func TestReplacedMediaOfAnEarlierBatchCounts(t *testing.T) {
+	blobs := newMemBlobs()
+	blobs.failDelete = errors.New("store down")
+	var members [][2]string
+	for i := range 999 {
+		members = append(members, [2]string{fmt.Sprintf("a%04d.jpg", i), "s"})
+	}
+	members = append(members, [2]string{"b.jpg", strings.Repeat("B", 5000)}, [2]string{"b.jpg", "22"})
+	runMedia(t, newImportApp(t, blobs), blobs, zipInOrder(t, members...), 1+5000+2, 3)
+}
+
+// Media recorded under its path (before content addressing) that cannot be
+// deleted when a reprocess moves it does not push out its new entry.
+func TestUndeletedMediaDoesNotReplaceItsSuccessor(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "22"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Put(ctx, "u1", "reddit/x.jpg", strings.NewReader("old")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Import.Jobs.RecordBlobs(ctx, "u1", job.ID, []app.JobBlob{{Path: "reddit/x.jpg", Key: "reddit/x.jpg", Bytes: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	blobs.failDelete = errors.New("store down")
+	runJob(t, a, "u1", job.ID)
+	if key, ok, err := a.Import.Jobs.MediaKey(ctx, "u1", job.ID, "reddit/x.jpg"); err != nil || !ok || !strings.HasPrefix(key, "reddit/sha256/") {
+		t.Errorf("MediaKey = %q, %v, %v; want the content key", key, ok, err)
+	}
+	if use, _ := a.Import.Jobs.Usage(ctx, "u1"); use.BlobBytes != 3+2 {
+		t.Errorf("BlobBytes = %d, want 5", use.BlobBytes)
+	}
+	blobs.failDelete = nil
+	if _, err := a.Import.DeleteJob(ctx, "u1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left := blobs.keys(); len(left) != 0 {
+		t.Errorf("%v survived the deletion of the import", left)
+	}
+}
+
+// cancelAfterMedia stores two files of one name; the run is cancelled then.
+type cancelAfterMedia struct{ cancel context.CancelFunc }
+
+func (e cancelAfterMedia) Import(_ context.Context, _ string, in app.ArchiveInput) (*domain.Coverage, error) {
+	for i, sum := range []string{"abc", "def"} {
+		if err := in.PutBlob("x.jpg", sum, 3, strings.NewReader(fmt.Sprintf("12%d", i))); err != nil {
+			return nil, err
+		}
+	}
+	e.cancel()
+	return nil, context.Canceled
+}
+
+// ctxBlobs refuses to delete for a cancelled run, as the stores do.
+type ctxBlobs struct{ *memBlobs }
+
+func (b ctxBlobs) Delete(ctx context.Context, userID, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return b.memBlobs.Delete(ctx, userID, key)
+}
+
+func TestMediaOfACancelledRunIsRecorded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	a.Worker.Blobs, a.Worker.Engine = ctxBlobs{blobs}, cancelAfterMedia{cancel}
+	if _, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZip(t))}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = a.Worker.ProcessNext(ctx) // cancelled: what it returns is not the point
+	if use, err := a.Import.Jobs.Usage(context.Background(), "u1"); err != nil || use.BlobBytes != 3 || len(blobs.media()) != 1 {
+		t.Errorf("BlobBytes = %d, %v, stored %v; want the last file only", use.BlobBytes, err, blobs.media())
+	}
+}
+
+// Media is found by the path its event has, whatever the ledger made of it —
+// also one an earlier version recorded as it is.
+func TestMediaWithALongPathIsServed(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("n", 6000) + ".jpg"
+	for name, recorded := range map[string]string{"by LedgerPath": app.LedgerPath("reddit", long), "as it is": "reddit/" + long} {
+		blobs := newMemBlobs()
+		deps := importDeps(t, blobs)
+		a := app.New(deps)
+		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZip(t))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := blobs.Put(ctx, "u1", "reddit/sha256/abc", strings.NewReader("PIC")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := deps.Jobs.RecordBlobs(ctx, "u1", job.ID, []app.JobBlob{{Path: recorded, Key: "reddit/sha256/abc", Bytes: 3}}); err != nil {
+			t.Fatal(err)
+		}
+		se, _, err := deps.Events.Save(ctx, "u1", "acct", domain.Event{
+			SourceID: "reddit", ExternalID: "post:1", Type: "reddit.post", Category: domain.CategoryContent, Media: []domain.Media{{BlobKey: long}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc, _, err := a.Timeline.Media(ctx, "u1", se.ID, 0)
+		if err != nil {
+			t.Errorf("recorded %s: %v", name, err)
+			continue
+		}
+		if b, _ := io.ReadAll(rc); string(b) != "PIC" {
+			t.Errorf("recorded %s: media = %q", name, b)
+		}
+		_ = rc.Close()
 	}
 }

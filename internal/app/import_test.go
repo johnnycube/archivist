@@ -839,7 +839,7 @@ type failingRecorder struct {
 	failed *bool
 }
 
-func (f failingRecorder) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
+func (f failingRecorder) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
 	if !*f.failed {
 		*f.failed = true
 		return nil, context.Canceled

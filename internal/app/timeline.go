@@ -217,6 +217,16 @@ func (s TimelineService) Sources() []domain.Descriptor {
 	return s.Catalog.Descriptors()
 }
 
+// mediaKey looks a file up by its ledger path, and by the path as it is, under
+// which imports from before LedgerPath may have recorded a long one.
+func (s TimelineService) mediaKey(ctx context.Context, userID, jobID, ledgerPath, path string) (key string, ok bool, err error) {
+	key, ok, err = s.Jobs.MediaKey(ctx, userID, jobID, ledgerPath)
+	if err != nil || ok || path == ledgerPath {
+		return key, ok, err
+	}
+	return s.Jobs.MediaKey(ctx, userID, jobID, path)
+}
+
 // Media streams a stored media attachment of the user's event. The blob key
 // returned lets the transport guess a content type from its extension. Both
 // "nothing there" cases are typed, so a transport needs no knowledge of the
@@ -237,7 +247,7 @@ func (s TimelineService) Media(ctx context.Context, userID, eventID string, idx 
 	path := ev.SourceID + "/" + ev.Media[idx].BlobKey
 	key := path
 	if s.Jobs != nil {
-		k, ok, err := s.Jobs.MediaKey(ctx, userID, ev.ImportJobID, LedgerPath(ev.SourceID, ev.Media[idx].BlobKey))
+		k, ok, err := s.mediaKey(ctx, userID, ev.ImportJobID, LedgerPath(ev.SourceID, ev.Media[idx].BlobKey), path)
 		if err != nil {
 			return nil, "", err
 		}

@@ -742,11 +742,11 @@ type Jobs interface {
 	// ledger): per path, the key and size. Recording a path again replaces its
 	// key and size, also within one call: of entries with the same path the
 	// last one counts. A job that is not the user's records nothing. Ledger
-	// entries go with the job row. orphaned are the keys the replaced entries
-	// had that no ledger entry of the user refers to any more — blobs to
-	// delete (a reprocess moving media recorded under its path, before
+	// entries go with the job row. orphaned are the keys (each once, with its
+	// size; no Path) the replaced entries had that no ledger entry of the user
+	// refers to any more — blobs to delete (a reprocess moving media recorded under its path, before
 	// content addressing, to its content key). Never nil.
-	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []string, err error)
+	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []JobBlob, err error)
 	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
 	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
 	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)

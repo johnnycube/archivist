@@ -724,7 +724,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if err != nil || base.BlobBytes != 0 {
 			t.Fatalf("Usage before recording = %+v, %v", base, err)
 		}
-		record := func(user, job string, blobs ...app.JobBlob) []string {
+		record := func(user, job string, blobs ...app.JobBlob) []app.JobBlob {
 			t.Helper()
 			orphaned, err := jobs.RecordBlobs(ctx, user, job, blobs)
 			if err != nil || orphaned == nil {
@@ -817,7 +817,7 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		orphaned, err := jobs.RecordBlobs(ctx, u, a.ID, []app.JobBlob{
 			{Path: "s/x.jpg", Key: "s/sha256/x", Bytes: 3}, {Path: "s/y.jpg", Key: "s/sha256/y", Bytes: 4},
 		})
-		if err != nil || !slices.Equal(orphaned, []string{"s/x.jpg"}) {
+		if err != nil || !slices.Equal(orphaned, []app.JobBlob{{Key: "s/x.jpg", Bytes: 3}}) {
 			t.Errorf("RecordBlobs (remap) = %v, %v; want [s/x.jpg]", orphaned, err)
 		}
 		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/x" {
@@ -844,8 +844,8 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 			t.Errorf("another user's RecordBlobs = %#v, %v; want empty", orphaned, err)
 		}
 		orphaned, err := jobs.RecordBlobs(ctx, u, a.ID, entries)
-		if err != nil || !slices.Equal(orphaned, []string{"s/sha256/one", "s/sha256/two"}) {
-			t.Errorf("RecordBlobs = %v, %v; want [s/sha256/one s/sha256/two]", orphaned, err)
+		if err != nil || !slices.Equal(orphaned, []app.JobBlob{{Key: "s/sha256/one", Bytes: 1}, {Key: "s/sha256/two", Bytes: 2}}) {
+			t.Errorf("RecordBlobs = %v, %v; want one (1) and two (2)", orphaned, err)
 		}
 		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/three" {
 			t.Errorf("MediaKey = %q, want the last entry's", got)
