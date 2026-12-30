@@ -38,10 +38,14 @@ func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) e
 	entries := 0
 	cr := newComponentReader(r, "VCALENDAR", func(line []byte) {
 		switch name, p, _ := parseProperty(string(line)); name {
+		case "BEGIN":
+			calendar, zone = "", ""
 		case "X-WR-CALNAME":
-			calendar = strings.TrimSpace(textValue(p.value))
+			calendar = calendarName(textValue(p.value))
 		case "X-WR-TIMEZONE":
-			zone = strings.TrimSpace(p.value)
+			if len(p.value) <= 100 { // no zone has such a name
+				zone = strings.TrimSpace(p.value)
+			}
 		}
 	})
 	stray, err := cr.each(func(c component) error {
@@ -67,6 +71,12 @@ func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) e
 		return nil
 	}
 	return emit(rec("calendar_unread", unreadComponent(stray)))
+}
+
+// calendarName bounds the name, which every appointment carries: a long one
+// would be stored as often as there are appointments.
+func calendarName(s string) string {
+	return strings.TrimSpace(strings.ToValidUTF8(s[:min(len(s), 200)], ""))
 }
 
 func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
@@ -102,7 +112,7 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 		meta(ev, "end", end.Format(time.RFC3339))
 	}
 	meta(ev, "duration", props.raw("DURATION"))
-	calendar := firstNonEmpty(e.Calendar, strings.TrimSuffix(path.Base(raw.Member), path.Ext(raw.Member)))
+	calendar := firstNonEmpty(e.Calendar, calendarName(strings.TrimSuffix(path.Base(raw.Member), path.Ext(raw.Member))))
 	meta(ev, "calendar", calendar)
 	calendarDetails(ev, props, zone)
 
@@ -138,6 +148,7 @@ func calendarDetails(ev domain.Event, props properties, zone *time.Location) {
 		}
 	}
 	metaList(ev, "attendees", attendees)
+	metaList(ev, "also_on", props.texts("RDATE"))
 	metaList(ev, "not_on", props.texts("EXDATE")) // occurrences that were deleted
 	metaList(ev, "attachments", props.texts("ATTACH"))
 }
@@ -166,6 +177,11 @@ func calendarTime(p property, zone *time.Location) (t time.Time, allDay bool) {
 	t, err := time.ParseInLocation(layout, v, zone)
 	if err != nil {
 		return time.Time{}, false
+	}
+	if allDay && t.Format(layout) != v {
+		// The clocks went forward at midnight: the day begins with the summer
+		// time, and t is an hour before.
+		_, t = t.ZoneBounds()
 	}
 	return t.UTC(), allDay
 }

@@ -76,8 +76,8 @@ Gmail, Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Ho
 - Your YouTube subscriptions and the places in your saved lists have no date and come at the end of the timeline.
 - A recurring appointment is one event at its first date, with the rule in its details. An occurrence you moved or changed
   is an event of its own. Appointments that are still to come are at the top of the timeline.
-- Contacts have no date in the export and come at the end of the timeline. A contact whose name, address or number you
-  changed between two exports is there twice.
+- Contacts have no date in the export and come at the end of the timeline. A contact you edited between two exports is
+  there twice, as it was and as it is; so are the appointments of a calendar you renamed.
 - Pages you visited appear twice if you export both Chrome and My Activity for Chrome.
 - The time of a Google Chat message is read from an English sentence. In other languages the message has no date.
 - A photo whose file Takeout renamed, for example to `IMG_0001(1).jpg`, appears without its picture.

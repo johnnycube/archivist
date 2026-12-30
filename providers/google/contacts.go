@@ -3,7 +3,6 @@ package google
 import (
 	"errors"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/johnnycube/archivist/internal/domain"
@@ -60,6 +59,7 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	metaList(ev, "chat", card.texts("IMPP"))
 	metaList(ev, "addresses", addresses(card))
 	metaList(ev, "labels", labels(card))
+	metaList(ev, "other", otherLines(string(raw.Payload)))
 	meta(ev, "organization", org)
 	meta(ev, "job_title", card.text("TITLE"))
 	meta(ev, "nickname", card.text("NICKNAME"))
@@ -69,24 +69,43 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	} else if photo != "" {
 		metaAny(ev, "photo_bytes", len(photo)) // the picture itself, in the archive only
 	}
-	ev.ExternalID = "g.contact:" + firstNonEmpty(card.raw("UID"), contactID(string(raw.Payload), name, emails, phones))
+	ev.ExternalID = "g.contact:" + firstNonEmpty(card.raw("UID"), contactID(string(raw.Payload)))
 	return one(ev), nil
 }
 
-// contactID stands in for the id the file does not have: who the contact is, by
-// what one would call them. A name alone is not enough — two contacts may have
-// it — so the rest of the card counts then, but for the link to the picture,
-// which is not the same in every export.
-func contactID(card, name string, emails, phones []string) string {
-	id := append([]string{name}, append(sorted(emails), sorted(phones)...)...)
-	if len(emails)+len(phones) == 0 {
-		for line := range strings.Lines(card) {
-			if name, _, _ := parseProperty(line); name != "PHOTO" && name != "REV" && name != "PRODID" {
-				id = append(id, line)
-			}
+// contactID stands in for the id the file does not have: all the card says, as
+// two contacts may share a name and a number. Left out is what may differ
+// between exports, or between the files of one, while the contact is the same.
+// (A contact that was edited between two exports is there twice for that:
+// better than one that is missing.)
+func contactID(card string) string {
+	var id strings.Builder
+	for line := range strings.Lines(card) {
+		switch name, _, _ := parseProperty(line); name {
+		case "PHOTO", "REV", "PRODID", "CATEGORIES":
+		default:
+			id.WriteString(line)
 		}
 	}
-	return short(strings.Join(id, "\x00"))
+	return short(id.String())
+}
+
+var shownContactFields = []string{
+	"BEGIN", "END", "VERSION", "PRODID", "REV", "UID", "FN", "N", "NICKNAME", "ORG", "TITLE", "EMAIL", "TEL", "IMPP",
+	"URL", "ADR", "CATEGORIES", "NOTE", "BDAY", "PHOTO",
+}
+
+// otherLines are the lines of a card nothing else shows (custom fields,
+// relations), as they are written.
+func otherLines(card string) []string {
+	var out []string
+	for line := range strings.Lines(card) {
+		line = strings.TrimSpace(line)
+		if name, _, _ := parseProperty(line); line != "" && !contains(shownContactFields, name) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // nameOf puts the parts of N (family; given; further; prefix; suffix) in the
@@ -127,10 +146,4 @@ func joinParts(value string) string {
 		}
 	}
 	return strings.Join(parts, ", ")
-}
-
-func sorted(s []string) []string {
-	s = slices.Clone(s)
-	slices.Sort(s)
-	return s
 }

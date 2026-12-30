@@ -40,7 +40,7 @@ type componentReader struct {
 	// container is the component whose children are wanted ("VCALENDAR"), or
 	// "" when the file is a list of components.
 	container string
-	// property is called for the container's own lines.
+	// property is called for the container's own lines, its BEGIN first.
 	property func(line []byte)
 
 	buf    []byte // the current line
@@ -106,7 +106,9 @@ func (c *componentReader) take(line []byte, cut bool, emit func(component) error
 	}
 	switch {
 	case name != "" && name == c.container:
-		c.inside = kind == "BEGIN"
+		if c.inside = kind == "BEGIN"; c.inside && c.property != nil {
+			c.property(line)
+		}
 	case kind == "BEGIN":
 		c.cur = &component{name: name, whole: true}
 		c.add(line, cut)

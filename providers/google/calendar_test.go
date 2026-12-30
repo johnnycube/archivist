@@ -200,20 +200,52 @@ func TestContactText(t *testing.T) {
 	}
 }
 
-// Contacts that share nothing but the name are two; the link to the picture
-// makes no other contact.
+// Two cards that differ are two contacts, whatever they share; the picture and
+// the labels make no other contact.
 func TestContactIDs(t *testing.T) {
 	id := func(lines string) string {
-		return read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:John\r\n"+lines+"END:VCARD\r\n")[0].ExternalID
+		return read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:John\r\nTEL:1\r\n"+lines+"END:VCARD\r\n")[0].ExternalID
 	}
 	if id("BDAY:2000-01-01\r\n") == id("NOTE:x\r\n") {
-		t.Error("two contacts of one name have the same id")
+		t.Error("two contacts of one name and number have the same id")
 	}
-	if id("NOTE:x\r\nPHOTO:https://a\r\n") != id("PHOTO:https://b\r\nNOTE:x\r\n") {
-		t.Error("the picture changes the id of a contact")
+	if id("NOTE:x\r\nPHOTO:https://a\r\nCATEGORIES:a\r\n") != id("PHOTO:https://b\r\nNOTE:x\r\n") {
+		t.Error("the picture or a label changes the id of a contact")
 	}
-	if id("TEL:1\r\nNOTE:x\r\n") != id("TEL:1\r\n") {
-		t.Error("a note changes the id of a contact with a number")
+}
+
+// What the file says about the calendar is in every event: it is bounded, and
+// not the next calendar's.
+func TestCalendarHeader(t *testing.T) {
+	event := "BEGIN:VEVENT\r\nDTSTART:20240704T100000\r\nEND:VEVENT\r\n"
+	evs := read(t, "Calendar/file.ics", "BEGIN:VCALENDAR\r\nX-WR-CALNAME:"+strings.Repeat("ä", 5000)+"\r\nX-WR-TIMEZONE:Europe/Berlin\r\n"+event+
+		"END:VCALENDAR\r\nBEGIN:VCALENDAR\r\nX-WR-TIMEZONE:"+strings.Repeat("x", 5000)+"\r\n"+event+"END:VCALENDAR\r\n")
+	if len(evs) != 2 {
+		t.Fatalf("read %d events", len(evs))
+	}
+	if evs[0].Metadata["calendar"] != strings.Repeat("ä", 100) || evs[0].OccurredAt.Hour() != 8 {
+		t.Errorf("first = %+v", evs[0])
+	}
+	if evs[1].Metadata["calendar"] != "file" || evs[1].OccurredAt.Hour() != 10 {
+		t.Errorf("second = %+v", evs[1])
+	}
+	if long := read(t, "Calendar/"+strings.Repeat("x", 5000)+".ics", event); len(long[0].Metadata["calendar"].(string)) != 200 {
+		t.Errorf("the name of the file is not bounded: %d bytes", len(long[0].Metadata["calendar"].(string)))
+	}
+}
+
+// Where the clocks go forward at midnight the day begins at one.
+func TestWholeDayWithoutMidnight(t *testing.T) {
+	for zone, day := range map[string]string{"America/Sao_Paulo": "20171015", "America/Havana": "20240310", "Europe/Berlin": "20240331"} {
+		ev := read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:"+zone+"\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:"+day+"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")[0]
+		l, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := ev.OccurredAt.In(l)
+		if at.Format("20060102") != day || at.Add(-time.Second).Format("20060102") == day {
+			t.Errorf("%s: %s begins at %v", zone, day, at)
+		}
 	}
 }
 
