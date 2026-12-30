@@ -37,5 +37,11 @@ test('import a Reddit export and find its events', async ({ page }) => {
   const group = page.getByLabel('Group repetitive events');
   if (await group.isChecked()) await group.uncheck();
   await expect(page.locator('.ev .title', { hasText: 'Why I moved to Rust' })).toHaveCount(1);
-  await expect(page.locator('.ev .title', { hasText: 'Weekly self-hosting wins' })).toHaveCount(0);
+  const sources = await page.locator('.ev .src').allInnerTexts();
+  expect(sources.length).toBeGreaterThan(3);
+  expect(sources.filter((x) => x !== 'Reddit')).toEqual([]);
+  const labels = await page.request.get('/api/connections');
+  const mine = (await labels.json()).connections.find((c) => c.label === label);
+  expect(page.url()).toContain('connection=' + mine.id);
+  expect(sources.length).toBe(mine.events);
 });

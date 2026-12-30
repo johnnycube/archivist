@@ -142,7 +142,10 @@ test('a star, a note and a tag stay; the tag filters the timeline', async ({ pag
     .getByRole('button', { name: 'Remove the tag ' + tag })
     .click();
   await dialog(page).getByRole('textbox', { name: 'Your note' }).fill('');
+  const saved = page.waitForResponse((r) => r.url().endsWith(`/api/events/${id}/annotation`));
   await dialog(page).getByRole('button', { name: 'Save the note' }).click();
-  await dialog(page).getByRole('button', { name: 'Close' }).click();
-  await expect(page.locator('.ev .note')).toHaveCount(0);
+  expect((await saved).ok()).toBe(true);
+  // The list is empty by now (its tag filter matches nothing): ask the server.
+  const left = await (await page.request.get(`/api/events/${id}`)).json();
+  expect([left.favourite, left.note, left.tags]).toEqual([undefined, undefined, undefined]);
 });
