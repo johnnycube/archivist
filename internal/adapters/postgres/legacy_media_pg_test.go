@@ -313,29 +313,55 @@ func TestAnImportDeletedWhileItRuns(t *testing.T) {
 	}
 }
 
-// One file under many names is one blob to delete, and one question whether
-// another import has it.
-func TestAnImportOfOneFileUnderManyNamesIsDeletedQuickly(t *testing.T) {
-	db := emptyDB(t)
-	env := envOf(db)
-	jobs := postgres.NewJobs(db)
-	u := env.NewUser(t)
-	id := env.NewJob(t, u)
-	media := make([]app.JobBlob, 20_000)
-	for i := range media {
-		media[i] = app.JobBlob{Path: "s/" + strconv.Itoa(i), Key: "s/sha256/same", Bytes: 1}
-	}
-	if _, err := jobs.RecordBlobs(context.Background(), u, id, media); err != nil {
-		t.Fatal(err)
-	}
-	job, _, err := jobs.Get(context.Background(), u, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // it was 30 s, now it is some ms
-	defer cancel()
-	if outcome, left, err := jobs.Delete(ctx, u, id, job.UpdatedAt); err != nil || outcome != app.JobHasMedia || len(left) != 1 {
-		t.Fatalf("Delete = %v with %d keys, %v; want one key", outcome, len(left), err)
+// The deletion of a large import holds the user's ledgers for a moment only,
+// also when the database knows nothing yet of the size of the import.
+func TestALargeImportIsDeletedQuickly(t *testing.T) {
+	for name, key := range map[string]func(i int) string{
+		"many files":                func(i int) string { return "s/sha256/" + strconv.Itoa(i) },
+		"one file under many names": func(int) string { return "s/sha256/same" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := emptyDB(t)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			env := envOf(db)
+			jobs := postgres.NewJobs(db)
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`ALTER TABLE import_job_blobs SET (autovacuum_enabled=false)`)
+			defer exec(`ALTER TABLE import_job_blobs RESET (autovacuum_enabled)`)
+			other := env.NewUser(t)
+			if _, err := jobs.RecordBlobs(ctx, other, env.NewJob(t, other), []app.JobBlob{{Path: "s/x", Key: "s/sha256/x", Bytes: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			exec(`ANALYZE import_job_blobs`)
+
+			u := env.NewUser(t)
+			id := env.NewJob(t, u)
+			media := make([]app.JobBlob, 40_000)
+			keys := map[string]bool{}
+			for i := range media {
+				media[i] = app.JobBlob{Path: "s/" + strconv.Itoa(i), Key: key(i), Bytes: 1}
+				keys[media[i].Key] = true
+			}
+			if _, err := jobs.RecordBlobs(ctx, u, id, media); err != nil {
+				t.Fatal(err)
+			}
+			job, _, err := jobs.Get(ctx, u, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quick, cancel := context.WithTimeout(ctx, 5*time.Second) // it takes some 100 ms
+			defer cancel()
+			outcome, left, err := jobs.Delete(quick, u, id, job.UpdatedAt)
+			if want := min(len(keys), 10_000); err != nil || outcome != app.JobHasMedia || len(left) != want {
+				t.Fatalf("Delete = %v with %d keys, %v; want %d", outcome, len(left), err, want)
+			}
+		})
 	}
 }
 
