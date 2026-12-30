@@ -127,11 +127,15 @@ func TestRecordBlobsWithPathsThatAreNoUTF8(t *testing.T) {
 		t.Errorf("MediaKey = %q, %v, %v; want the last entry's", got, ok, err)
 	}
 	// The longest path LedgerPath gives fits the index, whatever is in it.
-	random := make([]byte, 1295)
+	random := make([]byte, 4000)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{hex.EncodeToString(random), strings.Repeat(hex.EncodeToString(random), 20)} {
+	name := hex.EncodeToString(random)
+	for !strings.HasSuffix(app.LedgerPath("whatsapp", name), name) {
+		name = name[1:]
+	}
+	for _, name := range []string{name, strings.Repeat(name, 20)} {
 		path := app.LedgerPath("whatsapp", name)
 		if _, err := jobs.RecordBlobs(ctx, u, job, []app.JobBlob{{Path: path, Key: "s/sha256/9", Bytes: 9}}); err != nil {
 			t.Errorf("a path of %d bytes (name of %d): %v", len(path), len(name), err)

@@ -245,7 +245,23 @@ func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.
 		}
 		sort.Slice(orphaned, func(a, b int) bool { return orphaned[a].Key < orphaned[b].Key })
 	}
+	for _, b := range orphaned {
+		ledger[app.UndeletedPath(b.Key)] = ledgerEntry{key: b.Key, bytes: b.Bytes}
+	}
 	return orphaned, nil
+}
+
+// ForgetBlobs removes the entries of blobs that are deleted.
+func (j *Jobs) ForgetBlobs(_ context.Context, userID, jobID string, keys []string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
+		return nil
+	}
+	for _, k := range keys {
+		delete(j.blobs[jobID], app.UndeletedPath(k))
+	}
+	return nil
 }
 
 // ReleaseLegacyMedia returns none: this store never held media stored by path.

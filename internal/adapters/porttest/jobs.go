@@ -865,8 +865,29 @@ func RunJobs(t *testing.T, factory func(t *testing.T) (app.Jobs, Env)) {
 		if got, _, _ := jobs.MediaKey(ctx, u, a.ID, "s/x.jpg"); got != "s/sha256/three" {
 			t.Errorf("MediaKey = %q, want the last entry's", got)
 		}
+		// The replaced ones count, and belong to the job, until they are gone.
+		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 16 {
+			t.Errorf("BlobBytes = %d, want 16 (one and two are not deleted yet)", use.BlobBytes)
+		}
+		if err := jobs.ForgetBlobs(ctx, other, a.ID, []string{"s/sha256/one"}); err != nil {
+			t.Error(err)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, a.ID, []string{"s/sha256/one", "s/sha256/kept", "s/never"}); err != nil {
+			t.Error(err)
+		}
+		if got, err := jobs.ExclusiveBlobs(ctx, u, a.ID); err != nil || !slices.Equal(got, []string{"s/sha256/kept", "s/sha256/three", "s/sha256/two"}) {
+			t.Errorf("ExclusiveBlobs = %v, %v; want all but one", got, err)
+		}
+		if err := jobs.ForgetBlobs(ctx, u, a.ID, []string{"s/sha256/two"}); err != nil {
+			t.Error(err)
+		}
 		if use, _ := jobs.Usage(ctx, u); use.BlobBytes != 13 {
 			t.Errorf("BlobBytes = %d, want 13", use.BlobBytes)
+		}
+		for _, c := range []struct{ user, job string }{{u, unknownID}, {u, malformedID}, {malformedID, a.ID}} {
+			if err := jobs.ForgetBlobs(ctx, c.user, c.job, []string{"s/sha256/three"}); err != nil {
+				t.Errorf("ForgetBlobs(%q, %q) = %v", c.user, c.job, err)
+			}
 		}
 	})
 

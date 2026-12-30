@@ -909,7 +909,7 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 				case cr.err != nil:
 					return err // the member could not be read: the archive's fault
 				}
-				ledger.addUnsure(JobBlob{Key: key, Bytes: cr.n})
+				ledger.addUnsure(key, size)
 				return serverFault{fmt.Errorf("store media: %w", err)}
 			}
 			quota.add(cr.n)
@@ -974,7 +974,7 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 	// What was stored is recorded whatever the outcome — also when the run was
 	// cancelled or the provider crashed — so a failed import's media is deleted
 	// with it too.
-	if lerr := ledger.settle(context.WithoutCancel(ctx)); lerr != nil {
+	if lerr := ledger.settle(ctx); lerr != nil {
 		w.log().Error("stored media not recorded: the import must be reprocessed for it to count", "job", job.ID, "files", len(ledger.pending), "err", lerr)
 		if err == nil {
 			err = fmt.Errorf("record stored media: %w", lerr)

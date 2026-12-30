@@ -343,3 +343,74 @@ func TestMediaIsRecordedWhenTheDatabaseFailsForAMoment(t *testing.T) {
 		runMedia(t, a, blobs, zipInOrder(t, [2]string{"x.jpg", "123"}), 3, 1)
 	})
 }
+
+// lostCommit records what it is given, but says it failed the nth time.
+type lostCommit struct {
+	app.Jobs
+	calls *int
+	nth   int
+}
+
+func (j lostCommit) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
+	orphaned, err := j.Jobs.RecordBlobs(ctx, userID, jobID, blobs)
+	if *j.calls++; err == nil && *j.calls == j.nth {
+		return nil, errors.New("connection reset")
+	}
+	return orphaned, err
+}
+
+// The first of two files of one name is in an earlier batch than the second,
+// and the database does not get to say that it was replaced.
+func TestReplacedMediaIsNotForgottenWhenTheAnswerIsLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blobs := newMemBlobs()
+		a := newImportApp(t, blobs)
+		calls := 0
+		a.Worker.Jobs = lostCommit{a.Worker.Jobs, &calls, 2}
+		var members [][2]string
+		for i := range 999 {
+			members = append(members, [2]string{fmt.Sprintf("a%04d.jpg", i), "s"})
+		}
+		members = append(members, [2]string{"b.jpg", strings.Repeat("B", 5000)}, [2]string{"b.jpg", "22"})
+		runMedia(t, a, blobs, zipInOrder(t, members...), 1+5000+2, 3)
+		if calls != 3 {
+			t.Errorf("%d calls, want 3: the test is not about what it says", calls)
+		}
+	})
+}
+
+// refusingBlobs takes no media, and reads nothing of it.
+type refusingBlobs struct{ *memBlobs }
+
+func (b refusingBlobs) Put(ctx context.Context, userID, key string, r io.Reader) error {
+	if strings.Contains(key, "/sha256/") {
+		return errors.New("store down")
+	}
+	return b.memBlobs.Put(ctx, userID, key, r)
+}
+
+// Media that may be stored keeps its size when a second run fails before it
+// reads any of it.
+func TestUnconfirmedMediaKeepsItsSize(t *testing.T) {
+	ctx := context.Background()
+	blobs := newMemBlobs()
+	a := newImportApp(t, blobs)
+	job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "12345"}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, store := range []app.Blobs{lostAnswer{blobs}, refusingBlobs{blobs}} {
+		if i > 0 {
+			if _, err := a.Import.ReprocessJob(ctx, "u1", job.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.Worker.Blobs = store
+		if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+			t.Fatal(did, err)
+		}
+		if use, err := a.Import.Jobs.Usage(ctx, "u1"); err != nil || use.BlobBytes != 5 {
+			t.Errorf("run %d: BlobBytes = %d, %v; want 5", i+1, use.BlobBytes, err)
+		}
+	}
+}

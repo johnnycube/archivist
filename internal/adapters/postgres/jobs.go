@@ -173,7 +173,8 @@ FROM import_jobs WHERE status IN ('queued','running')`).Scan(&st.Queued, &st.Run
 
 // RecordBlobs upserts the entries in one statement (one jsonb parameter),
 // only if the job is the user's, inside a transaction that first reads the
-// keys the entries replace and afterwards reports those now unreferenced. Of
+// keys the entries replace and afterwards reports those now unreferenced,
+// which it records as undeleted. Of
 // entries with the same path (an archive may name two members alike) the last
 // one counts, and the keys of the others are replaced like recorded ones.
 func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
@@ -181,17 +182,12 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 	if len(blobs) == 0 || !isUUID(userID) || !isUUID(jobID) {
 		return orphaned, nil
 	}
-	type entry struct {
-		Path  string `json:"path"`
-		Key   string `json:"key"`
-		Bytes int64  `json:"bytes"`
-	}
-	rows := make([]entry, 0, len(blobs))
+	rows := make([]ledgerRow, 0, len(blobs))
 	at := make(map[string]int, len(blobs)) // path → its row
 	replaced := map[string]int64{}         // key → size, of the entries that are
 	for _, b := range blobs {
 		// Compared as the database will: JSON replaces what is no UTF-8.
-		e := entry{Path: string([]rune(clean(b.Path))), Key: clean(b.Key), Bytes: b.Bytes}
+		e := ledgerRow{Path: string([]rune(clean(b.Path))), Key: clean(b.Key), Bytes: b.Bytes}
 		if i, dup := at[e.Path]; dup {
 			replaced[rows[i].Key] = rows[i].Bytes
 			rows[i] = e
@@ -213,16 +209,7 @@ func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []ap
 	if err := replacedKeys(ctx, tx, userID, jobID, payload, replaced); err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `
-INSERT INTO import_job_blobs (job_id, user_id, path, key, bytes)
-SELECT j.id, j.user_id, x.path, x.key, x.bytes
-FROM import_jobs j, jsonb_to_recordset($3::jsonb) AS x(path text, key text, bytes bigint)
-WHERE j.id=$2 AND j.user_id=$1
-ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload)
-	if err != nil {
-		return nil, err
-	}
-	if n, err := res.RowsAffected(); err != nil {
+	if n, err := upsertLedger(ctx, tx, userID, jobID, payload); err != nil {
 		return nil, err
 	} else if n == 0 { // not the user's job: nothing recorded, nothing replaced
 		return orphaned, tx.Commit()
@@ -230,7 +217,56 @@ ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.
 	if orphaned, err = unreferenced(ctx, tx, userID, replaced); err != nil {
 		return nil, err
 	}
+	if len(orphaned) == 0 {
+		return orphaned, tx.Commit()
+	}
+	rows = rows[:0]
+	for _, b := range orphaned {
+		rows = append(rows, ledgerRow{Path: app.UndeletedPath(b.Key), Key: b.Key, Bytes: b.Bytes})
+	}
+	if payload, err = json.Marshal(rows); err != nil {
+		return nil, err
+	}
+	if _, err := upsertLedger(ctx, tx, userID, jobID, payload); err != nil {
+		return nil, err
+	}
 	return orphaned, tx.Commit()
+}
+
+// ledgerRow is an entry of the ledger as upsertLedger's payload has it.
+type ledgerRow struct {
+	Path  string `json:"path"`
+	Key   string `json:"key"`
+	Bytes int64  `json:"bytes"`
+}
+
+// upsertLedger writes the entries (a JSON array of ledgerRow, each path once)
+// if the job is the user's, and returns how many.
+func upsertLedger(ctx context.Context, tx *sql.Tx, userID, jobID string, payload []byte) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO import_job_blobs (job_id, user_id, path, key, bytes)
+SELECT j.id, j.user_id, x.path, x.key, x.bytes
+FROM import_jobs j, jsonb_to_recordset($3::jsonb) AS x(path text, key text, bytes bigint)
+WHERE j.id=$2 AND j.user_id=$1
+ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ForgetBlobs removes the entries of blobs that are deleted.
+func (j *Jobs) ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error {
+	if len(keys) == 0 || !isUUID(userID) || !isUUID(jobID) {
+		return nil
+	}
+	paths := make([]string, len(keys))
+	for i, k := range keys {
+		paths[i] = app.UndeletedPath(k)
+	}
+	_, err := j.db.ExecContext(ctx, `
+DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND path = ANY($3::text[])`, userID, jobID, pq.Array(paths))
+	return err
 }
 
 // unreferenced are those of the keys (with their sizes) no ledger entry of the
