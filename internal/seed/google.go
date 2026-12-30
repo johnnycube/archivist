@@ -495,10 +495,10 @@ func google(g *gen) {
 func googleCalendar(g *gen, base func(typ string, cat domain.Category, at time.Time) domain.Event) {
 	for i := range 40 {
 		a := []struct{ title, place, body string }{
-			{"Choir rehearsal", "Community hall", ""},
+			{"Choir rehearsal", "Community hall", "Bring the folder with the Christmas songs."},
 			{"Dentist", "Main St 12", "Bring the insurance card."},
 			{"Sprint review", "", "Demo: the import of a new source."},
-			{"Dinner with Max", "Trattoria da Anna", ""},
+			{"Dinner with Max", "Trattoria da Anna", "Table for four, booked under Jane."},
 			{"Bike service", "Bike shop", "Rear wheel, again."},
 			{"Train to Hamburg", "Central station", "Seat 42, coach 7"},
 		}[i%6]
@@ -517,6 +517,7 @@ func googleCalendar(g *gen, base func(typ string, cat domain.Category, at time.T
 	for _, p := range cast {
 		ev := base("google.contacts.contact", domain.CategoryConnection, time.Time{})
 		ev.ExternalID, ev.Title = "g.contact:"+short(p.Name), p.Name
+		ev.Body = g.pick([]string{"Prefers a call.", "Met at the choir.", "Back from holiday in August.", "Has the spare key."})
 		ev.Metadata["phones"], ev.Metadata["emails"] = []string{p.Phone}, []string{p.Handle + "@example.com"}
 		g.add(ev)
 	}

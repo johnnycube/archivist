@@ -2,13 +2,10 @@ package google
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"path"
 	"strings"
 	"time"
-
-	"github.com/emersion/go-ical"
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
@@ -25,7 +22,7 @@ var calendarDirs = []string{"calendar", "kalender", "agenda", "calendario", "goo
 type calendarEx struct{}
 
 func (calendarEx) Match(member string) bool {
-	return stem(member, ".ics") != "" && anyDirIs(member, calendarDirs) && !inChatGroup(member)
+	return stem(member, ".ics") != "" && productDirIs(member, calendarDirs)
 }
 
 // calendarEntry is a component of a calendar with what the file says about all.
@@ -38,32 +35,38 @@ type calendarEntry struct {
 
 func (calendarEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
 	var calendar, zone string
+	entries := 0
 	cr := newComponentReader(r, "VCALENDAR", func(line []byte) {
-		if v, ok := propertyValue(line, "X-WR-CALNAME"); ok {
-			calendar = v
-		} else if v, ok := propertyValue(line, "X-WR-TIMEZONE"); ok {
-			zone = v
+		switch name, p, _ := parseProperty(string(line)); name {
+		case "X-WR-CALNAME":
+			calendar = strings.TrimSpace(textValue(p.value))
+		case "X-WR-TIMEZONE":
+			zone = strings.TrimSpace(p.value)
 		}
 	})
-	return cr.each(func(name string, data []byte) error {
-		if name == "VTIMEZONE" { // the rules of a zone the events name
+	stray, err := cr.each(func(c component) error {
+		if c.name == "VTIMEZONE" && c.whole { // the rules of a zone the events name
 			return nil
 		}
-		payload, err := json.Marshal(calendarEntry{Calendar: calendar, Zone: zone, Name: name, Data: string(data)})
+		entries++
+		if !c.whole {
+			return emit(rec("calendar_unread", unreadComponent(c.data)))
+		}
+		payload, err := json.Marshal(calendarEntry{Calendar: calendar, Zone: zone, Name: c.name, Data: string(c.data)})
 		if err != nil {
 			return err
 		}
 		return emit(rec("calendar_entry", payload))
 	})
-}
-
-// propertyValue is the value of a property without parameters.
-func propertyValue(line []byte, name string) (string, bool) {
-	k, v, ok := strings.Cut(strings.TrimRight(string(line), "\r\n"), ":")
-	if !ok || !strings.EqualFold(k, name) {
-		return "", false
+	if err != nil {
+		return err
 	}
-	return strings.NewReplacer(`\,`, ",", `\;`, ";", `\\`, `\`).Replace(v), true
+	if entries == 0 { // not a calendar, or an empty one
+		stray = cr.stray
+	} else if stray == nil {
+		return nil
+	}
+	return emit(rec("calendar_unread", unreadComponent(stray)))
 }
 
 func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
@@ -74,46 +77,43 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	if e.Name != "VEVENT" {
 		return one(unknown(base, raw, "", nil)), nil
 	}
-	cal, err := ical.NewDecoder(strings.NewReader("BEGIN:VCALENDAR\r\n" + e.Data + "\r\nEND:VCALENDAR\r\n")).Decode()
+	props, err := parseComponent(e.Data)
 	if err != nil {
 		return nil, err
 	}
-	if len(cal.Children) != 1 {
-		return nil, errors.New("not one calendar entry")
-	}
-	props := cal.Children[0].Props
-	zone, err := time.LoadLocation(e.Zone)
-	if err != nil {
+	zone, ok := location(e.Zone)
+	if !ok {
 		zone = time.UTC
 	}
 
 	ev := base
 	ev.Type, ev.Category = "google.calendar.event", domain.CategoryOther
-	ev.Title = firstNonEmpty(propText(props, ical.PropSummary), "Untitled event")
-	ev.Body = propText(props, ical.PropDescription)
-	start, allDay := calendarTime(props.Get(ical.PropDateTimeStart), zone)
+	ev.Title = firstNonEmpty(props.text("SUMMARY"), "Untitled event")
+	ev.Body = props.text("DESCRIPTION")
+	start, allDay := calendarTime(props.first("DTSTART"), zone)
 	ev.OccurredAt = start
 	if allDay {
 		ev.Metadata["all_day"] = true
 	}
 	if start.IsZero() {
-		meta(ev, "start", rawValue(props, ical.PropDateTimeStart))
+		meta(ev, "start", props.raw("DTSTART"))
 	}
-	if end, _ := calendarTime(props.Get(ical.PropDateTimeEnd), zone); !end.IsZero() {
+	if end, _ := calendarTime(props.first("DTEND"), zone); !end.IsZero() {
 		meta(ev, "end", end.Format(time.RFC3339))
 	}
+	meta(ev, "duration", props.raw("DURATION"))
 	calendar := firstNonEmpty(e.Calendar, strings.TrimSuffix(path.Base(raw.Member), path.Ext(raw.Member)))
 	meta(ev, "calendar", calendar)
 	calendarDetails(ev, props, zone)
 
 	// The same appointment lies in every calendar it was put into; the changed
 	// occurrences of a recurring one share its UID.
-	uid := rawValue(props, ical.PropUID)
+	uid := props.raw("UID")
 	if uid == "" {
 		uid = short(e.Data)
 	}
 	ev.ExternalID = "g.calendar:" + short(calendar) + ":" + uid
-	if occurrence := rawValue(props, ical.PropRecurrenceID); occurrence != "" {
+	if occurrence := props.raw("RECURRENCE-ID"); occurrence != "" {
 		ev.ExternalID += ":" + occurrence
 		meta(ev, "occurrence_of", uid)
 	}
@@ -121,70 +121,71 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 }
 
 // calendarDetails adds where an appointment is, with whom and how often.
-func calendarDetails(ev domain.Event, props ical.Props, zone *time.Location) {
-	meta(ev, "location", propText(props, ical.PropLocation))
-	meta(ev, "status", strings.ToLower(propText(props, ical.PropStatus)))
-	meta(ev, "recurrence", rawValue(props, ical.PropRecurrenceRule))
-	meta(ev, "url", rawValue(props, ical.PropURL))
-	meta(ev, "conference", rawValue(props, "X-GOOGLE-CONFERENCE"))
-	if t, _ := calendarTime(props.Get(ical.PropCreated), zone); !t.IsZero() {
+func calendarDetails(ev domain.Event, props properties, zone *time.Location) {
+	meta(ev, "location", props.text("LOCATION"))
+	meta(ev, "status", strings.ToLower(props.text("STATUS")))
+	meta(ev, "recurrence", props.raw("RRULE"))
+	meta(ev, "url", props.raw("URL"))
+	meta(ev, "conference", props.raw("X-GOOGLE-CONFERENCE"))
+	if t, _ := calendarTime(props.first("CREATED"), zone); !t.IsZero() {
 		meta(ev, "created", t.Format(time.RFC3339))
 	}
-	if p := props.Get(ical.PropOrganizer); p != nil {
-		meta(ev, "organizer", person(*p))
-	}
+	meta(ev, "organizer", person(props.first("ORGANIZER")))
 	var attendees []string
-	for _, p := range props.Values(ical.PropAttendee) {
+	for _, p := range props["ATTENDEE"] {
 		if who := person(p); who != "" {
 			attendees = append(attendees, who)
 		}
 	}
-	if len(attendees) > 0 {
-		metaAny(ev, "attendees", attendees)
+	metaList(ev, "attendees", attendees)
+	metaList(ev, "not_on", props.texts("EXDATE")) // occurrences that were deleted
+	metaList(ev, "attachments", props.texts("ATTACH"))
+}
+
+func metaList(ev domain.Event, k string, values []string) {
+	if len(values) > 0 {
+		ev.Metadata[k] = values
 	}
 }
 
 // calendarTime reads a DATE or DATE-TIME. A time in a zone nobody knows is
 // taken to be in the calendar's; a day begins at the calendar's midnight.
-func calendarTime(p *ical.Prop, zone *time.Location) (t time.Time, allDay bool) {
-	if p == nil {
-		return time.Time{}, false
-	}
-	allDay = len(p.Value) == len("20060102")
-	t, err := p.DateTime(zone)
-	if err != nil {
-		if t, err = time.ParseInLocation("20060102T150405", p.Value, zone); err != nil {
-			return time.Time{}, false
+func calendarTime(p property, zone *time.Location) (t time.Time, allDay bool) {
+	v := strings.TrimSpace(p.value)
+	layout := "20060102T150405"
+	switch {
+	case len(v) == len("20060102"):
+		layout, allDay = "20060102", true
+	case strings.HasSuffix(v, "Z"):
+		v, zone = strings.TrimSuffix(v, "Z"), time.UTC
+	default:
+		if l, ok := location(p.param("TZID")); ok {
+			zone = l
 		}
+	}
+	t, err := time.ParseInLocation(layout, v, zone)
+	if err != nil {
+		return time.Time{}, false
 	}
 	return t.UTC(), allDay
 }
 
-func propText(props ical.Props, name string) string {
-	p := props.Get(name)
-	if p == nil {
-		return ""
+// location is the time zone of the name; "Local" would be the server's.
+func location(name string) (*time.Location, bool) {
+	if name == "" || name == "Local" {
+		return nil, false
 	}
-	if s, err := p.Text(); err == nil {
-		return s
-	}
-	return p.Value
-}
-
-func rawValue(props ical.Props, name string) string {
-	if p := props.Get(name); p != nil {
-		return p.Value
-	}
-	return ""
+	l, err := time.LoadLocation(name)
+	return l, err == nil
 }
 
 // person is "Name <address>" of an organizer or attendee, or the one there is.
-func person(p ical.Prop) string {
-	addr := p.Value
+func person(p property) string {
+	addr := strings.TrimSpace(p.value)
 	if len(addr) > len("mailto:") && strings.EqualFold(addr[:len("mailto:")], "mailto:") {
 		addr = addr[len("mailto:"):]
 	}
-	name := p.Params.Get(ical.ParamCommonName)
+	name := p.param("CN")
 	switch {
 	case name == "" || name == addr:
 		return addr

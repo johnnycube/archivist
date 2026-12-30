@@ -2,14 +2,13 @@ package google
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/johnnycube/archivist/internal/bundle"
+	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
 )
 
@@ -78,6 +77,7 @@ func TestImportContacts(t *testing.T) {
 func TestCalendarAndContactMembers(t *testing.T) {
 	for member, want := range map[string]bool{
 		"Takeout/Calendar/a.ics": true, "Takeout/Kalender/a.ICS": true, "Takeout/Contacts/All/a.vcf": true,
+		"Takeout/Drive/Contacts/a.vcf": false, "Contacts/a.vcf": true, "a.vcf": false,
 		"Takeout/Drive/a.ics": false, "Takeout/Drive/a.vcf": false, "Takeout/Calendar/a.txt": false,
 		"Takeout/Google Chat/Groups/DM 1/a.vcf": false,
 	} {
@@ -94,33 +94,156 @@ type limited struct {
 
 func (l limited) MaxRecordBytes() int64 { return l.max }
 
-// One entry is bounded, a file of many is not; a file cut off in an entry
-// yields what there is of it.
-func TestComponentsAreStreamed(t *testing.T) {
-	one := "BEGIN:VCARD\r\nFN:x\r\nBEGIN:X-NESTED\r\nEND:X-NESTED\r\nEND:VCARD\r\n"
-	count := func(in string, limit int64) (n int, last string, err error) {
-		err = newComponentReader(limited{strings.NewReader(in), limit}, "", nil).each(func(_ string, data []byte) error {
-			n, last = n+1, string(data)
-			return nil
-		})
-		return n, last, err
+// read is what becomes of a file: the events, in order.
+func read(t *testing.T, member, content string) []domain.Event {
+	t.Helper()
+	return readLimited(t, member, content, 0)
+}
+
+func readLimited(t *testing.T, member, content string, limit int64) []domain.Event {
+	t.Helper()
+	var ex provider.Extractor = calendarEx{}
+	if strings.HasSuffix(member, ".vcf") {
+		ex = contactsEx{}
 	}
-	if n, last, err := count(strings.Repeat(one, 1000), 200); n != 1000 || last != one || err != nil {
-		t.Errorf("read %d entries, %v; last %q", n, err, last)
+	var out []domain.Event
+	err := ex.Extract(member, limited{strings.NewReader(content), limit}, func(r provider.RawRecord) error {
+		r.Member = member
+		evs, err := New().Normalize(context.Background(), r)
+		out = append(out, evs...)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
 	}
-	if n, last, err := count(one+"begin:vcard\nFN:cut", 200); n != 2 || last != "begin:vcard\nFN:cut" || err != nil {
-		t.Errorf("read %d entries, %v; last %q", n, err, last)
-	}
-	for name, in := range map[string]string{
-		"one long line":  "BEGIN:VCARD\r\nNOTE:" + strings.Repeat("x", 9000),
-		"many lines":     "BEGIN:VCARD\r\n" + strings.Repeat("NOTE:x\r\n", 200),
-		"outside of one": strings.Repeat("x", 9000),
-	} {
-		if _, _, err := count(in, 200); !errors.Is(err, bundle.ErrRecordTooLarge) {
-			t.Errorf("%s: err = %v, want ErrRecordTooLarge", name, err)
+	return out
+}
+
+func titles(events []domain.Event) string {
+	var out []string
+	for _, ev := range events {
+		if ev.Type == "google.unknown" {
+			out = append(out, "?")
+		} else {
+			out = append(out, ev.Title)
 		}
 	}
-	if evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: "contact", Payload: []byte("BEGIN:VCARD\nFN:cut")}); err != nil || len(evs) != 1 {
-		t.Errorf("a cut card = %v, %v", evs, err)
+	return strings.Join(out, "|")
+}
+
+// Whatever is wrong with an entry, the ones around it are read, and it is seen
+// to be missing ("?").
+func TestEntriesThatCannotBeRead(t *testing.T) {
+	const ics, vcf = "Calendar/a.ics", "Contacts/a.vcf"
+	event := func(s string) string { return "BEGIN:VEVENT\r\nSUMMARY:" + s + "\r\nEND:VEVENT\r\n" }
+	card := func(s string) string { return "BEGIN:VCARD\r\nFN:" + s + "\r\nEND:VCARD\r\n" }
+	cal := func(s string) string { return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + s + "END:VCALENDAR\r\n" }
+	for name, c := range map[string]struct{ member, content, want string }{
+		"calendar":                {ics, cal(event("a") + event("b")), "a|b"},
+		"two calendars":           {ics, cal(event("a")) + cal(event("b")), "a|b"},
+		"text that looks like it": {ics, cal(event("a\r\n end: 9pm") + event("b\r\n begin: 9pm") + event("c\r\n END:VEVENT")), "aend: 9pm|bbegin: 9pm|cEND:VEVENT"},
+		"in a line of its own":    {ics, cal(event("a\r\nbegin: 9pm\r\nEND:VALARM") + event("b")), "a|b"},
+		"no end":                  {ics, cal("BEGIN:VEVENT\r\nSUMMARY:x\r\n" + event("b")), "?|b"},
+		"alarm without an end":    {ics, cal("BEGIN:VEVENT\r\nBEGIN:VALARM\r\nEND:VEVENT\r\n" + event("b")), "?|b"},
+		"cut off":                 {ics, "BEGIN:VCALENDAR\r\n" + event("a") + "BEGIN:VEVENT\r\nSUMMARY:x", "a|?"},
+		"too long":                {ics, cal(event("a") + event(strings.Repeat("x", 500)) + event("b")), "a|?|b"},
+		"too many lines":          {ics, cal(event("a") + event("x"+strings.Repeat("\r\nX:1", 100)) + event("b")), "a|?|b"},
+		"empty calendar":          {ics, cal("BEGIN:VTIMEZONE\r\nTZID:x\r\nEND:VTIMEZONE\r\n"), "?"},
+		"not a calendar":          {ics, "<html>", "?"},
+		"empty file":              {ics, "", "?"},
+		"content around it":       {ics, "hello\r\n" + cal(event("a")), "a|?"},
+		"cards":                   {vcf, card("a") + "\r\n" + card("b"), "a|b"},
+		"byte order mark":         {vcf, "\ufeff" + card("a") + card("b"), "a|b"},
+		"folded note":             {vcf, card("a\r\nNOTE:from\r\n begin: 9am") + card("b"), "a|b"},
+		"card cut off":            {vcf, card("a") + "BEGIN:VCARD\r\nFN:x", "a|?"},
+		"card too long":           {vcf, card(strings.Repeat("x", 500)) + card("b"), "?|b"},
+		"nameless card":           {vcf, "BEGIN:VCARD\r\nEND:VCARD\r\n" + card("b"), "?|b"},
+		"line without a card":     {vcf, card("a") + "FN:x\r\n" + card("b"), "a|b|?"},
+		"not a card":              {vcf, "hello", "?"},
+	} {
+		if got := titles(readLimited(t, c.member, c.content, 400)); got != c.want {
+			t.Errorf("%s: read %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestCalendarText(t *testing.T) {
+	read1 := func(lines ...string) domain.Event {
+		evs := read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Fam\r\n ily\r\nBEGIN:VEVENT\r\n"+strings.Join(lines, "\r\n")+"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+		if len(evs) != 1 {
+			t.Fatalf("read %d events", len(evs))
+		}
+		return evs[0]
+	}
+	// A fold in the middle of a character; a comma nobody escaped.
+	ev := read1("SUMMARY:K\xc3\r\n \xa4the, Bob", `DESCRIPTION:a\, b\; c\\n\nd`, "EXDATE;TZID=Europe/Berlin:20240101T100000", "DURATION:PT1H")
+	if ev.Title != "Käthe, Bob" || ev.Body != "a, b; c\\n\nd" || ev.Metadata["calendar"] != "Family" ||
+		fmt.Sprint(ev.Metadata["not_on"]) != "[20240101T100000]" || ev.Metadata["duration"] != "PT1H" {
+		t.Errorf("event = %+v", ev)
+	}
+	// Quoted parameters may have the separators in them.
+	ev = read1(`ORGANIZER;X="a;CN=no:";CN="Doe; Jane: MD":mailto:jane@example.com`)
+	if ev.Metadata["organizer"] != "Doe; Jane: MD <jane@example.com>" {
+		t.Errorf("organizer = %v", ev.Metadata["organizer"])
+	}
+	// "Local" is the time zone of the server, not of the calendar.
+	if ev = read1("DTSTART;TZID=Local:20240704T100000"); !ev.OccurredAt.Equal(time.Date(2024, 7, 4, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("OccurredAt = %v", ev.OccurredAt)
+	}
+}
+
+func TestContactText(t *testing.T) {
+	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nTEL:1\r\nTEL:1\r\nNOTE:a\\; b\r\nitem1.URL:https\\://a.example.com\r\nORG:A\\;B;C\r\nCATEGORIES:x\\,y,z\r\nEND:VCARD\r\n")[0]
+	if ev.Body != "a; b" || fmt.Sprint(ev.Metadata["urls"]) != "[https://a.example.com]" || ev.Metadata["organization"] != "A;B, C" ||
+		fmt.Sprintf("%q", ev.Metadata["labels"]) != `["x,y" "z"]` || fmt.Sprint(ev.Metadata["phones"]) != "[1]" {
+		t.Errorf("contact = %+v", ev)
+	}
+}
+
+// Contacts that share nothing but the name are two; the link to the picture
+// makes no other contact.
+func TestContactIDs(t *testing.T) {
+	id := func(lines string) string {
+		return read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:John\r\n"+lines+"END:VCARD\r\n")[0].ExternalID
+	}
+	if id("BDAY:2000-01-01\r\n") == id("NOTE:x\r\n") {
+		t.Error("two contacts of one name have the same id")
+	}
+	if id("NOTE:x\r\nPHOTO:https://a\r\n") != id("PHOTO:https://b\r\nNOTE:x\r\n") {
+		t.Error("the picture changes the id of a contact")
+	}
+	if id("TEL:1\r\nNOTE:x\r\n") != id("TEL:1\r\n") {
+		t.Error("a note changes the id of a contact with a number")
+	}
+}
+
+// An entry as large as the limit takes no time to speak of, whatever it is
+// made of. (The generous bound tells linear from quadratic: seconds per MiB.)
+func TestLargeEntriesAreLinear(t *testing.T) {
+	const n = maxComponentBytes - 100
+	many := func(line func(i int) string) string {
+		var b strings.Builder
+		for i := 0; b.Len() < n-40; i++ {
+			b.WriteString(line(i))
+		}
+		return b.String()
+	}
+	for name, body := range map[string]string{
+		"a long parameter": "ATTENDEE;CN=" + strings.Repeat("x", n-40) + ":mailto:a\r\n",
+		"many parameters":  "ATTENDEE;" + strings.Repeat("a=b;", n/4-20) + "CN=x:mailto:a\r\n",
+		"many quotes":      "ATTENDEE;CN=" + strings.Repeat(`"`, n-41) + ":mailto:a\r\n",
+		"many numbers":     many(func(i int) string { return fmt.Sprintf("TEL:%d\r\n", i) }),
+		"many names":       many(func(i int) string { return fmt.Sprintf("X%d:\r\n", i) }),
+		"many parts":       "ADR:" + strings.Repeat(";a", n/2-20) + "\r\n",
+	} {
+		start := time.Now()
+		evs := append(read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"+body+"END:VEVENT\r\nEND:VCALENDAR\r\n"),
+			read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:x\r\n"+body+"END:VCARD\r\n")...)
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+		if got := titles(evs); got != "Untitled event|x" {
+			t.Errorf("%s: read %q", name, got)
+		}
 	}
 }

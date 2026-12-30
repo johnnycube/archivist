@@ -146,8 +146,8 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			// Photos
 			{Type: "google.photos.photo", Category: domain.CategoryMedia, HasBody: true},
 			// Calendar, Contacts
-			{Type: "google.calendar.event", Category: domain.CategoryOther},
-			{Type: "google.contacts.contact", Category: domain.CategoryConnection},
+			{Type: "google.calendar.event", Category: domain.CategoryOther, HasBody: true},
+			{Type: "google.contacts.contact", Category: domain.CategoryConnection, HasBody: true},
 			{Type: "google.unknown", Category: domain.CategoryOther},
 		},
 	}
@@ -423,6 +423,8 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeSavedList(base, raw)
 	case "calendar_entry":
 		return normalizeCalendarEntry(base, raw)
+	case "calendar_unread", "contact_unread":
+		return one(unknown(base, raw, "", map[string]string{"content": string(raw.Payload)})), nil
 	case "contact":
 		return normalizeContact(base, raw)
 	case "keep_note":
