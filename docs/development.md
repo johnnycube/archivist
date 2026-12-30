@@ -98,6 +98,7 @@ make lint         # golangci-lint (ratcheted), prettier, eslint, actionlint, ziz
 make cover        # coverage floors (.testcoverage.yml, frontend/vitest.config.js)
 make audit        # govulncheck, go mod tidy -diff, go-licenses, gitleaks, npm audit, knip
 make check        # lint test cover audit build + fleetlint — what CI runs
+make e2e          # browser tests (Playwright + axe) against the real server; needs a browser
 make mutate       # gremlins mutation testing of internal/app
 make export-docs  # regenerate docs/exports.md from frontend/src/lib/exportGuides.js
 make icons        # render the icon set from frontend/static/favicon.svg
@@ -204,5 +205,14 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   in-process fake covers the rest.
 - The frontend has Vitest unit tests (`frontend/src/lib/*.test.js`) with
   coverage floors on the tested modules.
+- Browser tests (`frontend/e2e`, `make e2e`, CI job `e2e`): Playwright starts
+  the real server (`go run ./cmd/server`, in-memory store, demo data) and
+  drives it in Chromium: an axe audit (WCAG 2.2 AA + best practices) of every
+  view, the event dialog by keyboard and mouse, annotations, an import through
+  the form. One worker, one login (`auth.setup.js`; the login rate limit).
+  Not part of `make check`: they need a browser (`npx playwright install
+  chromium`, or `E2E_CHROMIUM=/usr/bin/chromium make e2e`) and the `zip`
+  program. The server's data goes to `frontend/.e2e-data` (`make clean`). A new view or
+  dialog gets a line in `e2e/a11y.spec.js`.
 - Known memory-vs-PostgreSQL differences: search tokenization (memory returns a
   superset), timestamp precision (PostgreSQL: microseconds).

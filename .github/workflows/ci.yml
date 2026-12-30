@@ -117,6 +117,39 @@ jobs:
       - name: Build image
         run: docker buildx build --build-arg VERSION="$GITHUB_SHA" -t "archivist:$GITHUB_SHA" .
 
+  # Browser tests: Playwright drives the built server (in-memory store, demo
+  # data) in Chromium, with an axe audit of every view. Their own job because
+  # they need a browser; `make check` stays what runs on any machine.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain and tools from mise.toml
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: true
+          cache: true
+      - name: Frontend dependencies
+        run: cd frontend && npm ci
+      - name: Chromium for Playwright
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: make e2e
+        run: make e2e
+      # playwright.config.js keeps the trace of a failed test - also of one
+      # that passed on its second try, which leaves the job green.
+      - name: Keep the traces of failed tests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-traces
+          path: frontend/test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Mutation testing of the application core (fleetlint quality/mutation-gate):
   # weekly and on demand, not on every push.
   mutate:
