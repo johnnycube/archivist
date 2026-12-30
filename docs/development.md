@@ -141,7 +141,7 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   security: every method touching user data takes a `userID` and must scope
   by it; the suites check that.
 - **OpenAPI**: `internal/adapters/rest/openapi.yaml` (3.1, hand-written, embedded, served at
-  `GET /api/openapi.yaml` without login) describes every route. `openapi_test.go` fails when a
+  `GET /api/openapi.yaml` without login) describes every route but itself. `openapi_test.go` fails when a
   registered route (`Server.Routes()`) is missing from it or the other way round, when a `$ref`
   dangles, an `operationId` is missing or repeated, or its `session` security disagrees with what
   the server answers without a cookie. A new or changed endpoint is edited there too.

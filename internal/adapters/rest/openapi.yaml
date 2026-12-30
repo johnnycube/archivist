@@ -32,7 +32,8 @@ info:
     `{"error": "<message for a person>"}`; a few
     carry a machine-readable `code` beside it. `429` answers come with
     `Retry-After`. A malformed value of a parameter an operation takes is a
-    `400`, never ignored; a parameter it does not take is not looked at.
+    `400`, never ignored (but `fresh`, where anything but `1` means no);
+    a parameter it does not take is not looked at.
 
     **Limits.** Requests are rate-limited per client address, per group of
     routes and over the whole API.
@@ -777,8 +778,8 @@ paths:
       description: |
         Events are ordered by `occurred_at`, newest first, undated events
         last. `next_cursor` of one page is the `cursor` of the next; `total`
-        and `facets` describe the whole filtered set and come with the
-        first page only.
+        and `facets` describe the whole filtered set on the first page only:
+        on a page asked with a `cursor` they are `0` and empty lists.
 
         With `collapse=1` runs of repetitive events (one source and type,
         close in time) arrive folded: the page is `items`, each either an
@@ -945,6 +946,7 @@ paths:
             '*/*':
               schema: { type: string, format: binary }
         '206': { description: The requested range. }
+        '416': { description: 'The range cannot be served; the answer is plain text, not JSON.' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /api/export/events:
@@ -1199,6 +1201,7 @@ components:
         linked_providers:
           type: array
           items: { type: string }
+          description: Filled by `GET /api/auth/me` only; the logins answer `[]`.
     OIDCProvider:
       type: object
       required: [id, name]
@@ -1362,7 +1365,7 @@ components:
             type: object
             required: [blob_key]
             properties:
-              blob_key: { type: string }
+              blob_key: { type: string, description: 'Empty for an attachment the export only linked to: it has a `url` and no file here.' }
               mime: { type: string }
               url: { type: string }
         metadata:
