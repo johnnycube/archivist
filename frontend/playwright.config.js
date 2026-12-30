@@ -37,10 +37,12 @@ export default defineConfig({
     url: baseURL + '/readyz',
     reuseExistingServer: false,
     timeout: 120_000,
-    // The variables below are laid over the shell's: a server setting exported
-    // there (BLOB_S3_*, PUBLIC_URL, ...) would reach this server too.
+    // The variables below are laid over the shell's: another server setting
+    // exported there (BLOB_S3_*, SMTP_*, ...) would reach this server too.
     env: {
       DATABASE_URL: 'memory',
+      ALLOW_SIGNUP: '0',
+      PUBLIC_URL: '',
       SEED_DEMO: '1',
       COOKIE_SECURE: '0',
       ADDR: `127.0.0.1:${port}`,

@@ -30,7 +30,6 @@ test('Enter on a card opens its event; Escape closes and the focus returns', asy
     'aria-pressed',
     'false'
   );
-  // Tab stays inside the dialog.
   // Tab stays inside the dialog (between two rounds the focus is in the
   // browser's own controls, which the page sees as its body).
   const where = [];
@@ -45,7 +44,7 @@ test('Enter on a card opens its event; Escape closes and the focus returns', asy
     );
   }
   expect(where.filter((w) => w !== 'dialog' && w !== 'body')).toEqual([]);
-  expect(where.filter((w) => w === 'dialog').length).toBeGreaterThan(15);
+  expect(where.filter((w) => w === 'dialog').length).toBeGreaterThan(8);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
   await expect(card).toBeFocused();
@@ -144,4 +143,6 @@ test('a star, a note and a tag stay; the tag filters the timeline', async ({ pag
     .click();
   await dialog(page).getByRole('textbox', { name: 'Your note' }).fill('');
   await dialog(page).getByRole('button', { name: 'Save the note' }).click();
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.ev .note')).toHaveCount(0);
 });

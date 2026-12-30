@@ -56,6 +56,7 @@ test: ## All tests with the race detector (Postgres and S3 integration tests ski
 	cd frontend && npx vitest run
 
 e2e: web ## Browser tests (Playwright + axe) against the real server with demo data; E2E_CHROMIUM=/path uses a browser of the machine
+	go build -o /dev/null ./cmd/server # compile here, not inside the time Playwright gives its server to start
 	cd frontend && npx playwright test
 
 test-pg: ## Run all Go tests including the Postgres AND S3 integration tests (make dev-db dev-s3)
