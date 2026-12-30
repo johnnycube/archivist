@@ -112,10 +112,10 @@
           </a>
         </div>
 
-        <h3>Where to request it</h3>
+        <h2>Where to request it</h2>
         <p class="where"><RichText text={g.where} /></p>
         {#each g.steps as block}
-          {#if block.title}<h4>{block.title}</h4>{/if}
+          {#if block.title}<h3>{block.title}</h3>{/if}
           <ol>
             {#each block.items as it}<li><RichText text={it} /></li>{/each}
           </ol>
@@ -128,15 +128,15 @@
           </ul>
         </div>
 
-        <h3>How long it takes, how it arrives</h3>
+        <h2>How long it takes, how it arrives</h2>
         <p><RichText text={g.delivery} /></p>
 
-        <h3>Upload to Archivist</h3>
+        <h2>Upload to Archivist</h2>
         <ul>
           {#each g.upload as u}<li><RichText text={u} /></li>{/each}
         </ul>
 
-        <h3>What you get</h3>
+        <h2>What you get</h2>
         <p class="types">
           {#each g.events as e}<span class="type chip">{g.id}.{e}</span>{' '}{/each}
         </p>
@@ -300,14 +300,14 @@
   .ext.primary {
     border-color: color-mix(in srgb, var(--src) 60%, var(--border));
   }
-  h3 {
+  h2 {
     font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
     margin: 16px 0 4px;
   }
-  h4 {
+  h3 {
     font-size: 13px;
     margin: 10px 0 2px;
   }

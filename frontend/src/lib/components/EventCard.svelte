@@ -47,12 +47,14 @@
       {#if time}<span class="mono">{time}</span>{/if}
       <span class="mono dim">{event.type}</span>
       <span class="grow"></span>
-      {#if event.favourite}<span class="star" title="Favourite" aria-label="Favourite">★</span>{/if}
+      {#if event.favourite}<span class="star" role="img" title="Favourite" aria-label="Favourite">
+          ★
+        </span>{/if}
       <span class="badge cat-{cat}">{cat}</span>
     </div>
     <button class="open" type="button">
       {#if event.title}<span class="title">{event.title}</span>{:else}<span class="vh">
-          Open this {event.type} event
+          {event.body ? event.body.slice(0, 80) : 'Open this ' + event.type + ' event'}
         </span>{/if}
     </button>
     {#if event.note}<div class="note" title="Your note">✎ {event.note}</div>{/if}
@@ -224,7 +226,8 @@
     border: 1px solid color-mix(in srgb, var(--src) 45%, transparent);
   }
   .src {
-    color: var(--src);
+    /* lightened: several sources' own colours are too dark for text here */
+    color: color-mix(in srgb, var(--src) 60%, white);
     font-weight: 600;
     font-size: 12.5px;
   }
@@ -255,8 +258,11 @@
     text-align: left;
     user-select: text;
   }
-  .open:focus-visible {
-    outline: none; /* the card shows the focus, above */
+  /* The card shows the focus, above - where the browser can select it. */
+  @supports selector(:has(*)) {
+    .open:focus-visible {
+      outline: none;
+    }
   }
   .title {
     display: block;

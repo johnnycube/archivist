@@ -137,15 +137,14 @@
         <div class="facets">
           {#each facets[key] as f}
             {@const hv = dominates(facets[key], f)}
-            <div
+            <button
+              type="button"
               class="facet"
               class:active={filters[key].has(f.value)}
+              aria-pressed={filters[key].has(f.value)}
               class:hv
               title={hv ? `${f.value} — high-volume ${HV_NOUN[key]}` : f.value}
               on:click={() => toggle(key, f.value)}
-              on:keydown={(e) => e.key === 'Enter' && toggle(key, f.value)}
-              role="button"
-              tabindex="0"
             >
               <span class="v">
                 {#if key === 'sources'}<i class="dot" style="background:{platform(f.value).color}"
@@ -158,7 +157,7 @@
                     ▲
                   </span>{/if}
               </span>
-            </div>
+            </button>
           {/each}
         </div>
       {:else}<div class="muted" style="font-size:12px">—</div>{/if}
@@ -170,21 +169,20 @@
       <h2>Connection</h2>
       <div class="facets">
         {#each choices as c (c.id)}
-          <div
+          <button
+            type="button"
             class="facet"
             class:active={filters.connections.has(c.id)}
+            aria-pressed={filters.connections.has(c.id)}
             title={c.unknown
               ? 'The connections could not be loaded. Click to take this filter off.'
               : connectionName(c) + ' — ' + platform(c.source).label}
             on:click={() => toggle('connections', c.id)}
-            on:keydown={(e) => e.key === 'Enter' && toggle('connections', c.id)}
-            role="button"
-            tabindex="0"
           >
             <span class="v">
               <i class="dot" style="background:{platform(c.source).color}"></i>{connectionName(c)}
             </span><span class="c">{c.unknown ? '' : (c.events || 0).toLocaleString()}</span>
-          </div>
+          </button>
         {/each}
       </div>
       <div class="hint">
@@ -198,17 +196,16 @@
       <h2>Tag</h2>
       <div class="facets">
         {#each tagList as t (t.tag)}
-          <div
+          <button
+            type="button"
             class="facet"
             class:active={filters.tags.has(t.tag)}
+            aria-pressed={filters.tags.has(t.tag)}
             title={t.tag}
             on:click={() => toggle('tags', t.tag)}
-            on:keydown={(e) => e.key === 'Enter' && toggle('tags', t.tag)}
-            role="button"
-            tabindex="0"
           >
             <span class="v">{t.tag}</span><span class="c">{(t.events || 0).toLocaleString()}</span>
-          </div>
+          </button>
         {/each}
       </div>
       <div class="hint">
@@ -283,6 +280,11 @@
     padding: 0 4px;
   }
   .facet {
+    width: 100%;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
     display: flex;
     align-items: center;
     justify-content: space-between;

@@ -244,7 +244,7 @@
     font-weight: 600;
   }
   .src {
-    color: var(--src);
+    color: color-mix(in srgb, var(--src) 60%, white);
     font-weight: 600;
     font-size: 12.5px;
   }

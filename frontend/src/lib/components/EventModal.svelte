@@ -116,11 +116,18 @@
   // is still in the page; here it leaves the page, so the action does it.
   function modal(node) {
     const opener = document.activeElement;
+    const id = event?.id;
     node.showModal();
     return {
       destroy() {
         if (node.open) node.close();
-        if (opener?.isConnected) opener.focus();
+        // Opened with the keyboard shortcut, or the list was loaded again
+        // behind the dialog: the event's own card, if it is still there.
+        const back =
+          opener?.isConnected && opener !== document.body
+            ? opener
+            : document.querySelector(`[data-eid="${CSS.escape(id || '')}"] .open`);
+        back?.focus();
       }
     };
   }
@@ -147,20 +154,21 @@
       : 'undated';
 </script>
 
+<!-- Escape is taken at the window, wherever the focus is: a key press that is
+     cancelled here never becomes the browser's own request to close, which a
+     second time would not ask before a typed note is discarded. -->
+<svelte:window on:keydown={(e) => e.key === 'Escape' && event && (e.preventDefault(), close())} />
+
 {#if event}
   <!-- A native modal dialog: the browser keeps the focus inside it, makes the
        page behind it inert and gives the focus back to the card on close.
-       Escape goes through close() (a typed note asks first): as a key press
-       inside the dialog, and as the browser's own request to close when the
-       focus is elsewhere. A click on the backdrop lands on the dialog element
-       itself. Should the browser close it all the same, on:close keeps the
-       page in step. -->
+       A click on the backdrop lands on the dialog element itself. Should the
+       browser close it all the same, on:close keeps the page in step. -->
   <dialog
     class="modal"
     use:modal
     aria-labelledby="ev-title"
     style="--src:{p.color}"
-    on:keydown={(e) => e.key === 'Escape' && (e.preventDefault(), close())}
     on:cancel={(e) => (e.preventDefault(), close())}
     on:close={() => dispatch('close')}
     on:click|self={() => close()}
@@ -361,18 +369,21 @@
   .modal {
     max-width: min(640px, calc(100vw - 40px));
     width: 100%;
-    max-height: 82vh;
     padding: 0;
     border: 0;
     border-radius: 14px;
     background: none;
     color: var(--ink);
-    overflow: auto;
+    overflow: visible;
   }
   .modal::backdrop {
     background: rgba(0, 0, 0, 0.55);
   }
+  /* The card scrolls, not the dialog: a click on the scrollbar is then no
+     click on the backdrop. */
   .inner {
+    max-height: 82vh;
+    overflow: auto;
     margin: 0;
     border-top: 3px solid var(--src);
   }
