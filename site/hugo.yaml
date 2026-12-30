@@ -84,7 +84,7 @@ params:
 
       It is a Go server with an embedded web interface and needs PostgreSQL; a Docker Compose file starts both. Files go to
       the local disk or to an S3-compatible object store. Logins are local passwords and, optionally, OpenID Connect. Only
-      the Facebook importer was developed against a real export; the other 13 are tested with synthetic exports.
+      the Facebook importer was developed against a real export; the other 14 are tested with synthetic exports.
     software:
       codeRepository: https://github.com/johnnycube/archivist
       license: https://spdx.org/licenses/MIT.html
@@ -94,7 +94,7 @@ params:
       softwareRequirements: PostgreSQL 16, Docker with Compose or Podman
       isAccessibleForFree: true
     cardTitle: Archivist, a self-hosted archive for the data exports of your accounts
-    card: { base: og/card.png, font: og/title.ttf, color: "#f2f6fa", x: 80, y: 72, size: 68, width: 1040 }
+    card: { base: og/card.png, font: og/title.ttf, color: "#15202c", x: 80, y: 80, size: 60, width: 1040 }
 
   navbar:
     displayTitle: true

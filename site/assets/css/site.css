@@ -43,9 +43,8 @@
   color: var(--poc-muted);
 }
 
-/* ---- home: the headline over the page, then the shelves beside the register ---- */
+/* ---- home: the headline over the page, then the day as a drawing and as a register ---- */
 .av-home {
-  --av-left: 23rem;
   --av-gap: 3.5rem;
   width: 100%;
   min-width: 0;
@@ -57,9 +56,6 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-.av-number {
-  font-variant-numeric: lining-nums;
 }
 .av-hero h1 {
   max-width: 28ch;
@@ -118,7 +114,8 @@
   letter-spacing: -0.015em;
   text-wrap: balance;
 }
-.av-finder > p {
+.av-finder > p:not(.av-more, .av-found) {
+  max-width: 68ch;
   margin: 0.75rem 0 1.5rem;
   color: var(--poc-muted);
   line-height: 1.55;
@@ -130,101 +127,106 @@
   padding: 0;
 }
 
-/* steel shelves: two boxes on each board */
-.av-shelves {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 0;
-  border-inline: 5px solid var(--av-shelf);
-  padding: 0;
-  list-style: none;
-}
-.av-shelves li {
-  display: flex;
-  align-items: flex-end;
-  min-width: 0;
-  border-bottom: 7px solid var(--av-shelf);
-  padding: 0.85rem 0.35rem 0;
-}
-.av-shelves li:nth-child(odd) {
-  padding-left: 0.7rem;
-}
-.av-shelves li:nth-child(even) {
-  padding-right: 0.7rem;
-}
-.av-box {
+/* The day as a drawing: a row for each export, and a stroke at the time of each event that comes down to the last row */
+.av-chart {
+  --row-height: 2.5rem;
+  --names: 14rem;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  container-type: inline-size;
-  border: 1px solid var(--av-board-edge);
-  border-bottom: 0;
-  border-radius: 2px 2px 0 0;
-  padding: 1.35rem 0.55rem 0.55rem;
-  background: linear-gradient(var(--av-lid) 0 0.95rem, var(--av-board-edge) 0.95rem calc(0.95rem + 1px), var(--av-board) 0);
-  cursor: pointer;
-  transition: transform 0.14s ease-out;
+  display: grid;
+  grid-auto-rows: var(--row-height);
+  padding-bottom: 1.75rem; /* the hours */
 }
-.av-box input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.av-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  width: var(--names);
   margin: 0;
-  border: 0;
-  border-radius: inherit;
-  background: none;
-  appearance: none;
   cursor: pointer;
+}
+.av-row input {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--poc-accent);
+  cursor: inherit;
   scroll-margin-block: 5rem; /* clear of the page's head and of .av-found */
 }
-.av-label {
-  display: grid;
-  width: 100%;
-  border-left: 5px solid var(--box);
-  padding: 0.35rem 0.45rem 0.4rem;
-  background: var(--av-paper);
-  color: var(--av-paper-ink);
-  font-size: clamp(0.6875rem, 11cqi, 0.8125rem);
-  font-variant-numeric: lining-nums tabular-nums;
-  line-height: 1.35;
-}
-.av-label b {
-  font-size: clamp(0.75rem, 12.5cqi, 1.0625rem); /* the longest name fits its box at 320 px */
-  letter-spacing: -0.01em;
-  font-weight: 650;
-}
-/* the finger hole one pulls the box out by; filled when its events are shown */
-.av-hole {
-  width: 1.35rem;
-  height: 1.35rem;
-  margin-top: 0.5rem;
-  border-radius: 50%;
-  background: var(--av-hole);
-}
-.av-box:hover {
-  transform: translateY(-2px);
-}
-.av-box:has(:checked) {
-  transform: translateY(-5px);
-}
-.av-box:has(:checked) .av-hole {
-  background: radial-gradient(circle, var(--av-paper) 0 0.2rem, transparent 0.23rem), var(--box);
-  outline: 2px solid var(--av-paper);
-}
-.av-box input:focus-visible {
+.av-row input:focus-visible {
   outline: 3px solid var(--poc-focus);
   outline-offset: 2px;
 }
-.av-gap a {
-  display: block;
-  width: 100%;
-  padding: 1rem 0.5rem;
-  color: var(--poc-accent);
+.av-name {
+  font-weight: 600;
+}
+.av-row:hover .av-name {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.av-years {
+  margin-left: auto;
+  padding-right: 1.5rem;
+  color: var(--poc-muted);
   font-size: 0.875rem;
-  text-align: center;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.av-all {
+  font-weight: 700;
+  cursor: auto;
+}
+.av-plot {
+  position: absolute;
+  inset: 0 0 1.75rem var(--names);
+  background: linear-gradient(transparent calc(50% - 0.5px), var(--poc-line) 0 calc(50% + 0.5px), transparent 0) 0 0 / 100% var(--row-height);
+  pointer-events: none;
+}
+/* the line that all of them come down to */
+.av-plot::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 calc(var(--row-height) / 2 - 1.5px);
+  height: 3px;
+  background: var(--poc-ink);
+}
+.av-hour {
+  position: absolute;
+  top: 100%;
+  left: var(--at);
+  padding-top: 0.2rem;
+  color: var(--poc-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: lining-nums tabular-nums;
+  transform: translateX(-50%);
+}
+.av-hour:nth-of-type(6) {
+  transform: translateX(-100%);
+}
+.av-hour:first-child {
+  transform: none;
+}
+/* one stroke of 3px for each event, the way down to the last row thinner */
+.av-tick {
+  --width: calc(var(--n) * 5px - 2px);
+  position: absolute;
+  top: calc(var(--row) * var(--row-height) + 0.55rem);
+  bottom: 0.45rem;
+  left: var(--at);
+  z-index: 1;
+  width: var(--width);
+  background:
+    repeating-linear-gradient(90deg, var(--box) 0 3px, transparent 3px 5px) top / 100% 1.4rem no-repeat,
+    repeating-linear-gradient(90deg, var(--box) 0 3px, transparent 3px 5px) bottom / 100% 1.6rem no-repeat,
+    linear-gradient(var(--box), var(--box)) 1px 0 / 1px 100% no-repeat;
+}
+.av-more {
+  margin: 0.5rem 0 0;
+}
+.av-more a {
+  color: var(--poc-accent);
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -237,8 +239,8 @@
 [data-box="chatgpt"] { --box: #7b61c9; }
 [data-box="telegram"] { --box: #1f98d6; }
 
-/* the filter: one ticked box hides every entry, then each ticked box shows its own again */
-.av-day:has(input:checked) li[data-events] { display: none; }
+/* the filter: one ticked box hides every entry and stroke, then each ticked box shows its own again */
+.av-day:has(input:checked) :is(li[data-events], .av-tick) { display: none; }
 .av-day:has([value="google"]:checked) li[data-events][data-box="google"],
 .av-day:has([value="instagram"]:checked) li[data-events][data-box="instagram"],
 .av-day:has([value="whatsapp"]:checked) li[data-events][data-box="whatsapp"],
@@ -246,6 +248,13 @@
 .av-day:has([value="spotify"]:checked) li[data-events][data-box="spotify"],
 .av-day:has([value="chatgpt"]:checked) li[data-events][data-box="chatgpt"],
 .av-day:has([value="telegram"]:checked) li[data-events][data-box="telegram"] { display: grid; }
+.av-day:has([value="google"]:checked) .av-tick[data-box="google"],
+.av-day:has([value="instagram"]:checked) .av-tick[data-box="instagram"],
+.av-day:has([value="whatsapp"]:checked) .av-tick[data-box="whatsapp"],
+.av-day:has([value="reddit"]:checked) .av-tick[data-box="reddit"],
+.av-day:has([value="spotify"]:checked) .av-tick[data-box="spotify"],
+.av-day:has([value="chatgpt"]:checked) .av-tick[data-box="chatgpt"],
+.av-day:has([value="telegram"]:checked) .av-tick[data-box="telegram"] { display: block; }
 
 .av-register {
   min-width: 0;
@@ -283,7 +292,7 @@
 .av-reset:focus {
   display: inline;
 }
-/* with the register below the shelves: what a ticked box found, at the lower edge of the screen */
+/* What a ticked box found, at the lower edge of the screen */
 .av-found {
   display: none;
   position: sticky;
@@ -344,6 +353,7 @@
   border-radius: 2px;
 }
 .av-entry p {
+  max-width: 72ch;
   margin: 0;
   line-height: 1.5;
 }
@@ -375,15 +385,10 @@
 .av-entry summary::-webkit-details-marker {
   display: none;
 }
-.av-mark {
+.av-from {
   flex: none;
-  min-width: 1.35rem;
-  border-left: 5px solid var(--box);
-  padding: 0 0.35rem;
-  background: var(--poc-inset);
   color: var(--poc-ink);
   font-weight: 600;
-  text-align: center;
 }
 .av-file {
   min-width: 0;
@@ -402,7 +407,6 @@
   overflow: auto;
   max-height: 22rem;
   margin: 0.6rem 0;
-  border-left: 5px solid var(--box);
   padding: 0.8rem 1rem;
   background: var(--poc-inset);
   font-size: 0.8125rem;
@@ -438,17 +442,6 @@
 }
 
 @media (min-width: 64rem) {
-  .av-day {
-    grid-template-columns: var(--av-left) minmax(0, 1fr);
-  }
-  .av-finder {
-    position: sticky;
-    top: 5rem;
-    align-self: start;
-  }
-  .av-day:has(input:checked) .av-found {
-    display: none;
-  }
   .av-notes {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     gap: 4.5rem var(--av-gap);
@@ -484,16 +477,14 @@
     break-inside: avoid;
   }
 }
-@media (min-width: 40rem) and (max-width: 63.99rem) {
-  .av-shelves {
-    grid-template-columns: repeat(4, 1fr);
-  }
-  .av-shelves li:nth-child(4n + 2),
-  .av-shelves li:nth-child(4n + 3) {
-    padding-inline: 0.35rem;
-  }
-}
 @media (max-width: 30rem) {
+  .av-chart {
+    --names: 7.75rem;
+  }
+  .av-years,
+  .av-hour:nth-of-type(even) {
+    display: none;
+  }
   .av-home {
     padding-inline: 1rem;
   }
@@ -505,11 +496,6 @@
   }
   .av-entry:has(> img) {
     grid-template-rows: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .av-box {
-    transition: none;
   }
 }
 /* 320 px. The name and the version picker share one line. */

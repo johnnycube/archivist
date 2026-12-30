@@ -8,7 +8,7 @@ weight: 30
 The timeline of Archivist shows every imported event, newest first. You narrow it with words, dates, sources, categories
 and types, and all filters work together. The address bar carries them, so you can bookmark a view.
 
-![The timeline over eight years: filters on the left, buttons for each year above, a bar chart stacked by source, and cards with the events of 29 February 2024](../images/timeline.webp)
+![The timeline over eight years: filters on the left, buttons for each year above, a bar chart stacked by source, and cards with the events of 23 February 2024](../images/timeline.webp)
 
 ## Search for words
 
@@ -69,7 +69,7 @@ than 30 minutes in between. **Hide consumption** removes that category altogethe
 
 ## Open an event
 
-![An opened event: a drawing of a bicycle at a lake, the caption, and below it the source and the id of the record](../images/event.webp)
+![An opened event: a photo of a heron on a jetty, the caption, fields for tags and a note, and below them the source and the id of the record](../images/event.webp)
 
 Click a card, or move with <kbd>j</kbd> and <kbd>k</kbd> and press <kbd>Enter</kbd>. The window shows the whole text,
 pictures, audio and video that were in the export, and the fields Archivist kept: the id of the record, the conversation

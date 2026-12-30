@@ -83,7 +83,7 @@ day:
       box: instagram
       title: Instagram post
       body: 23 km before breakfast. The reservoir had no one on it but a heron.
-      picture: { src: images/reservoir.webp, alt: A drawing of a bicycle on the shore of a lake with mountains behind it }
+      picture: { src: images/heron.webp, alt: A grey heron on the railing of a wooden jetty above a lake }
       type: instagram.post
       file: your_instagram_activity/media/posts_1.json
       id: post:media/posts/202309/378114902_n.jpg
