@@ -270,7 +270,7 @@ func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
 	for member, want := range map[string]bool{
 		"media_attachments/files/1/original/song.flac": true, "export/media_attachments/files/2/small/x.bin": true,
 		"avatar.png": true, "export/header.webp": true, "outbox.json": false, "notes/avatar_history.txt": false,
-		"xmedia_attachments/a.png": false, "a/b/header.json": false,
+		"avatar": true, "avatars.txt": false, "xmedia_attachments/a.png": false, "a/b/header.json": false,
 	} {
 		if got := p2.IsAttachment(member); got != want {
 			t.Errorf("IsAttachment(%q) = %v, want %v", member, got, want)
@@ -481,7 +481,8 @@ func TestMediaOfPrefixedStorage(t *testing.T) {
 		file:                                     file,                       // the default layout
 		"var/lib/mastodon/public-system/" + file: file,                       // PAPERCLIP_ROOT_PATH
 		"myprefix/" + file:                       "/bucket/myprefix/" + file, // S3_KEY_PREFIX
-		"archive/" + file:                        file,                       // packed into a folder again
+		"srv/media_attachments/" + file:          file,
+		"archive/" + file:                        file, // packed into a folder again
 	} {
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
@@ -529,9 +530,10 @@ func TestProfileOfMastodon46AndVoters(t *testing.T) {
 		}
 		return evs[0]
 	}
-	ev := one("profile", `{"id":"https://social.example.com/users/ada","webfinger":"ada@example.com","preferredUsername":"ada",
+	ev := one("profile", `{"id":"https://social.example.com/users/ada","webfinger":"ada@example.com","preferredUsername":"ada","movedTo":"https://new.example/users/ada","alsoKnownAs":["https://old.example/users/ada"],
 		"icon":{"type":"Image","summary":"me on a boat","url":"avatar.png"},"image":{"type":"Image","url":"header.png"}}`)
-	if ev.Actor != "@ada@example.com" || ev.Title != "Mastodon profile · @ada@example.com" || fmt.Sprintf("%q", ev.Metadata["media_descriptions"]) != `["me on a boat" ""]` {
+	if ev.Actor != "@ada@example.com" || ev.Title != "Mastodon profile · @ada@example.com" || fmt.Sprintf("%q", ev.Metadata["media_descriptions"]) != `["me on a boat" ""]` ||
+		ev.Metadata["moved_to"] != "https://new.example/users/ada" || fmt.Sprint(ev.Metadata["also_known_as"]) != "[https://old.example/users/ada]" {
 		t.Errorf("profile = %+v", ev)
 	}
 	if ev := one("profile", `{"id":"https://social.example.com/users/ada","webfinger":"nonsense"}`); ev.Actor != "@ada@social.example.com" {

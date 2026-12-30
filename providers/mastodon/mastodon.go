@@ -298,6 +298,8 @@ type actor struct {
 	Icon              attachment `json:"icon"`
 	Image             attachment `json:"image"`
 	Attachment        list       `json:"attachment"`
+	MovedTo           ref        `json:"movedTo"`
+	AlsoKnownAs       refs       `json:"alsoKnownAs"`
 }
 
 // ---- normalization ----
@@ -637,6 +639,8 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	set(&ev, "url", webURL(string(a.URL)))
 	set(&ev, "username", string(a.PreferredUsername))
 	set(&ev, "display_name", string(a.Name))
+	set(&ev, "moved_to", string(a.MovedTo))
+	setList(&ev, "also_known_as", a.AlsoKnownAs)
 	fields, links := profileFields(a.Attachment)
 	links = append(labelledLinks(string(a.Summary)), links...)
 	if len(fields) > 0 {
@@ -701,8 +705,8 @@ func (p *Provider) IsAttachment(memberPath string) bool {
 	}
 	// the profile's pictures lie beside actor.json: at the top, or in the one
 	// folder an archive was packed into
-	base := strings.ToLower(path.Base(memberPath))
-	return strings.Count(memberPath, "/") <= 1 && (strings.HasPrefix(base, "avatar.") || strings.HasPrefix(base, "header."))
+	name, _, _ := strings.Cut(strings.ToLower(path.Base(memberPath)), ".")
+	return strings.Count(memberPath, "/") <= 1 && (name == "avatar" || name == "header")
 }
 
 // AttachmentPath is where a post looks for its file: a server's archive names
@@ -715,14 +719,11 @@ func (p *Provider) AttachmentPath(memberPath string) string {
 	return memberPath
 }
 
-// mediaPath is the part of a path from the media_attachments folder on, if the
-// path has one.
+// mediaPath is the part of a path from its (last) media_attachments folder on,
+// if the path has one.
 func mediaPath(p string) (string, bool) {
-	if strings.HasPrefix(p, mediaDir) {
-		return p, true
-	}
-	if i := strings.Index(p, "/"+mediaDir); i >= 0 {
-		return p[i+1:], true
+	if i := strings.LastIndex("/"+p, "/"+mediaDir); i >= 0 {
+		return p[i:], true
 	}
 	return p, false
 }
