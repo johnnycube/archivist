@@ -1,0 +1,1435 @@
+openapi: 3.1.0
+info:
+  title: Archivist HTTP API
+  version: unversioned
+  license:
+    name: MIT
+    identifier: MIT
+  summary: The API the Archivist web interface uses.
+  description: |
+    Archivist imports the data exports of your accounts and shows them on one
+    timeline. This is the API of its own web interface: JSON over HTTP, with a
+    login cookie. There are no API tokens.
+
+    The API has no version of its own and may change between minor releases
+    of Archivist. This document is served by the server it describes
+    (`GET /api/openapi.yaml`), and a test keeps its paths in step with the
+    routes that server registers.
+
+    **Sessions.** `POST /api/auth/login` sets the session cookie
+    (`__Host-archivist_session` over HTTPS, `archivist_session` otherwise).
+    Send it with every request marked with the `session` security scheme.
+
+    **Cross-site requests.** Requests that change something (every method
+    but GET and HEAD) are refused with `403` when the browser says they come
+    from another site (`Sec-Fetch-Site`, `Origin`). A script that sends
+    neither header is not affected.
+
+    **Errors.** Every error is `{"error": "<message for a person>"}`; a few
+    carry a machine-readable `code` beside it. `429` answers come with
+    `Retry-After`. A malformed parameter is a `400`, never ignored.
+
+    **Limits.** Requests are rate-limited per client address, per group of
+    routes and over the whole API.
+# No login unless an operation says otherwise.
+security: []
+servers:
+  - url: /
+    description: The server this document was fetched from.
+tags:
+  - name: auth
+    description: Logging in and out, and the account's own settings.
+  - name: sessions
+    description: The account's logins on other devices, and its activity.
+  - name: two-factor
+    description: A second factor (TOTP) for the password login.
+  - name: passkeys
+    description: Logging in with a passkey (WebAuthn).
+  - name: oidc
+    description: Logging in through an OpenID Connect provider.
+  - name: imports
+    description: Uploading exports and following their import.
+  - name: timeline
+    description: Reading, filtering and annotating events.
+  - name: operations
+    description: Health and metrics, for the operator.
+
+paths:
+  /api/auth/signup:
+    post:
+      operationId: postAuthSignup
+      tags: [auth]
+      summary: Create an account and log in
+      description: Refused with `403` unless the server allows signup (`GET /api/auth/options`).
+      requestBody: { $ref: '#/components/requestBodies/Credentials' }
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/login:
+    post:
+      operationId: postAuthLogin
+      tags: [auth]
+      summary: Log in with email and password
+      description: |
+        Sets the session cookie. An account with a second factor answers
+        `401` with `code: second_factor_required` to a right password
+        without a `code`; send the request again with the code from the
+        authenticator app or a recovery code. Failed attempts are throttled
+        per account and client (`429`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+                code:
+                  type: string
+                  description: The second factor, when the account has one.
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/logout:
+    post:
+      operationId: postAuthLogout
+      tags: [auth]
+      summary: End this session
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/me:
+    get:
+      operationId: getAuthMe
+      tags: [auth]
+      summary: The logged-in user
+      security: [{ session: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/options:
+    get:
+      operationId: getAuthOptions
+      tags: [auth]
+      summary: Which ways to log in this server offers
+      responses:
+        '200':
+          description: The options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [signup, providers, passkeys, password_reset]
+                properties:
+                  signup: { type: boolean, description: Whether anyone may create an account. }
+                  providers:
+                    type: array
+                    items: { $ref: '#/components/schemas/OIDCProvider' }
+                  passkeys: { type: boolean }
+                  password_reset: { type: boolean, description: Whether the server sends reset mails. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/password:
+    post:
+      operationId: postAuthPassword
+      tags: [auth]
+      summary: Change the password
+      description: |
+        Ends every other session. An account without a password (created
+        through a provider) sets its first one without `current`, after a
+        recent login at the provider; otherwise `403` with
+        `code: reauth_required`.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new]
+              properties:
+                current: { type: string }
+                new: { type: string, description: 8 to 1024 bytes. }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/delete:
+    post:
+      operationId: postAuthDelete
+      tags: [auth]
+      summary: Delete the account and everything in it
+      description: Answers `409` while an import of the account runs or an upload is in flight.
+      security: [{ session: [] }]
+      requestBody: { $ref: '#/components/requestBodies/Password' }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/password-reset/request:
+    post:
+      operationId: postAuthPasswordResetRequest
+      tags: [auth]
+      summary: Ask for a password reset mail
+      description: |
+        Answers the same for every address, known or not. `404` when the
+        server sends no mail.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        '202': { description: Accepted; a mail is sent if the address has an account. }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/password-reset:
+    post:
+      operationId: postAuthPasswordReset
+      tags: [auth]
+      summary: Set a new password with the token from a reset mail
+      description: 'Ends every session and logs nobody in. `409` with `code: reset_expired` for a token that does not work (any more).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        '204': { description: The password is changed. }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/auth/sessions:
+    get:
+      operationId: getAuthSessions
+      tags: [sessions]
+      summary: The account's sessions
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The sessions, this one marked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/sessions/revoke:
+    post:
+      operationId: postAuthSessionsRevoke
+      tags: [sessions]
+      summary: End one session
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, description: A session id from `GET /api/auth/sessions`. }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/sessions/revoke-others:
+    post:
+      operationId: postAuthSessionsRevokeOthers
+      tags: [sessions]
+      summary: End every session but this one
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: How many were ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, revoked]
+                properties:
+                  ok: { type: boolean }
+                  revoked: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/activity:
+    get:
+      operationId: getAuthActivity
+      tags: [sessions]
+      summary: Recent security-relevant changes of the account
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The newest entries first (at most 500 are kept).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [activity]
+                properties:
+                  activity:
+                    type: array
+                    items: { $ref: '#/components/schemas/Activity' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/auth/two-factor:
+    get:
+      operationId: getAuthTwoFactor
+      tags: [two-factor]
+      summary: Whether the account has a second factor
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TwoFactor' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/two-factor/setup:
+    post:
+      operationId: postAuthTwoFactorSetup
+      tags: [two-factor]
+      summary: Begin setting up an authenticator app
+      security: [{ session: [] }]
+      requestBody: { $ref: '#/components/requestBodies/Password' }
+      responses:
+        '200':
+          description: The secret to enter in the app; nothing is enabled yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, uri]
+                properties:
+                  secret: { type: string }
+                  uri: { type: string, description: 'An `otpauth://` URI, for a QR code.' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/two-factor/enable:
+    post:
+      operationId: postAuthTwoFactorEnable
+      tags: [two-factor]
+      summary: Confirm the setup with a code from the app
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/RecoveryCodes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/two-factor/cancel:
+    post:
+      operationId: postAuthTwoFactorCancel
+      tags: [two-factor]
+      summary: Drop a setup that was not confirmed
+      security: [{ session: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/two-factor/disable:
+    post:
+      operationId: postAuthTwoFactorDisable
+      tags: [two-factor]
+      summary: Remove the second factor
+      security: [{ session: [] }]
+      requestBody: { $ref: '#/components/requestBodies/Password' }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/two-factor/recovery-codes:
+    post:
+      operationId: postAuthTwoFactorRecoveryCodes
+      tags: [two-factor]
+      summary: Replace the recovery codes
+      security: [{ session: [] }]
+      requestBody: { $ref: '#/components/requestBodies/Password' }
+      responses:
+        '200': { $ref: '#/components/responses/RecoveryCodes' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/auth/passkey/login/options:
+    post:
+      operationId: postAuthPasskeyLoginOptions
+      tags: [passkeys]
+      summary: Begin a passkey login
+      responses:
+        '200': { $ref: '#/components/responses/Ceremony' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/passkey/login:
+    post:
+      operationId: postAuthPasskeyLogin
+      tags: [passkeys]
+      summary: Finish a passkey login
+      description: Sets the session cookie.
+      requestBody: { $ref: '#/components/requestBodies/PasskeyAnswer' }
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/passkeys:
+    get:
+      operationId: getAuthPasskeys
+      tags: [passkeys]
+      summary: The account's passkeys
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The passkeys, and whether this server takes passkeys at all.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, passkeys]
+                properties:
+                  available: { type: boolean }
+                  passkeys:
+                    type: array
+                    items: { $ref: '#/components/schemas/Passkey' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: postAuthPasskeys
+      tags: [passkeys]
+      summary: Finish registering a passkey
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceremony, response]
+              properties:
+                ceremony: { type: string }
+                response: { type: object, description: 'The browser''s `PublicKeyCredential`, as JSON.' }
+                name: { type: string, description: What to call the passkey. }
+      responses:
+        '201':
+          description: The new passkey.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Passkey' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/passkeys/options:
+    post:
+      operationId: postAuthPasskeysOptions
+      tags: [passkeys]
+      summary: Begin registering a passkey
+      security: [{ session: [] }]
+      requestBody: { $ref: '#/components/requestBodies/Password' }
+      responses:
+        '200': { $ref: '#/components/responses/Ceremony' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/passkeys/remove:
+    post:
+      operationId: postAuthPasskeysRemove
+      tags: [passkeys]
+      summary: Remove a passkey
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+                password: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/auth/oidc:
+    get:
+      operationId: getAuthOidc
+      tags: [oidc]
+      summary: The login providers this server offers
+      responses:
+        '200':
+          description: The providers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers:
+                    type: array
+                    items: { $ref: '#/components/schemas/OIDCProvider' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/oidc/{id}/start:
+    get:
+      operationId: getAuthOidcByIdStart
+      tags: [oidc]
+      summary: Go to a provider to log in
+      description: For a browser, not a script. Redirects to the provider.
+      parameters:
+        - { $ref: '#/components/parameters/ProviderID' }
+        - name: fresh
+          in: query
+          schema: { type: string, enum: ['1'] }
+          description: Ask the provider to authenticate again, to confirm a sensitive change.
+      responses:
+        '302': { description: To the provider. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/oidc/{id}/callback:
+    get:
+      operationId: getAuthOidcByIdCallback
+      tags: [oidc]
+      summary: Where the provider sends the browser back
+      description: Sets the session cookie and redirects into the web interface.
+      parameters:
+        - { $ref: '#/components/parameters/ProviderID' }
+      responses:
+        '302': { description: 'To `/`, `/?auth_error=<code>` or `/account?…`.' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/oidc/{id}/link:
+    post:
+      operationId: postAuthOidcByIdLink
+      tags: [oidc]
+      summary: Begin linking a provider login to the account
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ProviderID' }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string }
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/logins:
+    get:
+      operationId: getAuthLogins
+      tags: [oidc]
+      summary: The provider logins linked to the account
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The linked logins.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logins]
+                properties:
+                  logins:
+                    type: array
+                    items: { $ref: '#/components/schemas/LinkedLogin' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/auth/logins/unlink:
+    post:
+      operationId: postAuthLoginsUnlink
+      tags: [oidc]
+      summary: Unlink a provider login
+      description: Refused when it is the account's only way to log in. Ends every session.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, subject]
+              properties:
+                provider: { type: string }
+                subject: { type: string }
+                password: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/OK' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/sources:
+    get:
+      operationId: getSources
+      tags: [imports]
+      summary: The sources this server can import
+      responses:
+        '200':
+          description: The sources with the event types each produces.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sources]
+                properties:
+                  sources:
+                    type: array
+                    items: { $ref: '#/components/schemas/Source' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/import:
+    post:
+      operationId: postImport
+      tags: [imports]
+      summary: Upload an export
+      description: |
+        The export's ZIP as the file field `archive`; for an export in parts
+        repeat the field, at most 64 times. The import runs in the
+        background: follow it with `GET /api/imports/{id}`.
+      security: [{ session: [] }]
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema: { type: string }
+          description: A source id from `GET /api/sources`.
+        - name: account
+          in: query
+          schema: { type: string, default: default }
+          description: A label for the connection, to keep two accounts at one source apart.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archive]
+              properties:
+                archive:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        '202':
+          description: The import is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+        '413': { $ref: '#/components/responses/Error' }
+        '507': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/imports:
+    get:
+      operationId: getImports
+      tags: [imports]
+      summary: The account's imports
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The imports, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: '#/components/schemas/ImportJob' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/imports/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ImportID' }
+    get:
+      operationId: getImportsById
+      tags: [imports]
+      summary: One import, with its progress or report
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteImportsById
+      tags: [imports]
+      summary: Delete an import with its events, annotations, media and stored ZIP
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, deleted_events]
+                properties:
+                  ok: { type: boolean }
+                  deleted_events: { type: integer }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/imports/{id}/reprocess:
+    post:
+      operationId: postImportsByIdReprocess
+      tags: [imports]
+      summary: Read the stored ZIP again with the current importers
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ImportID' }
+      responses:
+        '202':
+          description: The import is queued again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/imports/{id}/cancel:
+    post:
+      operationId: postImportsByIdCancel
+      tags: [imports]
+      summary: Ask a queued or running import to stop
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ImportID' }
+      responses:
+        '200':
+          description: The import; it stops within seconds.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/connections:
+    get:
+      operationId: getConnections
+      tags: [timeline]
+      summary: The accounts at the sources that imports went into
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The connections; an id is what the `connection` filter takes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connections]
+                properties:
+                  connections:
+                    type: array
+                    items: { $ref: '#/components/schemas/Connection' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/tags:
+    get:
+      operationId: getTags
+      tags: [timeline]
+      summary: Your tags with the number of events that carry each
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The tags, sorted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tags]
+                properties:
+                  tags:
+                    type: array
+                    items:
+                      type: object
+                      required: [tag, events]
+                      properties:
+                        tag: { type: string }
+                        events: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/events:
+    get:
+      operationId: getEvents
+      tags: [timeline]
+      summary: A page of the timeline, newest first
+      description: |
+        Events are ordered by `occurred_at`, newest first, undated events
+        last. `next_cursor` of one page is the `cursor` of the next; `total`
+        and `facets` describe the whole filtered set and come with the
+        first page only.
+
+        With `collapse=1` runs of repetitive events (one source and type,
+        close in time) arrive folded: the page is `items`, each either an
+        event (`kind: event`) or a cluster (`kind: cluster`), and `limit`
+        counts items.
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Source' }
+        - { $ref: '#/components/parameters/ConnectionFilter' }
+        - { $ref: '#/components/parameters/Category' }
+        - { $ref: '#/components/parameters/Type' }
+        - { $ref: '#/components/parameters/Q' }
+        - { $ref: '#/components/parameters/Favourite' }
+        - { $ref: '#/components/parameters/Tag' }
+        - { $ref: '#/components/parameters/Thread' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/TZ' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+          description: '`next_cursor` of the page before.'
+        - name: collapse
+          in: query
+          schema: { type: string, enum: ['1', 'true'] }
+        - name: collapse_gap
+          in: query
+          schema: { type: string, default: 30m }
+          description: The longest pause inside one run, as a duration from 0 to 24h (`30m`, `2h`).
+      responses:
+        '200':
+          description: The page.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/Page' }
+                  - { $ref: '#/components/schemas/CollapsedPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/events/histogram:
+    get:
+      operationId: getEventsHistogram
+      tags: [timeline]
+      summary: Dated events per day
+      description: Days are those of the zone in `tz`. Takes the filters of `GET /api/events`.
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Source' }
+        - { $ref: '#/components/parameters/ConnectionFilter' }
+        - { $ref: '#/components/parameters/Category' }
+        - { $ref: '#/components/parameters/Type' }
+        - { $ref: '#/components/parameters/Q' }
+        - { $ref: '#/components/parameters/Favourite' }
+        - { $ref: '#/components/parameters/Tag' }
+        - { $ref: '#/components/parameters/Thread' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/TZ' }
+        - name: by
+          in: query
+          schema: { type: string, enum: [source, category], default: source }
+      responses:
+        '200':
+          description: One bucket per day that has events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [buckets]
+                properties:
+                  buckets:
+                    type: array
+                    items:
+                      type: object
+                      required: [day]
+                      properties:
+                        day: { type: string, format: date }
+                        by_source:
+                          type: object
+                          additionalProperties: { type: integer }
+                        by_category:
+                          type: object
+                          additionalProperties: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+  /api/events/{id}:
+    get:
+      operationId: getEventsById
+      tags: [timeline]
+      summary: One event
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/EventID' }
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/events/{id}/annotation:
+    post:
+      operationId: postEventsByIdAnnotation
+      tags: [timeline]
+      summary: Change your star, note or tags on an event
+      description: |
+        Send the parts to change; what is left out stays as it is. `false`,
+        an empty note and `[]` remove a part. `tags` is the whole set the
+        event shall have: at most 20, each 1 to 64 bytes without commas,
+        control characters or invisible formatting characters, stored in
+        lower case. A set with one bad tag is refused whole.
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/EventID' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                favourite: { type: boolean }
+                note: { type: string, description: At most 4096 bytes of text. }
+                tags:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+      responses:
+        '200':
+          description: What the event has then.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Annotation' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/events/{id}/media/{idx}:
+    get:
+      operationId: getEventsByIdMediaByIdx
+      tags: [timeline]
+      summary: An attachment of an event
+      description: |
+        Pictures, audio and video of known types are served inline, every
+        other file as a download. Supports `Range`.
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/EventID' }
+        - name: idx
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+          description: The position in the event's `media`, from 0.
+      responses:
+        '200':
+          description: The file.
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '206': { description: The requested range. }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/export/events:
+    get:
+      operationId: getExportEvents
+      tags: [timeline]
+      summary: Every event the filters match, as NDJSON
+      description: |
+        One event per line in the shape of `GET /api/events`, newest first,
+        then one trailer line `{"export": {"complete": true, "events": n}}`.
+        A download without the trailer was cut off. It is not a snapshot: an
+        import running at the same time can change what it contains. One
+        export per account at a time (`429` otherwise).
+      security: [{ session: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Source' }
+        - { $ref: '#/components/parameters/ConnectionFilter' }
+        - { $ref: '#/components/parameters/Category' }
+        - { $ref: '#/components/parameters/Type' }
+        - { $ref: '#/components/parameters/Q' }
+        - { $ref: '#/components/parameters/Favourite' }
+        - { $ref: '#/components/parameters/Tag' }
+        - { $ref: '#/components/parameters/Thread' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/TZ' }
+      responses:
+        '200':
+          description: The stream.
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /healthz:
+    get:
+      operationId: getHealthz
+      tags: [operations]
+      summary: The process answers
+      responses:
+        '200':
+          description: '`ok`'
+          content:
+            text/plain:
+              schema: { type: string }
+  /readyz:
+    get:
+      operationId: getReadyz
+      tags: [operations]
+      summary: The server can serve - database and file store answer
+      responses:
+        '200':
+          description: '`ready`'
+          content:
+            text/plain:
+              schema: { type: string }
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [operations]
+      summary: Prometheus metrics
+      description: Off unless the operator enabled it; with `METRICS_TOKEN` set it needs that bearer token.
+      security: [{ metricsToken: [] }, {}]
+      responses:
+        '200':
+          description: The metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-archivist_session
+      description: The cookie `POST /api/auth/login` sets (`archivist_session` without HTTPS).
+    metricsToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    ProviderID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: A provider id from `GET /api/auth/oidc`.
+    ImportID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EventID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Source:
+      name: source
+      in: query
+      schema: { type: string }
+      description: One source id, or several separated by commas.
+    ConnectionFilter:
+      name: connection
+      in: query
+      schema: { type: string }
+      description: Ids from `GET /api/connections`, separated by commas. Anything that is not an id is a `400`.
+    Category:
+      name: category
+      in: query
+      schema: { type: string }
+      description: 'One category or several, separated by commas: content, message, reaction, save, connection, media, profile, consumption, other.'
+    Type:
+      name: type
+      in: query
+      schema: { type: string }
+      description: One event type (`reddit.comment`), or several separated by commas.
+    Q:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 512 }
+      description: Words to find in titles and texts.
+    Favourite:
+      name: favourite
+      in: query
+      schema: { type: string, enum: ['1', '0'] }
+      description: '`1`: only the events you marked with a star.'
+    Tag:
+      name: tag
+      in: query
+      schema: { type: string }
+      description: One of your tags, or up to 100 separated by commas - the events with any of them. Case does not matter.
+    Thread:
+      name: thread
+      in: query
+      schema: { type: string, format: uuid }
+      description: The id of one of your events - only the conversation it is part of. `404` when the event is not yours, does not exist or is part of no conversation.
+    From:
+      name: from
+      in: query
+      schema: { type: string }
+      description: A day (`2023-09-16`, in the zone of `tz`) or an RFC 3339 time. Undated events never match a range.
+    To:
+      name: to
+      in: query
+      schema: { type: string }
+      description: As `from`; a day includes the whole day.
+    TZ:
+      name: tz
+      in: query
+      schema: { type: string, default: UTC }
+      description: An IANA time zone (`Europe/Berlin`) for day boundaries.
+
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, password]
+            properties:
+              email: { type: string }
+              password: { type: string }
+    Password:
+      description: |
+        Confirms a sensitive change with the account's password. An account
+        without a password confirms by a recent login at its provider
+        instead and may send no body; `403` with `code: reauth_required`
+        when that login is too old.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              password: { type: string }
+    PasskeyAnswer:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ceremony, response]
+            properties:
+              ceremony: { type: string, description: The token of the options request. }
+              response: { type: object, description: 'The browser''s `PublicKeyCredential`, as JSON.' }
+
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    OK:
+      description: Done.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok]
+            properties:
+              ok: { type: boolean }
+    User:
+      description: The user.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/User' }
+    RecoveryCodes:
+      description: The recovery codes, shown this once.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [recovery_codes]
+            properties:
+              recovery_codes:
+                type: array
+                items: { type: string }
+    Ceremony:
+      description: The WebAuthn options for the browser, and the token to send back with its answer.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ceremony, options]
+            properties:
+              ceremony: { type: string }
+              options: { type: object }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: A message for a person. }
+        code:
+          type: string
+          description: A reason for a program, where there is one.
+          examples: [second_factor_required, reauth_required, reset_expired]
+    User:
+      type: object
+      required: [id, email, has_password, linked_providers]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        has_password: { type: boolean }
+        linked_providers:
+          type: array
+          items: { type: string }
+    OIDCProvider:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    LinkedLogin:
+      type: object
+      required: [provider, provider_name, subject, email, linked_at]
+      properties:
+        provider: { type: string }
+        provider_name: { type: string }
+        subject: { type: string }
+        email: { type: string }
+        linked_at: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [id, client, created_at, last_seen_at, current]
+      properties:
+        id: { type: string }
+        client: { type: string, description: The browser's User-Agent at login; a label only. }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        current: { type: boolean }
+    Activity:
+      type: object
+      required: [at, action, detail, ip, client]
+      properties:
+        at: { type: string, format: date-time }
+        action: { type: string }
+        detail: { type: string }
+        ip: { type: string }
+        client: { type: string }
+    TwoFactor:
+      type: object
+      required: [available, enabled, recovery_codes]
+      properties:
+        available: { type: boolean }
+        enabled: { type: boolean }
+        enabled_at: { type: string, format: date-time }
+        recovery_codes: { type: integer, description: How many unused codes are left. }
+    Passkey:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    Source:
+      type: object
+      required: [id, display_name, maturity, ingestion_modes, event_types]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        maturity: { type: string }
+        ingestion_modes:
+          type: array
+          items: { type: string }
+        event_types:
+          type: array
+          items:
+            type: object
+            required: [type, category, has_body, needs_target]
+            properties:
+              type: { type: string }
+              category: { $ref: '#/components/schemas/Category' }
+              has_body: { type: boolean }
+              needs_target: { type: boolean }
+    Connection:
+      type: object
+      required: [id, source, label, created_at, events]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string }
+        label: { type: string }
+        created_at: { type: string, format: date-time }
+        events: { type: integer }
+    ImportJob:
+      type: object
+      required: [id, source, label, parts, archive_bytes, status, saved, bytes_done, bytes_total, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string }
+        label: { type: string }
+        part_names:
+          type: array
+          items: { type: string }
+        parts: { type: integer }
+        archive_bytes: { type: integer, format: int64 }
+        status: { type: string, enum: [queued, running, done, error] }
+        attempts: { type: integer }
+        saved: { type: integer, description: Events written so far. }
+        bytes_done: { type: integer, format: int64 }
+        bytes_total: { type: integer, format: int64 }
+        coverage: { $ref: '#/components/schemas/Coverage' }
+        error: { type: string }
+        cancel_requested: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Coverage:
+      type: object
+      description: The report of a finished import.
+      required: [members, mapped, generic, skipped, events, duplicates, new, reimported, bytes, per_type, generic_members]
+      properties:
+        members: { type: integer, description: Files in the ZIP. }
+        mapped: { type: integer, description: Files an importer read. }
+        generic: { type: integer, description: Files nobody read; each became one `<source>.unknown` event. }
+        skipped: { type: integer }
+        events: { type: integer }
+        duplicates: { type: integer }
+        dedupe_truncated: { type: boolean }
+        new: { type: integer }
+        reimported: { type: integer }
+        media_stored: { type: integer }
+        truncated: { type: integer }
+        superseded: { type: integer }
+        bytes: { type: integer, format: int64 }
+        per_type:
+          type: object
+          additionalProperties: { type: integer }
+        generic_members:
+          type: array
+          items: { type: string }
+    Category:
+      type: string
+      enum: [content, message, reaction, save, connection, media, profile, consumption, other]
+    Event:
+      type: object
+      required: [id, ingested_at, source_id, external_id, type, category, occurred_at]
+      properties:
+        id: { type: string, format: uuid }
+        import_job_id: { type: string, format: uuid }
+        ingested_at: { type: string, format: date-time }
+        source_id: { type: string }
+        external_id: { type: string, description: The record's id at the source; stable across imports. }
+        type: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        occurred_at:
+          type: string
+          format: date-time
+          description: '`0001-01-01T00:00:00Z` for an event without a date.'
+        actor: { type: string }
+        title: { type: string }
+        body: { type: string }
+        thread_external_id: { type: string }
+        parent_external_id: { type: string }
+        targets:
+          type: array
+          items:
+            type: object
+            required: [relation]
+            properties:
+              relation: { type: string }
+              target_source: { type: string }
+              target_external_id: { type: string }
+              target_url: { type: string }
+        media:
+          type: array
+          items:
+            type: object
+            required: [blob_key]
+            properties:
+              blob_key: { type: string }
+              mime: { type: string }
+              url: { type: string }
+        metadata:
+          type: object
+          additionalProperties: true
+        favourite: { type: boolean, description: Present when you marked the event. }
+        note: { type: string, description: Present when you wrote one. }
+        tags:
+          type: array
+          items: { type: string }
+          description: Present when you gave the event tags.
+    Annotation:
+      type: object
+      required: [favourite, note, tags]
+      properties:
+        favourite: { type: boolean }
+        note: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        updated_at: { type: string, format: date-time, description: Absent when nothing is left. }
+    FacetCount:
+      type: object
+      required: [value, count]
+      properties:
+        value: { type: string }
+        count: { type: integer }
+    Facets:
+      type: object
+      required: [sources, categories, types]
+      properties:
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/FacetCount' }
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/FacetCount' }
+        types:
+          type: array
+          items: { $ref: '#/components/schemas/FacetCount' }
+    Page:
+      type: object
+      required: [events, facets, total]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/Event' }
+        next_cursor: { type: string, description: Absent on the last page. }
+        facets: { $ref: '#/components/schemas/Facets' }
+        total: { type: integer }
+    Cluster:
+      type: object
+      required: [kind, source_id, type, category, count, first_at, last_at, sample_titles, first_id, last_id]
+      properties:
+        kind: { type: string, const: cluster }
+        source_id: { type: string }
+        type: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        count: { type: integer }
+        first_at: { type: string, format: date-time }
+        last_at: { type: string, format: date-time }
+        sample_titles:
+          type: array
+          items: { type: string }
+        first_id: { type: string, format: uuid }
+        last_id: { type: string, format: uuid }
+    CollapsedPage:
+      type: object
+      required: [items, facets, total]
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - allOf:
+                  - { $ref: '#/components/schemas/Event' }
+                  - type: object
+                    required: [kind]
+                    properties:
+                      kind: { type: string, const: event }
+              - { $ref: '#/components/schemas/Cluster' }
+        next_cursor: { type: string }
+        facets: { $ref: '#/components/schemas/Facets' }
+        total: { type: integer }

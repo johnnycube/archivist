@@ -51,6 +51,8 @@ const maxParts = 64
 
 // Server is the HTTP adapter.
 type Server struct {
+	routes []string // what Handler registered (Routes)
+
 	App     *app.App
 	Secure  bool
 	MaxZip  int64 // cap on one upload request, all parts together (bytes)
@@ -117,7 +119,7 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic("rest: TrustedOrigins: " + err.Error())
 	}
-	mux := http.NewServeMux()
+	mux := &routeMux{ServeMux: http.NewServeMux()}
 	// Credential endpoints are brute-forceable: rate-limit them per IP.
 	mux.HandleFunc("POST /api/auth/signup", s.rateLimit("auth", 10, time.Minute, s.handleSignup))
 	mux.HandleFunc("POST /api/auth/login", s.rateLimit("auth", 10, time.Minute, s.handleLogin))
@@ -167,11 +169,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/export/events", s.requireUser(s.rateLimit("export", 6, time.Minute, s.handleExportEvents)))
 	mux.Handle("GET /api/events/{id}/media/{idx}", s.requireUser(s.handleMedia))
 
+	mux.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
 	mux.Handle("/", webui.Handler())
+	s.routes = mux.patterns
 	// withClient is outermost: it replaces the request (a new context), and
 	// the mux records the matched pattern on the request it is handed — which
 	// has to be the one withObservability holds.
