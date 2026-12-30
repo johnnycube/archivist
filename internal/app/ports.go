@@ -278,10 +278,30 @@ type Users interface {
 //
 // List returns userID's connections, ordered by source, then label, each
 // with the number of events it holds right now; never another user's.
+//
+// Rename gives userID's connection accountID another label; ok is false when
+// the user has no such connection (an id that is no id included). The import
+// jobs that went into it are relabelled in the same step: a job finds its
+// connection by (source, label), so a job left behind would open a second
+// connection under the old label the next time it is reprocessed. For the
+// same reason Rename answers ErrJobBusy, and changes nothing, while one of
+// those jobs is queued or running. A job enqueued while a rename is under
+// way is either seen by it (ErrJobBusy) or keeps the old label and opens a
+// connection of its own, like an import made after the rename. A label that
+// only a waiting job names, and no connection yet, is free: that job then
+// goes into the renamed connection. The label
+// another connection of the same source has is ErrLabelTaken (also when a
+// job is active); the label it has already is a success. The caller passes
+// a label that passed NormalizeLabel.
 type Accounts interface {
 	Ensure(ctx context.Context, userID, source, label string) (accountID string, err error)
 	List(ctx context.Context, userID string) ([]SourceAccount, error)
+	Rename(ctx context.Context, userID, accountID, label string) (ok bool, err error)
 }
+
+// ErrLabelTaken is returned by Accounts.Rename when another connection of the
+// same source carries the label already.
+var ErrLabelTaken = errors.New("another connection of this source has that label")
 
 // SourceAccount is one connection of a user: the account at a source whose
 // exports were imported under one label.

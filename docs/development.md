@@ -160,7 +160,12 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   an import from before that (flagged by 0025) releases its path-keyed copies
   (`Jobs.ReleaseLegacyMedia`). `Accounts.List` + `Query.Accounts` are the connection filter
   (`GET /api/connections`, `?connection=<account id>`; a non-id is a 400; the event DTO still
-  carries no account id; `frontend/src/lib/connections.js`). **Conversations** (ADR 0026):
+  carries no account id; `frontend/src/lib/connections.js`). A connection is renamed with
+  `Accounts.Rename` (`TimelineService.RenameConnection`, `POST /api/connections/{id}/rename`,
+  `app.NormalizeLabel`): the id and the events stay, the connection's import jobs get the new
+  label in the same step (a job finds its connection by source and label), `ErrJobBusy` while
+  one of them is queued or running, `ErrLabelTaken` → 409 `code: label_taken`; UI:
+  `lib/components/Connections.svelte` on the import page. **Conversations** (ADR 0026):
   `?thread=<event id>` on every read that takes filters; `TimelineService.inThread` looks the event
   up as the caller's and sets `Query.Thread` (`app.ThreadKey`; stores read only that, never
   `Query.ThreadOf`); no event / not yours / no thread is `ErrNotFound` → 404 with one body, a

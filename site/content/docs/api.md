@@ -120,6 +120,7 @@ login answers `200` also when the login was not linked to your account.
 | `GET /api/tags` | your tags with the number of events that carry each: `{"tags": [{"tag", "events"}]}`. |
 | `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
 | `GET /api/connections` | the accounts you imported, one per source and connection label: `id`, `source`, `label`, `created_at`, `events` |
+| `POST /api/connections/{id}/rename` | body `{"label": "…"}` (1 to 200 bytes, no control or invisible formatting characters): gives the connection another label and answers with it. Its events and its id stay, its imports carry the new label. `409` when another connection of the source has the label (`code: label_taken`) or while one of its imports is queued or running |
 
 The first two take the same filters:
 

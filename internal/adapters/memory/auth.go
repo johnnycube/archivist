@@ -268,6 +268,10 @@ type Accounts struct {
 	m  map[accountKey]account
 	// events counts the events of an account (set by NewStore; nil = 0).
 	events func(userID, accountID string) int
+	// relabel moves the user's import jobs of a source from one label to
+	// another, or refuses with app.ErrJobBusy (set by NewStore; nil = there
+	// are no jobs).
+	relabel func(userID, source, from, to string) error
 }
 
 type account struct {
@@ -295,6 +299,34 @@ func (a *Accounts) Ensure(_ context.Context, userID, source, label string) (stri
 	id := newID()
 	a.m[key] = account{id: id, created: time.Now().UTC()}
 	return id, nil
+}
+
+// Rename rekeys the account. The jobs go first: they are what can refuse, and
+// both happen under the accounts' lock, which an Ensure of the worker needs.
+func (a *Accounts) Rename(_ context.Context, userID, accountID, label string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, acc := range a.m {
+		if k.userID != userID || acc.id != accountID {
+			continue
+		}
+		if k.label == label {
+			return true, nil
+		}
+		to := accountKey{userID, k.source, label}
+		if _, taken := a.m[to]; taken {
+			return false, app.ErrLabelTaken
+		}
+		if a.relabel != nil {
+			if err := a.relabel(userID, k.source, k.label, label); err != nil {
+				return false, err
+			}
+		}
+		delete(a.m, k)
+		a.m[to] = acc
+		return true, nil
+	}
+	return false, nil
 }
 
 // List returns the user's connections by source, then label.

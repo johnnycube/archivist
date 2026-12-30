@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -169,6 +170,51 @@ func TestConnectionsContract(t *testing.T) {
 			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
 		}
 	})
+}
+
+func TestConnectionRenameContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunConnectionRename(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+// A running import's batch holds FOR KEY SHARE on its job and its connection
+// (the events' foreign keys). A rename must not wait for it, let alone
+// deadlock with it: it sees the job running and says so.
+func TestRenameDoesNotWaitForARunningImportsLocks(t *testing.T) {
+	db := emptyDB(t)
+	env, accounts, jobs := envOf(db), postgres.NewAccounts(db), postgres.NewJobs(db)
+	ctx := context.Background()
+	user := env.NewUser(t)
+	account := env.NewLabeledAccount(t, user, "reddit", "main")
+	job, err := jobs.Create(ctx, domain.ImportJob{UserID: user, Source: "reddit", Label: "main", Status: domain.JobRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{`SELECT 1 FROM import_jobs WHERE id = $1 FOR KEY SHARE`, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`} {
+		id := job.ID
+		if strings.Contains(q, "accounts") {
+			id = account
+		}
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if ok, err := accounts.Rename(short, user, account, "work"); ok || !errors.Is(err, app.ErrJobBusy) {
+		t.Fatalf("Rename beside a batch's locks = %v, %v; want ErrJobBusy at once", ok, err)
+	}
 }
 
 func TestThreadsContract(t *testing.T) {

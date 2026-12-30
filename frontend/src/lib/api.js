@@ -113,6 +113,10 @@ export const api = {
   // source, label, created_at, events}]}. An id is what the timeline's
   // `connection` filter takes.
   connections: () => req('/api/connections'),
+  // Gives a connection another label; answers with the connection. A label
+  // another connection of the source has is err.code "label_taken".
+  renameConnection: (id, label) =>
+    jsonPost('/api/connections/' + encodeURIComponent(id) + '/rename', { label }),
   events: (qs) => req('/api/events?' + qs),
   event: (id) => req('/api/events/' + encodeURIComponent(id)),
   // Collapsed timeline: runs of repetitive events arrive as one {kind:"cluster"}

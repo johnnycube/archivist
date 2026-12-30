@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/{id}/cancel", s.requireUser(s.handleImportCancel))
 	mux.Handle("DELETE /api/imports/{id}", s.requireUser(s.handleImportDelete))
 	mux.Handle("GET /api/connections", s.requireUser(s.handleConnections))
+	mux.Handle("POST /api/connections/{id}/rename", s.requireUser(s.rateLimit("rename", 60, time.Minute, s.handleRenameConnection)))
 	mux.Handle("GET /api/tags", s.requireUser(s.handleTags))
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
@@ -531,7 +532,7 @@ func (s *Server) importError(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 // maxLabelBytes bounds an import's account label (a name like "work").
-const maxLabelBytes = 200
+const maxLabelBytes = app.MaxLabelBytes
 
 // readErrRecorder remembers the first non-EOF error of the reader it wraps.
 type readErrRecorder struct {

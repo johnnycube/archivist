@@ -4,6 +4,7 @@
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import ImportForm from '#lib/components/ImportForm.svelte';
+  import Connections from '#lib/components/Connections.svelte';
 
   let user = null;
   let ready = false;
@@ -28,9 +29,26 @@
     sources = d.sources || [];
   }
 
+  // The connections change with the imports: one that ran created its own,
+  // a deleted one may have emptied it. A list that cannot be read stays.
+  // Only the answer to the latest question counts: one asked before a
+  // rename may arrive after the one asked after it.
+  let connections = [];
+  let asked = 0;
+  async function loadConnections() {
+    const mine = ++asked;
+    try {
+      const list = (await api.connections()).connections || [];
+      if (mine === asked) connections = list;
+    } catch {
+      /* the imports are what this page is for */
+    }
+  }
+
   async function refreshJobs() {
     const d = await api.imports();
     jobs = d.jobs || [];
+    loadConnections();
     clearTimeout(timer);
     // Keep polling while the background worker is busy.
     if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
@@ -149,6 +167,7 @@
       </section>
 
       <section>
+        <Connections {connections} on:renamed={refreshJobs} />
         <div class="card">
           <h2>Recent imports</h2>
           {#if actionErr}<div class="err">{actionErr}</div>{/if}

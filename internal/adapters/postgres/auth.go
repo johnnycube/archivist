@@ -332,6 +332,111 @@ RETURNING id`, userID, source, label).Scan(&id)
 	return id, err
 }
 
+// Rename is one transaction. It locks the user's connections of the source
+// in id order (two renames that swap labels queue up instead of deadlocking),
+// then the jobs that went into this one: a requeue or a claim of one of them
+// waits for the commit (Claim skips a locked row) and then reads the new
+// label. Only the jobs it locked are relabelled - a job enqueued meanwhile
+// was not seen, keeps the old label in its row and in its worker alike, and
+// is an import under the old label made after the rename.
+//
+// The locks are FOR NO KEY UPDATE: a running import's batch holds FOR KEY
+// SHARE on its job and on the connection (the events' foreign keys), in an
+// order of its own, and must neither wait for a rename nor deadlock with it.
+// The rename then sees the job running and answers ErrJobBusy. The label's
+// UPDATE takes the stronger lock only once no job of the connection is
+// active, when nothing writes events into it.
+func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (bool, error) {
+	if !isUUID(userID) || !isUUID(accountID) {
+		return false, nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	source, old, found, taken, err := lockSourceAccounts(ctx, tx, userID, accountID, label)
+	switch {
+	case err != nil || !found:
+		return false, err
+	case old == label:
+		return true, nil
+	case taken:
+		return false, app.ErrLabelTaken
+	}
+	jobs, busy, err := lockAccountJobs(ctx, tx, userID, source, old)
+	if err != nil {
+		return false, err
+	}
+	if busy {
+		return false, app.ErrJobBusy
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET label = $1 WHERE id = $2 AND user_id = $3`, label, accountID, userID); err != nil {
+		// An Ensure of the label that committed since the lock was taken.
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			return false, app.ErrLabelTaken
+		}
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE import_jobs SET label = $1 WHERE id = ANY($2::uuid[]) AND user_id = $3`,
+		label, pq.Array(jobs), userID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// lockSourceAccounts locks the user's connections of the source accountID
+// belongs to and reports that one's source and label (found = it is the
+// user's) and whether another of them has the label wanted.
+func lockSourceAccounts(ctx context.Context, tx *sql.Tx, userID, accountID, want string) (source, label string, found, taken bool, err error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT id, source_id, label FROM accounts
+WHERE user_id = $1 AND source_id = (SELECT source_id FROM accounts WHERE id = $2 AND user_id = $1)
+ORDER BY id FOR NO KEY UPDATE`, userID, accountID)
+	if err != nil {
+		return "", "", false, false, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var id, src, l string
+		if err := rows.Scan(&id, &src, &l); err != nil {
+			return "", "", false, false, err
+		}
+		if id == accountID {
+			source, label, found = src, l, true
+		} else if l == want {
+			taken = true
+		}
+	}
+	return source, label, found, taken, rows.Err()
+}
+
+// lockAccountJobs locks the user's import jobs of a source under a label (none
+// means "default", as in Ensure); it returns their ids and whether one is
+// queued or running.
+func lockAccountJobs(ctx context.Context, tx *sql.Tx, userID, source, label string) (ids []string, busy bool, err error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT id, status FROM import_jobs
+WHERE user_id = $1 AND source = $2 AND COALESCE(NULLIF(label, ''), 'default') = $3
+ORDER BY id FOR NO KEY UPDATE`, userID, source, label)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var id, status string
+		if err := rows.Scan(&id, &status); err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, id)
+		if s := domain.JobStatus(status); s == domain.JobQueued || s == domain.JobRunning {
+			busy = true
+		}
+	}
+	return ids, busy, rows.Err()
+}
+
 // List returns the user's connections with their event counts. The count is
 // an index-only scan per account (events_upsert_key leads with user_id,
 // account_id).

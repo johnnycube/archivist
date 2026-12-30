@@ -61,6 +61,15 @@ Two cases lead to doubles: another connection label, and a file that names its r
 exported once with and once without media is such a case. The pages of [WhatsApp](/docs/sources/whatsapp/#good-to-know)
 and [Spotify](/docs/sources/spotify/#good-to-know) have the details.
 
+## Rename a connection
+
+The list **Connections** on the import page shows each account you imported with its label and the number of its
+events. **Rename** gives it another label. The events stay where they are, the imports of the connection show the new
+label. Type the new label when you import the next export of that account: an import under the old label starts a new
+connection.
+
+A label can be used once per source. A connection cannot be renamed while one of its imports is queued or running.
+
 ## Reprocess after an upgrade
 
 **Reprocess** reads the stored ZIP again with the importers of the running version. Use it after an upgrade that
