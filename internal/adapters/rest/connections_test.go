@@ -139,9 +139,7 @@ func TestRenameConnection(t *testing.T) {
 		t.Helper()
 		return decodeBody[connectionsBody](t, request(h, "GET", "/api/connections", "", nil, c))
 	}
-	// The imports are still queued: the jobs resolve their label when they run.
-	// (The connections exist only once they ran, so there is nothing to rename
-	// yet; the busy refusal is the store contract's.)
+	// The connections exist only once their imports ran.
 	drain(t, a)
 	before := list()
 	private, work := before.Connections[0], before.Connections[1]

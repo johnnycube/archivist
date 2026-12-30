@@ -66,7 +66,10 @@
       {#each connections as c (c.id)}
         <li>
           {#if editing === c.id}
-            <form on:submit|preventDefault={save}>
+            <form
+              on:submit|preventDefault={save}
+              on:keydown={(e) => e.key === 'Escape' && !e.isComposing && !saving && stop(c.id)}
+            >
               <label for="conn-label-{c.id}">
                 New label of {platform(c.source).label} / {c.label}
               </label>
@@ -77,7 +80,7 @@
                   autocomplete="off"
                   aria-invalid={problem || err ? 'true' : undefined}
                   aria-describedby={problem || err ? 'conn-problem-' + c.id : undefined}
-                  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && !saving && stop(c.id)}
+                  on:input={() => (err = '')}
                 />
                 <button type="submit" disabled={saving || !!problem}>Save</button>
                 <button type="button" disabled={saving} on:click={() => stop(c.id)}>Cancel</button>
