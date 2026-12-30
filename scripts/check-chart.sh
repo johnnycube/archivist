@@ -91,4 +91,18 @@ for want in "  replicas: 1" "    type: Recreate" "      automountServiceAccountT
 		status=1
 	fi
 done
+# The token reaches the pod, and the claim outlives the release.
+if ! printf '%s\n' "$out" | grep -qxF '            - name: METRICS_TOKEN'; then
+	echo "chart: metrics.existingSecret does not become METRICS_TOKEN" >&2
+	status=1
+fi
+if ! helm template check "$chart" -f "$min" --show-only templates/pvc.yaml | grep -qxF '    helm.sh/resource-policy: keep'; then
+	echo "chart: the data claim is not kept on uninstall" >&2
+	status=1
+fi
+for name in securityContext podSecurityContext; do
+	printf '%s:\n' "$name" >"${TMPDIR:-/tmp}/archivist-chart-null.yaml"
+	refuses "$name is an empty key" "must be a map" -f "$min" -f "${TMPDIR:-/tmp}/archivist-chart-null.yaml"
+done
+rm -f "${TMPDIR:-/tmp}/archivist-chart-null.yaml"
 exit "$status"

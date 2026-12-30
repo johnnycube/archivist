@@ -26,8 +26,10 @@ Kubernetes API.
   operator or a managed service is for.
 - **Secrets by reference only.** The chart takes names of Secrets
   (`database.existingSecret`, `metrics.existingSecret`, `envFromSecrets`),
-  and `env` refuses names that look like one (`*SECRET*`, `*PASSWORD*`,
-  `*TOKEN*`, `SECRETS_KEY*`), so none end up in a values file or in the
+  and `env` refuses the names of the server's secrets: those ending in
+  `_SECRET`, `_SECRET_KEY`, `_PASSWORD` or `_TOKEN` and those starting
+  with `SECRETS_KEY`. It is a guard against the obvious mistake, not a
+  detector (a secret under another name passes), so none end up in a values file or in the
   release's stored manifest by accident.
 - **`TRUSTED_PROXIES` follows the Ingress.** Unset, it is 1 with the
   chart's Ingress and 0 without: a pod reached directly must not believe

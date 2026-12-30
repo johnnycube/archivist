@@ -4,8 +4,13 @@
 {{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) (not .Values.metrics.allowOpen) -}}
 {{- fail "metrics.existingSecret is required with an Ingress or a Service that is not ClusterIP: /metrics would be open to everybody. Name a Secret with METRICS_TOKEN, or set metrics.allowOpen=true if you block the path yourself (see values.yaml)" -}}
 {{- end -}}
+{{- range $name := list "podSecurityContext" "securityContext" -}}
+{{- if not (kindIs "map" (index $.Values $name)) -}}
+{{- fail (printf "%s: must be a map; an empty key would drop the chart's confinement of the pod" $name) -}}
+{{- end -}}
+{{- end -}}
 {{- range $label := list "app.kubernetes.io/name" "app.kubernetes.io/instance" -}}
-{{- if hasKey $.Values.podLabels $label -}}
+{{- if hasKey (default dict $.Values.podLabels) $label -}}
 {{- fail (printf "podLabels: %s is the chart's own (the Service selects the pod by it)" $label) -}}
 {{- end -}}
 {{- end -}}

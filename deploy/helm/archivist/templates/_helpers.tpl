@@ -57,12 +57,13 @@ and the volume rely on them), and so is DATABASE_URL, which comes from the
 Secret only.
 */}}
 {{- define "archivist.env" -}}
+{{- $given := default dict .Values.env -}}
 {{- range $fixed := list "ADDR" "DATA_DIR" "DATABASE_URL" -}}
-{{- if hasKey $.Values.env $fixed -}}
+{{- if hasKey $given $fixed -}}
 {{- fail (printf "env.%s: the chart sets this itself (DATABASE_URL comes from database.existingSecret)" $fixed) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name := keys .Values.env -}}
+{{- range $name := keys $given -}}
 {{- if or (eq $name "METRICS_TOKEN") (regexMatch "(_SECRET|_SECRET_KEY|_PASSWORD|_TOKEN)$|^SECRETS_KEY" $name) -}}
 {{- fail (printf "env.%s: a secret does not belong in the values - put it into a Secret and name that under envFromSecrets (METRICS_TOKEN: metrics.existingSecret)" $name) -}}
 {{- end -}}
@@ -72,7 +73,7 @@ Secret only.
 {{- $_ := set $env "PUBLIC_URL" .Values.publicURL -}}
 {{- end -}}
 {{- /* Not merge: it would take an empty value in .Values.env for "not set". */ -}}
-{{- range $name, $value := .Values.env -}}
+{{- range $name, $value := $given -}}
 {{- $_ := set $env $name $value -}}
 {{- end -}}
 {{- range $name := keys $env | sortAlpha }}

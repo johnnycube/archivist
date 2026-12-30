@@ -5,7 +5,7 @@ Signup is closed unless you opened it. Once the pod is ready
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "archivist.fullname" . }} -- /app/archivist admin create-user -email you@example.org
 {{ if .Values.ingress.enabled }}
-Then open https://{{ .Values.ingress.host | trimPrefix "*." }}
+Then open {{ if .Values.publicURL }}{{ .Values.publicURL }}{{ else if hasPrefix "*." .Values.ingress.host }}one of the hosts under {{ .Values.ingress.host }}{{ else }}https://{{ .Values.ingress.host }}{{ end }}
 {{- else }}
 No ingress was asked for. To look at it from your machine:
 
@@ -20,7 +20,8 @@ the Service without passing that many proxies chooses its own address, and with 
 {{- end }}
 {{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) }}
 
-WARNING: metrics.allowOpen is set: /metrics answers without a token. Block the path where you publish the Service.
+WARNING: metrics.allowOpen is set and metrics.existingSecret is not: unless METRICS_TOKEN reaches the pod
+another way, /metrics answers without a token. Block the path where you publish the Service.
 {{- end }}
 {{- if and (not (include "archivist.published" .)) (not .Values.metrics.existingSecret) }}
 
