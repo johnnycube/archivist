@@ -628,8 +628,13 @@ const mediaDir = "media_attachments/"
 // profile's pictures, whatever their type, instead of taking one with an
 // extension it does not know for unmapped data.
 func (p *Provider) IsAttachment(memberPath string) bool {
+	if strings.HasPrefix(memberPath, mediaDir) || strings.Contains(memberPath, "/"+mediaDir) {
+		return true
+	}
+	// the profile's pictures lie beside actor.json: at the top, or in the one
+	// folder an archive was packed into
 	base := strings.ToLower(path.Base(memberPath))
-	return strings.Contains(memberPath, mediaDir) || strings.HasPrefix(base, "avatar.") || strings.HasPrefix(base, "header.")
+	return strings.Count(memberPath, "/") <= 1 && (strings.HasPrefix(base, "avatar.") || strings.HasPrefix(base, "header."))
 }
 
 var _ provider.AttachmentMatcher = (*Provider)(nil)
@@ -743,28 +748,57 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, _ := z.TagName()
-			raw = false
 			held.Reset()
-			switch string(name) {
-			case "br":
-				b.WriteByte('\n')
-			case "p", "blockquote", "ul", "ol", "pre":
-				b.WriteString("\n\n")
-			case "li":
-				b.WriteString("\n• ")
-			case "script", "style":
-				raw = true // also when written <script/>: HTML has no such form
-			}
+			raw = startTag(b, string(name))
 		case html.EndTagToken:
 			raw = false
 			held.Reset()
-		case html.CommentToken:
-			if r := z.Raw(); bytes.HasPrefix(r, []byte("<!--")) && !bytes.HasSuffix(r, []byte("-->")) && !bytes.HasSuffix(r, []byte("--!>")) {
-				held.Write(z.Text()) // never closed: it swallowed the rest
+			if name, _ := z.TagName(); blocks[string(name)] {
+				b.WriteString("\n\n") // what follows a block is a paragraph of its own
 			}
-		case html.DoctypeToken:
-			// no text
+		case html.CommentToken, html.DoctypeToken:
+			notMarkup(b, &held, z)
 		}
+	}
+}
+
+// startTag writes the line breaks an element begins with and reports whether
+// its content is no text (<script>, <style>).
+func startTag(b *strings.Builder, name string) (raw bool) {
+	switch name {
+	case "br":
+		b.WriteByte('\n')
+	case "li":
+		b.WriteString("\n• ")
+	case "script", "style":
+		return true // also when written <script/>: HTML has no such form
+	default:
+		if blocks[name] {
+			b.WriteString("\n\n")
+		}
+	}
+	return false
+}
+
+// blocks are the elements whose content stands apart from what surrounds it.
+var blocks = map[string]bool{
+	"p": true, "blockquote": true, "ul": true, "ol": true, "pre": true, "div": true, "table": true, "tr": true, "hr": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+}
+
+// notMarkup keeps what the tokenizer takes for a comment or a doctype and a
+// writer meant as text: a comment that never closes swallowed the rest (read
+// again), and "</3", "<!x" or "<?x" without an end, or "</" before anything
+// but a letter, is no markup at all.
+func notMarkup(b, held *strings.Builder, z *html.Tokenizer) {
+	r := z.Raw()
+	switch {
+	case bytes.HasPrefix(r, []byte("<!--")):
+		if !bytes.HasSuffix(r, []byte("-->")) && !bytes.HasSuffix(r, []byte("--!>")) {
+			held.Write(z.Text())
+		}
+	case bytes.HasPrefix(r, []byte("</")), !bytes.HasSuffix(r, []byte(">")):
+		b.Write(r)
 	}
 }
 
@@ -782,7 +816,7 @@ func tidy(s string) string {
 		if len(out) > 0 && empty > 0 {
 			out = append(out, "")
 		}
-		if empty > 1 || len(out) == 0 {
+		if empty > 0 || len(out) == 0 { // a paragraph starts at its first character
 			l = strings.TrimLeft(l, " \t")
 		}
 		empty = 0

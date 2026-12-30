@@ -268,6 +268,7 @@ func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
 	for member, want := range map[string]bool{
 		"media_attachments/files/1/original/song.flac": true, "export/media_attachments/files/2/small/x.bin": true,
 		"avatar.png": true, "export/header.webp": true, "outbox.json": false, "notes/avatar_history.txt": false,
+		"xmedia_attachments/a.png": false, "a/b/header.json": false,
 	} {
 		if got := p2.IsAttachment(member); got != want {
 			t.Errorf("IsAttachment(%q) = %v, want %v", member, got, want)
@@ -301,12 +302,19 @@ func TestPlain(t *testing.T) {
 		"<p>a</p><script>alert(1)</script><style>p{}</style><p>b</p>": "a\n\nb",
 		"<ul><li>one</li><li>two</li></ul>":                           "• one\n• two",
 		"<p>a</p><script/><p>b</p>":                                   "a\n\nb",
-		"<p>a <style>b</p> c":                                         "a b c",
+		"<p>a <style>b</p> c":                                         "a b\n\nc",
 		"<p>a</p><script>x</script><p>b <script>y":                    "a\n\nb y",
 		strings.Repeat("<script>x", 6):                                "xxxxx<script>x",
 		"if a<b then c":                                               "if a<b then c",
-		"<p>a</p><!-- x <p>b</p>":                                     "a x\n\nb",
+		"<p>a</p><!-- x <p>b</p>":                                     "a\n\nx\n\nb",
 		"a<!-- gone -->b<!---->c":                                     "abc",
+		"broken heart </3 and the rest of my post":                    "broken heart </3 and the rest of my post",
+		"see <!important and the rest of my post":                     "see <!important and the rest of my post",
+		"php <?php echo 1; and the rest":                              "php <?php echo 1; and the rest",
+		"a <!DOCTYPE and the rest":                                    "a <!DOCTYPE and the rest",
+		"x </3 y > z":                                                 "x </3 y > z",
+		"<!DOCTYPE html><?xml version=\"1.0\"?><p>a</p>":              "a",
+		"<div>a</div><div>b</div><h1>c</h1>d":                         "a\n\nb\n\nc\n\nd",
 		"<p>unclosed <b>bold":                                         "unclosed bold",
 		"<p>   </p><p>\n\n\nspaced   </p>":                            "spaced",
 	} {
