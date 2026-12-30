@@ -2,7 +2,10 @@ package memory
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -237,9 +240,9 @@ func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.
 		ledger[b.Path] = ledgerEntry{key: b.Key, bytes: b.Bytes}
 	}
 	if len(replaced) > 0 {
-		inUse := j.userBlobs(userID)
+		inUse := j.referenced(userID, "")
 		for k, size := range replaced {
-			if _, used := inUse[k]; !used {
+			if !inUse[k] {
 				orphaned = append(orphaned, app.JobBlob{Key: k, Bytes: size})
 			}
 		}
@@ -269,40 +272,38 @@ func (j *Jobs) ReleaseLegacyMedia(context.Context, string, string) ([]string, er
 	return []string{}, nil
 }
 
-// ExclusiveBlobs lists the job's keys no other job of the user recorded.
-func (j *Jobs) ExclusiveBlobs(_ context.Context, userID, jobID string) ([]string, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.exclusiveBlobs(userID, jobID, nil), nil
-}
-
-// exclusiveBlobs are the job's keys that no other job of the user has and gone
-// does not, sorted; j.mu must be held.
-func (j *Jobs) exclusiveBlobs(userID, jobID string, gone []string) []string {
-	keys := []string{}
-	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
-		return keys
-	}
-	skip := map[string]bool{}
-	for _, k := range gone {
-		skip[k] = true
-	}
+// referenced are the keys the jobs of the user have, but for the job except
+// ("" for none); j.mu must be held. A blob that is being deleted is not referred
+// to.
+func (j *Jobs) referenced(userID, except string) map[string]bool {
+	keys := map[string]bool{}
 	for id, ledger := range j.blobs {
-		if id == jobID || j.m[id].UserID != userID {
+		if id == except || j.m[id].UserID != userID {
 			continue
 		}
-		for _, e := range ledger {
-			skip[e.key] = true
+		for path, e := range ledger {
+			if !strings.HasPrefix(path, app.UndeletedPrefix) {
+				keys[e.key] = true
+			}
 		}
 	}
-	for _, e := range j.blobs[jobID] {
-		if !skip[e.key] {
-			skip[e.key] = true
-			keys = append(keys, e.key)
-		}
-	}
-	sort.Strings(keys)
 	return keys
+}
+
+// takeMedia moves the job's entries of blobs no other job refers to under their
+// UndeletedPath and returns their keys, sorted; j.mu must be held.
+func (j *Jobs) takeMedia(userID, jobID string) []string {
+	ledger, others, taken := j.blobs[jobID], j.referenced(userID, jobID), map[string]int64{}
+	for path, e := range ledger {
+		if !others[e.key] {
+			taken[e.key] = max(taken[e.key], e.bytes)
+			delete(ledger, path)
+		}
+	}
+	for key, size := range taken {
+		ledger[app.UndeletedPath(key)] = ledgerEntry{key: key, bytes: size}
+	}
+	return slices.Sorted(maps.Keys(taken))
 }
 
 // MediaKey looks the paths up in the job's ledger, then in the user's most
@@ -429,18 +430,18 @@ func (j *Jobs) Requeue(_ context.Context, userID, id string) (domain.ImportJob, 
 	return job, true, nil
 }
 
-// Delete removes the job unless it is running or the last to have a blob.
-func (j *Jobs) Delete(_ context.Context, userID, id string, gone []string) (app.JobDeletion, []string, error) {
+// Delete removes the job unless it is running, changed or has media of its own.
+func (j *Jobs) Delete(_ context.Context, userID, id string, seen time.Time) (app.JobDeletion, []string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	job, ok := j.m[id]
 	if !ok || job.UserID != userID {
 		return app.JobNotFound, nil, nil
 	}
-	if !job.CanDelete() {
+	if !job.CanDelete() || !job.UpdatedAt.Equal(seen) {
 		return app.JobBusy, nil, nil
 	}
-	if left := j.exclusiveBlobs(userID, id, gone); len(left) > 0 {
+	if left := j.takeMedia(userID, id); len(left) > 0 {
 		return app.JobHasMedia, left, nil
 	}
 	delete(j.m, id)

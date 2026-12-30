@@ -417,49 +417,86 @@ func TestUnconfirmedMediaKeepsItsSize(t *testing.T) {
 	}
 }
 
-// meetingJobs lets every ExclusiveBlobs wait for the other one: both deletions
-// have then seen that the other import has the file too.
-type meetingJobs struct {
-	app.Jobs
-	met *sync.WaitGroup
+// meanwhileBlobs calls after the first deletion of a file that is not an archive.
+type meanwhileBlobs struct {
+	*memBlobs
+	once      *sync.Once
+	meanwhile func()
 }
 
-func (j meetingJobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
-	keys, err := j.Jobs.ExclusiveBlobs(ctx, userID, jobID)
-	j.met.Done()
-	j.met.Wait()
-	return keys, err
-}
-
-func TestTwoImportsWithOneFileDeletedAtOnceLeaveNothing(t *testing.T) {
-	ctx := context.Background()
-	blobs := newMemBlobs()
-	a := newImportApp(t, blobs)
-	var ids []string
-	for range 2 {
-		job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "123"}))})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
-			t.Fatal(did, err)
-		}
-		ids = append(ids, job.ID)
+func (b meanwhileBlobs) Delete(ctx context.Context, userID, key string) error {
+	if strings.Contains(key, "/sha256/") {
+		defer b.once.Do(b.meanwhile)
 	}
-	imports := a.Import
-	met := &sync.WaitGroup{}
-	met.Add(2)
-	imports.Jobs = meetingJobs{imports.Jobs, met}
-	var wg sync.WaitGroup
-	for _, id := range ids {
-		wg.Go(func() {
-			if _, err := imports.DeleteJob(ctx, "u1", id); err != nil {
+	return b.memBlobs.Delete(ctx, userID, key)
+}
+
+// Whatever runs or is deleted while an import is being deleted, no file is left
+// once all imports are deleted.
+func TestDeletingAnImportWhileOthersChangeLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, meanwhile := range map[string]func(t *testing.T, a *app.App, imports app.ImportService, first, second string){
+		"the other import is deleted": func(t *testing.T, _ *app.App, imports app.ImportService, _, second string) {
+			if _, err := imports.DeleteJob(ctx, "u1", second); err != nil {
 				t.Error(err)
+			}
+		},
+		"the other import runs again and is deleted": func(t *testing.T, a *app.App, imports app.ImportService, _, second string) {
+			run(t, a, second)
+			if _, err := imports.DeleteJob(ctx, "u1", second); err != nil {
+				t.Error(err)
+			}
+		},
+		"it was queued and runs": func(t *testing.T, a *app.App, _ app.ImportService, _, _ string) {
+			if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+				t.Error(did, err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			blobs := newMemBlobs()
+			a := newImportApp(t, blobs)
+			enqueue := func(file string) string {
+				job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", zipInOrder(t, [2]string{"x.jpg", "123"}, [2]string{file, file}))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return job.ID
+			}
+			first, second := enqueue("1.jpg"), enqueue("2.jpg")
+			for range 2 {
+				if did, err := a.Worker.ProcessNext(ctx); err != nil || !did {
+					t.Fatal(did, err)
+				}
+			}
+			if strings.HasPrefix(name, "it was queued") {
+				if _, err := a.Import.ReprocessJob(ctx, "u1", first); err != nil {
+					t.Fatal(err)
+				}
+			}
+			imports := a.Import
+			imports.Blobs = meanwhileBlobs{blobs, &sync.Once{}, func() { meanwhile(t, a, a.Import, first, second) }}
+			if _, err := imports.DeleteJob(ctx, "u1", first); err != nil && !errors.Is(err, app.ErrJobBusy) {
+				t.Fatal(err)
+			}
+			for _, id := range []string{first, second} { // what the user still sees
+				if _, err := a.Import.DeleteJob(ctx, "u1", id); err != nil && !errors.Is(err, app.ErrNotFound) {
+					t.Fatal(err)
+				}
+			}
+			if left := blobs.keys(); len(left) != 0 {
+				t.Errorf("%v survived the deletion of every import", left)
 			}
 		})
 	}
-	wg.Wait()
-	if left := blobs.keys(); len(left) != 0 {
-		t.Errorf("%v survived the deletion of both imports", left)
+}
+
+func run(t *testing.T, a *app.App, id string) {
+	t.Helper()
+	if _, err := a.Import.ReprocessJob(context.Background(), "u1", id); err != nil {
+		t.Error(err)
+	}
+	if did, err := a.Worker.ProcessNext(context.Background()); err != nil || !did {
+		t.Error(did, err)
 	}
 }

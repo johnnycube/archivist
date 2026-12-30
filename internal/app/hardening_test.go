@@ -149,10 +149,10 @@ func TestDeleteImportRunningIsBusyQueuedIsCancelled(t *testing.T) {
 		t.Error("delete of a running job removed its upload")
 	}
 	// The port itself is atomic about it, whatever the caller checked before.
-	if out, _, err := a.Worker.Jobs.Delete(ctx, "u1", running.ID, nil); err != nil || out != app.JobBusy {
+	if out, _, err := a.Worker.Jobs.Delete(ctx, "u1", running.ID, running.UpdatedAt); err != nil || out != app.JobBusy {
 		t.Errorf("Jobs.Delete(running) = %v, %v; want JobBusy", out, err)
 	}
-	if out, _, _ := a.Worker.Jobs.Delete(ctx, "u2", running.ID, nil); out != app.JobNotFound {
+	if out, _, _ := a.Worker.Jobs.Delete(ctx, "u2", running.ID, running.UpdatedAt); out != app.JobNotFound {
 		t.Errorf("Jobs.Delete(other user) = %v, want JobNotFound", out)
 	}
 

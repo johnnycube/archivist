@@ -35,7 +35,12 @@ func LedgerPath(source, member string) string {
 // UndeletedPath is the ledger path of a blob no member of an archive refers to
 // (any more), and that may still be stored. Where a LedgerPath has its source
 // it has a word that is none, so no file has it.
-func UndeletedPath(key string) string { return LedgerPath("undeleted", key) }
+func UndeletedPath(key string) string { return LedgerPath(undeletedSource, key) }
+
+const undeletedSource = "undeleted"
+
+// UndeletedPrefix is what every UndeletedPath begins with, and no other path.
+const UndeletedPrefix = undeletedSource + "/"
 
 // mediaLedger records what a run stores (Jobs.RecordBlobs) — what the storage
 // quota counts and DeleteJob cleans up after — in batches as the run goes, and

@@ -270,7 +270,7 @@ DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND path = ANY($3::t
 }
 
 // unreferenced are those of the keys (with their sizes) no ledger entry of the
-// user has, sorted; never nil.
+// user refers to, sorted; never nil.
 func unreferenced(ctx context.Context, tx *sql.Tx, userID string, keys map[string]int64) ([]app.JobBlob, error) {
 	out := []app.JobBlob{}
 	if len(keys) == 0 {
@@ -278,7 +278,7 @@ func unreferenced(ctx context.Context, tx *sql.Tx, userID string, keys map[strin
 	}
 	unused, err := queryStrings(ctx, tx, `
 SELECT k FROM unnest($2::text[]) AS k
-WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)
+WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs o WHERE o.user_id=$1 AND o.key=k AND `+referring+`)
 ORDER BY k COLLATE "C"`, userID, pq.Array(slices.Collect(maps.Keys(keys))))
 	if err != nil {
 		return nil, err
@@ -397,22 +397,47 @@ ORDER BY b.path`, userID, jobID); err != nil {
 	return paths, tx.Commit()
 }
 
-// exclusiveBlobs are the keys of a job no other job of the user recorded and $3
-// (may be NULL) does not have.
-const exclusiveBlobs = `
-SELECT DISTINCT b.key COLLATE "C" FROM import_job_blobs b
+// takeMedia moves the job's entries of blobs no other job of the user refers to
+// under their UndeletedPath and returns their keys, sorted.
+func takeMedia(ctx context.Context, tx *sql.Tx, userID, jobID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT b.key, max(b.bytes) FROM import_job_blobs b
 WHERE b.user_id=$1 AND b.job_id=$2
-  AND NOT EXISTS (SELECT 1 FROM import_job_blobs o WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2)
-  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS g WHERE g=b.key)
-ORDER BY 1`
-
-// ExclusiveBlobs lists the job's keys no other job of the user recorded.
-func (j *Jobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
-	if !isUUID(userID) || !isUUID(jobID) {
-		return []string{}, nil
+  AND NOT EXISTS (SELECT 1 FROM import_job_blobs o
+                  WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2 AND `+referring+`)
+GROUP BY b.key ORDER BY b.key COLLATE "C"`, userID, jobID)
+	if err != nil {
+		return nil, err
 	}
-	return queryStrings(ctx, j.db, exclusiveBlobs, userID, jobID, pq.Array([]string(nil)))
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	var keys []string
+	var taken []ledgerRow
+	for rows.Next() {
+		var r ledgerRow
+		if err := rows.Scan(&r.Key, &r.Bytes); err != nil {
+			return nil, err
+		}
+		r.Path = app.UndeletedPath(r.Key)
+		taken, keys = append(taken, r), append(keys, r.Key)
+	}
+	if err := rows.Err(); err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND key = ANY($3::text[])`, userID, jobID, pq.Array(keys)); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(taken)
+	if err != nil {
+		return nil, err
+	}
+	_, err = upsertLedger(ctx, tx, userID, jobID, payload)
+	return keys, err
 }
+
+// referring is the condition for an entry o of a ledger to refer to its blob:
+// not one that is being deleted.
+const referring = `o.path NOT LIKE '` + app.UndeletedPrefix + `%'`
 
 func (j *Jobs) StagedRefs(ctx context.Context) ([]string, error) {
 	rows, err := j.db.QueryContext(ctx,
@@ -511,12 +536,12 @@ RETURNING `+jobCols, userID, id)
 	return job, true, nil
 }
 
-// Delete removes the job unless it is running or the last to have a blob. The
+// Delete removes the job unless it is running, changed or has media of its own. The
 // job's row is locked while its status and its ledger are looked at, so a worker
 // claiming the job concurrently either wins (busy) or loses (row gone before its
 // Claim sees it) — never both; beginLedger keeps the user's other jobs from
 // changing what they have meanwhile.
-func (j *Jobs) Delete(ctx context.Context, userID, id string, gone []string) (app.JobDeletion, []string, error) {
+func (j *Jobs) Delete(ctx context.Context, userID, id string, seen time.Time) (app.JobDeletion, []string, error) {
 	if !isUUID(userID) || !isUUID(id) {
 		return app.JobNotFound, nil, nil
 	}
@@ -526,21 +551,22 @@ func (j *Jobs) Delete(ctx context.Context, userID, id string, gone []string) (ap
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op after Commit
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM import_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&status)
+	var updated time.Time
+	err = tx.QueryRowContext(ctx, `SELECT status, updated_at FROM import_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&status, &updated)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return app.JobNotFound, nil, nil
 	case err != nil:
 		return app.JobNotFound, nil, err
-	case !(domain.ImportJob{Status: domain.JobStatus(status)}).CanDelete():
+	case !(domain.ImportJob{Status: domain.JobStatus(status)}).CanDelete(), !updated.Equal(seen):
 		return app.JobBusy, nil, nil
 	}
-	left, err := queryStrings(ctx, tx, exclusiveBlobs, userID, id, pq.Array(gone))
+	left, err := takeMedia(ctx, tx, userID, id)
 	if err != nil {
 		return app.JobNotFound, nil, err
 	}
 	if len(left) > 0 {
-		return app.JobHasMedia, left, nil
+		return app.JobHasMedia, left, tx.Commit()
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM import_jobs WHERE user_id=$1 AND id=$2`, userID, id); err != nil {
 		return app.JobNotFound, nil, err
