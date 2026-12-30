@@ -143,7 +143,7 @@ func batchRows(evs []domain.Event) (rows []batchRow, kept []domain.Event) {
 			continue
 		}
 		row := batchRow{
-			SourceID: clean(ev.SourceID), ExternalID: clean(ev.ExternalID),
+			SourceID: stored(ev.SourceID), ExternalID: stored(ev.ExternalID),
 			Type: clean(ev.Type), Category: clean(string(ev.Category)),
 			Actor: clean(ev.Actor), Title: clean(ev.Title), Body: clean(ev.Body),
 			ThreadExternalID: optStr(ev.ThreadExternalID), ParentExternalID: optStr(ev.ParentExternalID),

@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
@@ -124,6 +125,11 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	if allDay {
 		ev.Metadata["all_day"] = true
 	}
+	if tz := props.first("DTSTART").param("TZID"); tz != "" {
+		if _, ok := location(tz); !ok { // read as the calendar's
+			meta(ev, "unknown_time_zone", tz)
+		}
+	}
 	if start.IsZero() {
 		meta(ev, "start", props.raw("DTSTART"))
 	}
@@ -140,7 +146,7 @@ func normalizeCalendarEntry(base domain.Event, raw provider.RawRecord) ([]domain
 	// The same appointment lies in every calendar it was put into; the changed
 	// occurrences of a recurring one share its UID.
 	uid := props.raw("UID")
-	if uid == "" {
+	if uid == "" || strings.ContainsRune(uid, utf8.RuneError) { // damaged ids may be alike
 		uid = short(e.Data)
 	}
 	ev.ExternalID = "g.calendar:" + short(calendar) + ":" + uid
@@ -164,7 +170,11 @@ func calendarDetails(ev domain.Event, props properties, zone *time.Location) {
 	meta(ev, "organizer", person(props.first("ORGANIZER")))
 	var attendees []string
 	for _, p := range props["ATTENDEE"] {
-		if who := person(p); who != "" {
+		who := person(p)
+		if answer := p.param("PARTSTAT"); who != "" && answer != "" && !strings.EqualFold(answer, "ACCEPTED") {
+			who += " (" + strings.ToLower(strings.ReplaceAll(answer, "-", " ")) + ")" // declined, tentative, needs action
+		}
+		if who != "" {
 			attendees = append(attendees, who)
 		}
 	}
@@ -203,6 +213,9 @@ func calendarTime(p property, zone *time.Location) (t time.Time, allDay bool) {
 		// The clocks went forward at midnight: the day begins with the summer
 		// time, and t is an hour before.
 		_, t = t.ZoneBounds()
+	}
+	if first := t.Add(-time.Hour); first.Format(layout) == v {
+		t = first // the clocks go back: of an hour there is twice, the first is meant
 	}
 	if t = t.UTC(); t.Year() < 1 || t.Year() > 9999 {
 		return time.Time{}, false // no date the timeline has

@@ -47,21 +47,18 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	emails, phones := card.texts("EMAIL"), card.texts("TEL")
 	org := joinParts(card.first("ORG").value)
 	name := firstNonEmpty(card.text("FN"), nameOf(card), card.text("NICKNAME"), org)
-	places, notes, other := addresses(card), card.texts("NOTE"), otherLines(string(raw.Payload))
-	if name == "" && len(emails)+len(phones)+len(places)+len(notes)+len(card.texts("URL"))+len(card.texts("IMPP"))+len(other) == 0 {
-		return nil, errors.New("a contact that says nothing")
-	}
+	places, notes := addresses(card), card.texts("NOTE")
 	ev := base
 	ev.Type, ev.Category = "google.contacts.contact", domain.CategoryConnection
 	ev.Title = firstNonEmpty(name, strings.Join(emails, ", "), strings.Join(phones, ", "), strings.Join(places, "; "), "Unnamed contact")
 	ev.Body = strings.Join(notes, "\n\n")
-	metaList(ev, "emails", emails)
-	metaList(ev, "phones", phones)
-	metaList(ev, "urls", card.texts("URL"))
-	metaList(ev, "chat", card.texts("IMPP"))
-	metaList(ev, "addresses", places)
+	kinds := kindsOf(card)
+	for key, name := range map[string]string{"emails": "EMAIL", "phones": "TEL", "urls": "URL", "chat": "IMPP"} {
+		metaList(ev, key, withKind(card[name], kinds, textValue))
+	}
+	metaList(ev, "addresses", withKind(card["ADR"], kinds, joinParts))
 	metaList(ev, "labels", labels(card))
-	metaList(ev, "other", other)
+	metaList(ev, "other", otherLines(string(raw.Payload)))
 	meta(ev, "organization", org)
 	meta(ev, "job_title", card.text("TITLE"))
 	meta(ev, "nickname", card.text("NICKNAME"))
@@ -70,6 +67,9 @@ func normalizeContact(base domain.Event, raw provider.RawRecord) ([]domain.Event
 		meta(ev, "photo", photo)
 	} else if photo != "" {
 		metaAny(ev, "photo_in_archive", true) // the picture itself
+	}
+	if name+ev.Body == "" && len(ev.Metadata) == 0 {
+		return nil, errors.New("a contact that says nothing")
 	}
 	uid := card.raw("UID")
 	if uid == "" || !utf8.ValidString(uid) { // the store would make damaged ids alike
@@ -104,7 +104,8 @@ var (
 )
 
 // otherLines are the lines of a card nothing else shows (custom fields,
-// relations), as they are written.
+// relations), as they are written. The name of a number (kindsOf) is among
+// them, as it may be that of a field only this list has.
 func otherLines(card string) []string {
 	var out []string
 	shown := map[string]bool{}
@@ -120,6 +121,52 @@ func otherLines(card string) []string {
 		}
 	}
 	return out
+}
+
+// kindsOf are the names people gave to a number or an address of their own:
+// "item1.X-ABLabel:Boat" is that of the "item1.TEL" beside it.
+func kindsOf(card properties) map[string]string {
+	kinds := map[string]string{}
+	for _, p := range card["X-ABLABEL"] {
+		if p.group != "" {
+			// The names the app offers are written _$!<Home>!$_.
+			kinds[p.group] = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(textValue(p.value)), "_$!<"), ">!$_")
+		}
+	}
+	return kinds
+}
+
+// withKind are the values, each once, with what kind each is: "+49 30 1 (work)".
+func withKind(ps []property, kinds map[string]string, text func(string) string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range ps {
+		v := strings.TrimSpace(text(p.value))
+		if v == "" {
+			continue
+		}
+		if k := kindOf(p, kinds); k != "" {
+			v += " (" + k + ")"
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func kindOf(p property, kinds map[string]string) string {
+	var is []string
+	for _, t := range strings.Split(strings.ToLower(strings.Join(p.all("TYPE"), ",")), ",") {
+		if t != "" && t != "internet" && t != "voice" { // every address, every number
+			is = append(is, t)
+		}
+	}
+	if k := kinds[p.group]; k != "" {
+		is = append(is, k)
+	}
+	return strings.Join(is, ", ")
 }
 
 // nameOf puts the parts of N (family; given; further; prefix; suffix) in the

@@ -206,7 +206,7 @@ func delimiter(line []byte) (kind, name string) {
 }
 
 // property is a line of a component. Its value is as written, see textValue.
-type property struct{ params, value string }
+type property struct{ group, params, value string }
 
 type properties map[string][]property
 
@@ -240,7 +240,7 @@ func parseComponent(data string) (properties, error) {
 }
 
 // parseProperty splits a line at the first colon that is not in quotes. A
-// vCard's group ("item1.EMAIL") is dropped.
+// vCard's group is what "item1.EMAIL" begins with.
 func parseProperty(line string) (name string, p property, ok bool) {
 	colon, quoted := -1, false
 	for i := 0; i < len(line) && colon < 0; i++ {
@@ -258,12 +258,23 @@ func parseProperty(line string) (name string, p property, ok bool) {
 		return "", property{}, false
 	}
 	name, params, _ := strings.Cut(line[:colon], ";")
-	name = strings.ToUpper(name[strings.LastIndexByte(name, '.')+1:])
-	return name, property{params: params, value: line[colon+1:]}, name != ""
+	dot := strings.LastIndexByte(name, '.')
+	group := name[:max(dot, 0)]
+	name = strings.ToUpper(name[dot+1:])
+	return name, property{group: group, params: params, value: line[colon+1:]}, name != ""
 }
 
-// param is the value of a parameter, without its quotes.
+// param is the first value of a parameter, without its quotes.
 func (p property) param(name string) string {
+	if v := p.all(name); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// all are the values of the parameters of the name.
+func (p property) all(name string) []string {
+	var out []string
 	rest := p.params
 	for rest != "" {
 		end, quoted := len(rest), false
@@ -277,11 +288,11 @@ func (p property) param(name string) string {
 		}
 		k, v, _ := strings.Cut(rest[:end], "=")
 		if strings.EqualFold(k, name) {
-			return strings.Trim(v, `"`)
+			out = append(out, strings.Trim(v, `"`))
 		}
 		rest = rest[min(end+1, len(rest)):]
 	}
-	return ""
+	return out
 }
 
 // first is the first property of the name that has a value.

@@ -21,7 +21,7 @@ func TestImportCalendar(t *testing.T) {
 	if w == nil || !w.OccurredAt.Equal(utc(2024, 3, 4, 17)) || w.Body != "Bring the truing stand, please.\nSecond line." ||
 		w.Metadata["calendar"] != "Jane, private" || w.Metadata["location"] != "Bike shop, Main St 1" || w.Metadata["end"] != "2024-03-04T18:00:00Z" ||
 		w.Metadata["organizer"] != "Jane Doe <jane@example.com>" || w.Metadata["conference"] != "https://meet.example.com/abc" ||
-		fmt.Sprint(w.Metadata["attendees"]) != "[Bob Example <bob@example.com> eve@example.com]" || w.Metadata["created"] != "2024-03-01T09:00:00Z" {
+		fmt.Sprint(w.Metadata["attendees"]) != "[Bob Example <bob@example.com> eve@example.com (needs action)]" || w.Metadata["created"] != "2024-03-01T09:00:00Z" {
 		t.Errorf("event = %+v", w)
 	}
 	// A time in the zone it names; a recurring event once, a changed
@@ -55,8 +55,8 @@ func TestImportContacts(t *testing.T) {
 		t.Fatalf("contact = %+v", a)
 	}
 	for key, want := range map[string]string{
-		"emails": "[ada@example.com work@example.com]", "phones": "[+49 170 0000001]", "urls": "[https://ada.example.com]",
-		"addresses": "[Main St 1, Berlin, 10115, Germany]", "organization": "Engines Ltd, Research", "job_title": "Analyst",
+		"emails": "[ada@example.com (home) work@example.com]", "phones": "[+49 170 0000001 (cell)]", "urls": "[https://ada.example.com (Homepage)]",
+		"addresses": "[Main St 1, Berlin, 10115, Germany (home)]", "organization": "Engines Ltd, Research", "job_title": "Analyst",
 		"birthday": "1815-12-10", "photo": "https://lh3.example.com/photo.jpg",
 	} {
 		if got := fmt.Sprint(a.Metadata[key]); got != want {
@@ -158,6 +158,7 @@ func TestEntriesThatCannotBeRead(t *testing.T) {
 		"calendar description":    {ics, cal("X-WR-CALDESC:x\r\n" + event("a")), "a|?"},
 		"event in a time zone":    {ics, cal("BEGIN:VTIMEZONE\r\n" + event("x") + "END:VTIMEZONE\r\n" + event("a")), "?|a"},
 		"only a note":             {vcf, "BEGIN:VCARD\r\nNOTE:x\r\nEND:VCARD\r\n", "Unnamed contact"},
+		"only a title":            {vcf, "BEGIN:VCARD\r\nTITLE:x\r\nEND:VCARD\r\n", "Unnamed contact"},
 		"only a place":            {vcf, "BEGIN:VCARD\r\nADR:;;Main St;Berlin;;;\r\nEND:VCARD\r\n", "Main St, Berlin"},
 		"cards":                   {vcf, card("a") + "\r\n" + card("b"), "a|b"},
 		"byte order mark":         {vcf, "\ufeff" + card("a") + card("b"), "a|b"},
@@ -196,6 +197,17 @@ func TestCalendarText(t *testing.T) {
 	if ev = read1("DTEND:soon"); ev.Metadata["end"] != "soon" {
 		t.Errorf("end = %v", ev.Metadata["end"])
 	}
+	if ev = read1("DTSTART;TZID=Eastern Standard Time:20240304T100000"); ev.Metadata["unknown_time_zone"] != "Eastern Standard Time" {
+		t.Errorf("metadata = %v", ev.Metadata)
+	}
+	// Of the hour there is twice in autumn, the first is meant.
+	if ev = read1("DTSTART;TZID=Europe/Berlin:20241027T023000"); !ev.OccurredAt.Equal(time.Date(2024, 10, 27, 0, 30, 0, 0, time.UTC)) {
+		t.Errorf("OccurredAt = %v", ev.OccurredAt)
+	}
+	// Ids the encoding made alike are not used.
+	if a := read1("UID:\xff", "SUMMARY:a"); a.ExternalID == read1("UID:\xfe", "SUMMARY:b").ExternalID {
+		t.Errorf("two appointments have the id %q", a.ExternalID)
+	}
 	// "Local" is the time zone of the server, not of the calendar.
 	ev = read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:Pacific/Kiritimati\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Local:20240704T140000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")[0]
 	if !ev.OccurredAt.Equal(time.Date(2024, 7, 4, 0, 0, 0, 0, time.UTC)) {
@@ -207,6 +219,16 @@ func TestContactText(t *testing.T) {
 	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:Ann\r\nTEL:1\r\nTEL:1\r\nNOTE:a\\; b\r\nitem1.URL:https\\://a.example.com\r\nORG:A\\;B;C\r\nCATEGORIES:x\\,y,z\r\nEND:VCARD\r\n")[0]
 	if ev.Body != "a; b" || fmt.Sprint(ev.Metadata["urls"]) != "[https://a.example.com]" || ev.Metadata["organization"] != "A;B, C" ||
 		fmt.Sprintf("%q", ev.Metadata["labels"]) != `["x,y" "z"]` || fmt.Sprint(ev.Metadata["phones"]) != "[1]" {
+		t.Errorf("contact = %+v", ev)
+	}
+}
+
+// What a number or an address is for stays with it.
+func TestContactKinds(t *testing.T) {
+	ev := read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nTEL;TYPE=CELL:1\r\nTEL;TYPE=\"WORK,FAX\";TYPE=pref:2\r\nitem1.EMAIL:a@example.com\r\nitem1.X-ABLabel:Boat\r\n"+
+		"item2.ADR:;;Main St;;;;\r\nitem2.X-ABLabel:_$!<Other>!$_\r\nEND:VCARD\r\n")[0]
+	if fmt.Sprint(ev.Metadata["phones"]) != "[1 (cell) 2 (work, fax, pref)]" || fmt.Sprint(ev.Metadata["emails"]) != "[a@example.com (Boat)]" ||
+		fmt.Sprint(ev.Metadata["addresses"]) != "[Main St (Other)]" || ev.Title != "a@example.com" {
 		t.Errorf("contact = %+v", ev)
 	}
 }

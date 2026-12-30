@@ -390,6 +390,9 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 	if err != nil {
 		ev := unknown(base, raw, "", nil)
 		meta(ev, "error", err.Error())
+		if raw.Kind == "calendar_entry" || raw.Kind == "contact" {
+			meta(ev, "content", string(unreadComponent(raw.Payload)))
+		}
 		return one(ev), nil
 	}
 	return evs, nil
