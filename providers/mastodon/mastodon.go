@@ -36,6 +36,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -218,6 +219,7 @@ type activity struct {
 type note struct {
 	ID           text            `json:"id"`
 	Type         text            `json:"type"`
+	Name         text            `json:"name"`
 	Summary      text            `json:"summary"`
 	InReplyTo    ref             `json:"inReplyTo"`
 	Published    text            `json:"published"`
@@ -244,9 +246,17 @@ type note struct {
 type attachment struct {
 	Type      text `json:"type"`
 	MediaType text `json:"mediaType"`
-	URL       ref  `json:"url"`
+	URL       refs `json:"url"`
 	Href      text `json:"href"`
 	Name      text `json:"name"`
+}
+
+// address is where the attachment is: the first of its URLs.
+func (a attachment) address() string {
+	if len(a.URL) == 0 {
+		return ""
+	}
+	return a.URL[0]
 }
 
 type tag struct {
@@ -256,10 +266,21 @@ type tag struct {
 }
 
 type option struct {
-	Name    text `json:"name"`
-	Replies struct {
+	Name    text            `json:"name"`
+	Replies json.RawMessage `json:"replies"`
+}
+
+// votes is the number of votes for the option, if the archive says it: it is
+// null while a poll that hides its totals is running.
+func (o option) votes() (n int64, known bool) {
+	var replies struct {
 		TotalItems json.Number `json:"totalItems"`
-	} `json:"replies"`
+	}
+	if json.Unmarshal(o.Replies, &replies) != nil {
+		return 0, false
+	}
+	n, err := replies.TotalItems.Int64()
+	return n, err == nil
 }
 
 type actor struct {
@@ -329,6 +350,9 @@ func normalizeBoost(raw provider.RawRecord, a activity) []domain.Event {
 	if ev.OccurredAt.IsZero() {
 		set(&ev, "published", string(a.Published))
 	}
+	if ev.Actor == "" { // an account with a numeric address: a boost names it nowhere else
+		set(&ev, "actor", string(a.Actor))
+	}
 	if target != "" {
 		ev.Metadata["boosted"] = string(target)
 		if h := host(string(target)); h != "" {
@@ -356,7 +380,7 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 		SourceID: sourceID, ExternalID: "status:" + string(n.ID),
 		Type: "mastodon.post", Category: domain.CategoryContent,
 		OccurredAt:       parseTime(published),
-		Actor:            handle(author),
+		Actor:            authorHandle(author, string(n.URL)),
 		Title:            "Post",
 		Body:             plain(content),
 		ThreadExternalID: firstNonEmpty(string(n.Conversation), string(n.Context), "status:"+string(n.ID)),
@@ -379,6 +403,9 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 	if ev.OccurredAt.IsZero() {
 		set(&ev, "published", published) // a date that could not be read is kept as written
 	}
+	if ev.Actor == "" {
+		set(&ev, "actor", author)
+	}
 	set(&ev, "language", lang)
 	if len(others) > 0 {
 		ev.Metadata["other_languages"] = others
@@ -397,6 +424,7 @@ func statusDetails(ev *domain.Event, raw provider.RawRecord, n note) {
 	if string(n.Sensitive) == "true" {
 		ev.Metadata["sensitive"] = true
 	}
+	set(ev, "name", string(n.Name)) // the title of an article; Mastodon has none
 	set(ev, "url", webURL(string(n.URL)))
 	set(ev, "edited_at", string(n.Updated))
 	set(ev, "quote", firstNonEmpty(string(n.Quote), string(n.QuoteURI)))
@@ -447,9 +475,13 @@ func pollOptions(opts list) (lines []string, list []map[string]any) {
 		if json.Unmarshal(rawOpt, &o) != nil || o.Name == "" {
 			continue
 		}
-		votes, _ := o.Replies.TotalItems.Int64()
-		lines = append(lines, fmt.Sprintf("• %s (%d)", o.Name, votes))
-		list = append(list, map[string]any{"name": string(o.Name), "votes": votes})
+		line, entry := "• "+string(o.Name), map[string]any{"name": string(o.Name)}
+		if votes, known := o.votes(); known {
+			line += fmt.Sprintf(" (%d)", votes)
+			entry["votes"] = votes
+		}
+		lines = append(lines, line)
+		list = append(list, entry)
 	}
 	return lines, list
 }
@@ -472,32 +504,34 @@ func statusPoll(ev *domain.Event, n note) {
 	if !strings.HasPrefix(ev.Title, "CW: ") {
 		ev.Title = "Poll"
 	}
-	ev.Body = strings.TrimSpace(ev.Body + "\n\n" + strings.Join(lines, "\n"))
+	ev.Body = strings.TrimLeft(ev.Body+"\n\n"+strings.Join(lines, "\n"), "\n")
 }
 
 func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list) {
-	var links, alts []string
+	var links, alts, missing []string
 	for _, rawAtt := range list {
 		var a attachment
 		if json.Unmarshal(rawAtt, &a) != nil {
 			continue
 		}
 		if a.Type == "Link" {
-			if u := webURL(firstNonEmpty(string(a.Href), string(a.URL))); u != "" {
+			if u := webURL(firstNonEmpty(string(a.Href), a.address())); u != "" {
 				links = append(links, u)
 			}
 			continue
 		}
-		m, ok := media(raw.Member, string(a.URL), string(a.MediaType))
-		if !ok {
+		m, ok := media(raw.Member, a.address(), string(a.MediaType))
+		if !ok { // nothing to show, but what it was is kept
+			if what := firstNonEmpty(string(a.Name), a.address()); what != "" {
+				missing = append(missing, what)
+			}
 			continue
 		}
 		ev.Media = append(ev.Media, m)
 		alts = append(alts, string(a.Name)) // by position, like the media
 	}
-	if len(links) > 0 {
-		ev.Metadata["links"] = links
-	}
+	setList(ev, "links", links)
+	setList(ev, "missing_media", missing)
 	if strings.Join(alts, "") != "" {
 		ev.Metadata["media_descriptions"] = alts
 	}
@@ -517,12 +551,8 @@ func statusTags(ev *domain.Event, list list) {
 			mentions = append(mentions, string(t.Name))
 		}
 	}
-	if len(hashtags) > 0 {
-		ev.Metadata["hashtags"] = hashtags
-	}
-	if len(mentions) > 0 {
-		ev.Metadata["mentions"] = mentions
-	}
+	setList(ev, "hashtags", hashtags)
+	setList(ev, "mentions", mentions)
 }
 
 // normalizeMark is a like or a bookmark: the URI of a status, nothing else.
@@ -554,6 +584,9 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	who := handle(string(a.ID))
 	if who == "" && a.PreferredUsername != "" {
 		who = "@" + string(a.PreferredUsername)
+		if h := host(string(a.ID)); h != "" {
+			who += "@" + h
+		}
 	}
 	ev := domain.Event{
 		SourceID: sourceID, ExternalID: "profile:" + firstNonEmpty(string(a.ID), string(a.PreferredUsername)),
@@ -581,7 +614,7 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 		ev.Metadata["fields"] = fields
 	}
 	for _, img := range []attachment{a.Icon, a.Image} {
-		if m, ok := media(raw.Member, string(img.URL), string(img.MediaType)); ok {
+		if m, ok := media(raw.Member, img.address(), string(img.MediaType)); ok {
 			ev.Media = append(ev.Media, m)
 		}
 	}
@@ -685,7 +718,22 @@ func host(s string) string {
 	return u.Hostname()
 }
 
-// handle is "@user@host" for an actor URI of the forms Mastodon uses
+// authorHandle is the author's handle. Accounts created since Mastodon 4.5
+// have a numeric address (https://host/ap/users/115…) that does not name
+// them; the web address of their status (https://host/@user/9) does.
+func authorHandle(actorURI, statusURL string) string {
+	if h := handle(actorURI); h != "" {
+		return h
+	}
+	u, err := url.Parse(statusURL)
+	if err != nil || u.Hostname() == "" || u.Hostname() != host(actorURI) {
+		return ""
+	}
+	user, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+	return handle("https://" + u.Hostname() + "/" + user)
+}
+
+// handle is "@user@host" for an actor URI that names the user
 // (https://host/users/user, https://host/@user), "" for any other.
 func handle(actorURI string) string {
 	u, err := url.Parse(actorURI)
@@ -747,62 +795,82 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 				b.Write(z.Text())
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
-			name, _ := z.TagName()
 			held.Reset()
-			raw = startTag(b, string(name))
+			raw = startTag(b, z)
 		case html.EndTagToken:
 			raw = false
 			held.Reset()
-			if name, _ := z.TagName(); blocks[string(name)] {
-				b.WriteString("\n\n") // what follows a block is a paragraph of its own
-			}
+			endTag(b, z)
 		case html.CommentToken, html.DoctypeToken:
-			notMarkup(b, &held, z)
+			notMarkup(b, &held, z, tt == html.DoctypeToken)
 		}
 	}
 }
 
 // startTag writes the line breaks an element begins with and reports whether
-// its content is no text (<script>, <style>).
-func startTag(b *strings.Builder, name string) (raw bool) {
-	switch name {
-	case "br":
+// its content is no text (<script>, <style>). What is in angle brackets but
+// no element of HTML ("List<String>", "<https://example.com>") is text.
+func startTag(b *strings.Builder, z *html.Tokenizer) (raw bool) {
+	src := string(z.Raw()) // before TagName, which lowers the name in place
+	tagName, _ := z.TagName()
+	switch name := string(tagName); {
+	case name == "br":
 		b.WriteByte('\n')
-	case "li":
-		b.WriteString("\n• ")
-	case "script", "style":
+	case name == "li":
+		b.WriteString("\n" + bullet)
+	case name == "td", name == "th":
+		b.WriteByte(' ')
+	case name == "script", name == "style":
 		return true // also when written <script/>: HTML has no such form
-	default:
-		if blocks[name] {
+	case blocks[name]:
+		if !strings.HasSuffix(b.String(), "\n"+bullet) { // <li><p>: the item goes on
 			b.WriteString("\n\n")
 		}
+	case atom.Lookup(tagName) == 0:
+		b.WriteString(src)
 	}
 	return false
 }
 
+const bullet = "• "
+
+func endTag(b *strings.Builder, z *html.Tokenizer) {
+	src := string(z.Raw())
+	name, _ := z.TagName()
+	switch {
+	case blocks[string(name)]:
+		b.WriteString("\n\n") // what follows a block is a paragraph of its own
+	case atom.Lookup(name) == 0:
+		b.WriteString(src)
+	}
+}
+
 // blocks are the elements whose content stands apart from what surrounds it.
 var blocks = map[string]bool{
-	"p": true, "blockquote": true, "ul": true, "ol": true, "pre": true, "div": true, "table": true, "tr": true, "hr": true,
+	"p": true, "blockquote": true, "ul": true, "ol": true, "pre": true, "div": true, "table": true, "tr": true, "hr": true, "dt": true, "dd": true,
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 }
 
 // notMarkup keeps what the tokenizer takes for a comment or a doctype and a
 // writer meant as text: a comment that never closes swallowed the rest (read
-// again), and "</3", "<!x" or "<?x" without an end, or "</" before anything
-// but a letter, is no markup at all.
-func notMarkup(b, held *strings.Builder, z *html.Tokenizer) {
+// again); "</3", "<!x" and "<?x" are no markup at all. A comment, a doctype
+// and an XML declaration that are complete are no text.
+func notMarkup(b, held *strings.Builder, z *html.Tokenizer, doctype bool) {
 	r := z.Raw()
+	closed := bytes.HasSuffix(r, []byte(">"))
 	switch {
 	case bytes.HasPrefix(r, []byte("<!--")):
 		if !bytes.HasSuffix(r, []byte("-->")) && !bytes.HasSuffix(r, []byte("--!>")) {
-			held.Write(z.Text())
+			held.Write(r[len("<!--"):])
 		}
-	case bytes.HasPrefix(r, []byte("</")), !bytes.HasSuffix(r, []byte(">")):
+	case closed && (doctype || bytes.HasPrefix(r, []byte("<?xml"))):
+	default:
 		b.Write(r)
 	}
 }
 
-// tidy trims the text and leaves at most one empty line between paragraphs.
+// tidy drops empty lines around the text and leaves at most one between
+// paragraphs. Indentation stays: Mastodon shows it.
 func tidy(s string) string {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 	var out []string
@@ -815,9 +883,6 @@ func tidy(s string) string {
 		}
 		if len(out) > 0 && empty > 0 {
 			out = append(out, "")
-		}
-		if empty > 0 || len(out) == 0 { // a paragraph starts at its first character
-			l = strings.TrimLeft(l, " \t")
 		}
 		empty = 0
 		out = append(out, l)
@@ -837,6 +902,12 @@ func parseTime(s string) time.Time {
 func set(ev *domain.Event, key, value string) {
 	if value != "" {
 		ev.Metadata[key] = value
+	}
+}
+
+func setList(ev *domain.Event, key string, values []string) {
+	if len(values) > 0 {
+		ev.Metadata[key] = values
 	}
 }
 

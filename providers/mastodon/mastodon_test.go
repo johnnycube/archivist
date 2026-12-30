@@ -299,24 +299,33 @@ func TestPlain(t *testing.T) {
 		"<p>one</p><p>two</p>":            "one\n\ntwo",
 		"<p>a<br>b<br/>c</p>":             "a\nb\nc",
 		"<p>x &lt;script&gt; &amp; y</p>": "x <script> & y",
-		"<p>a</p><script>alert(1)</script><style>p{}</style><p>b</p>": "a\n\nb",
-		"<ul><li>one</li><li>two</li></ul>":                           "• one\n• two",
-		"<p>a</p><script/><p>b</p>":                                   "a\n\nb",
-		"<p>a <style>b</p> c":                                         "a b\n\nc",
-		"<p>a</p><script>x</script><p>b <script>y":                    "a\n\nb y",
-		strings.Repeat("<script>x", 6):                                "xxxxx<script>x",
-		"if a<b then c":                                               "if a<b then c",
-		"<p>a</p><!-- x <p>b</p>":                                     "a\n\nx\n\nb",
-		"a<!-- gone -->b<!---->c":                                     "abc",
-		"broken heart </3 and the rest of my post":                    "broken heart </3 and the rest of my post",
-		"see <!important and the rest of my post":                     "see <!important and the rest of my post",
-		"php <?php echo 1; and the rest":                              "php <?php echo 1; and the rest",
-		"a <!DOCTYPE and the rest":                                    "a <!DOCTYPE and the rest",
-		"x </3 y > z":                                                 "x </3 y > z",
-		"<!DOCTYPE html><?xml version=\"1.0\"?><p>a</p>":              "a",
-		"<div>a</div><div>b</div><h1>c</h1>d":                         "a\n\nb\n\nc\n\nd",
-		"<p>unclosed <b>bold":                                         "unclosed bold",
-		"<p>   </p><p>\n\n\nspaced   </p>":                            "spaced",
+		"<p>a</p><script>alert(1)</script><style>p{}</style><p>b</p>":                "a\n\nb",
+		"<ul><li>one</li><li>two</li></ul>":                                          "• one\n• two",
+		"<p>a</p><script/><p>b</p>":                                                  "a\n\nb",
+		"<p>a <style>b</p> c":                                                        "a b\n\n c",
+		"<p>a</p><script>x</script><p>b <script>y":                                   "a\n\nb y",
+		strings.Repeat("<script>x", 6):                                               "xxxxx<script>x",
+		"if a<b then c":                                                              "if a<b then c",
+		"<p>a</p><!-- x <p>b</p>":                                                    "a\n\n x\n\nb",
+		"a<!-- gone -->b<!---->c":                                                    "abc",
+		"broken heart </3 and the rest of my post":                                   "broken heart </3 and the rest of my post",
+		"see <!important and the rest of my post":                                    "see <!important and the rest of my post",
+		"php <?php echo 1; and the rest":                                             "php <?php echo 1; and the rest",
+		"a <!DOCTYPE and the rest":                                                   "a <!DOCTYPE and the rest",
+		"x </3 y > z":                                                                "x </3 y > z",
+		"<!DOCTYPE html><?xml version=\"1.0\"?><p>a</p>":                             "a",
+		"<div>a</div><div>b</div><h1>c</h1>d":                                        "a\n\nb\n\nc\n\nd",
+		"<p>unclosed <b>bold":                                                        "unclosed bold",
+		"<p>   </p><p>\n\n\nspaced   </p>":                                           "spaced",
+		"<p>def f():<br />    a</p><p>    return a</p>":                              "def f():\n    a\n\n    return a",
+		"<p>so:</p><pre><code>  x\n    y</code></pre>":                               "so:\n\n  x\n    y",
+		"<ul><li><p>a</p></li><li>b</li></ul>c":                                      "• a\n\n• b\n\nc",
+		"<table><tr><td>a</td><td>b</td></tr></table>":                               " a b",
+		"see <https://example.com/X> or <joe@example.com>":                           "see <https://example.com/X> or <joe@example.com>",
+		"a List<String> and </String>":                                               "a List<String> and </String>",
+		"<?php echo 1; ?> <!wow>":                                                    "<?php echo 1; ?> <!wow>",
+		"<!-- a &lt;b&gt; c":                                                         " a <b> c",
+		"<center><font>a</font> <strike>b</strike> <big>c</big> <tt>d</tt></center>": "a b c d",
 	} {
 		if got := plain(in); got != want {
 			t.Errorf("plain(%q) = %q, want %q", in, got, want)
@@ -371,5 +380,56 @@ func TestPlainIsLinear(t *testing.T) {
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("plain of %d bytes (%q…) took %s", len(in), in[:16], d)
 		}
+	}
+}
+
+// Accounts created since Mastodon 4.5 have an address with a number in it.
+func TestNumericAccountAddress(t *testing.T) {
+	const me = "https://social.example/ap/users/115"
+	one := func(kind, payload string) domain.Event {
+		t.Helper()
+		evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: kind, Payload: []byte(payload), Member: "outbox.json"})
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("Normalize = %v, %v", evs, err)
+		}
+		return evs[0]
+	}
+	status := func(url string) domain.Event {
+		return one("activity", `{"type":"Create","actor":"`+me+`","to":["`+me+`/followers"],"object":{"id":"`+me+`/statuses/9","attributedTo":"`+me+`","url":"`+url+`","content":"x"}}`)
+	}
+	if ev := status("https://social.example/@ada/9"); ev.Actor != "@ada@social.example" || ev.Metadata["visibility"] != "private" || ev.Metadata["actor"] != nil {
+		t.Errorf("status = %+v", ev)
+	}
+	// Another host's address, or one that names nobody, says nothing about the author.
+	for _, u := range []string{"https://evil.example/@ada/9", "https://social.example/web/9", ""} {
+		if ev := status(u); ev.Actor != "" || ev.Metadata["actor"] != me {
+			t.Errorf("status at %q: actor %q, metadata %v", u, ev.Actor, ev.Metadata)
+		}
+	}
+	if ev := one("activity", `{"id":"b","type":"Announce","actor":"`+me+`","object":"https://other.example/1"}`); ev.Actor != "" || ev.Metadata["actor"] != me {
+		t.Errorf("boost = %+v", ev)
+	}
+	if ev := one("profile", `{"id":"`+me+`","preferredUsername":"ada"}`); ev.Actor != "@ada@social.example" {
+		t.Errorf("profile = %+v", ev)
+	}
+}
+
+// A running poll may hide its totals: that is not "0 votes".
+func TestPollWithoutCounts(t *testing.T) {
+	evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: "activity", Member: "outbox.json", Payload: []byte(`{"type":"Create","object":{"id":"https://x.example/1","name":"A title","oneOf":[
+		{"name":"hidden","replies":{"totalItems":null}},{"name":"none","replies":{"totalItems":0}},{"name":"link","replies":"https://x.example/r"},{"name":"odd","replies":{"totalItems":"many"}},{"name":"bare"}],
+		"attachment":[{"type":"Document","name":"a lost picture"},{"type":"Document","url":[{"type":"Link","href":"https://x.example/a.png"}]}]}}`)})
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("Normalize = %v, %v", evs, err)
+	}
+	ev := evs[0]
+	if ev.Body != "• hidden\n• none (0)\n• link\n• odd\n• bare" {
+		t.Errorf("body = %q", ev.Body)
+	}
+	if got := fmt.Sprint(ev.Metadata["poll"].(map[string]any)["options"]); got != "[map[name:hidden] map[name:none votes:0] map[name:link] map[name:odd] map[name:bare]]" {
+		t.Errorf("options = %s", got)
+	}
+	if fmt.Sprint(ev.Metadata["missing_media"]) != "[a lost picture]" || len(ev.Media) != 1 || ev.Media[0].URL != "https://x.example/a.png" || ev.Metadata["name"] != "A title" {
+		t.Errorf("event = %+v", ev)
 	}
 }
