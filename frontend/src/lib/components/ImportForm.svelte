@@ -77,7 +77,7 @@
 </script>
 
 <div class="card">
-  <h3>Import an export</h3>
+  <h2>Import an export</h2>
   <label for="imp-source">Source</label>
   <select id="imp-source" bind:value={impSource}>
     {#each sources as s}<option value={s.id}>
@@ -127,7 +127,7 @@
 </div>
 
 <style>
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

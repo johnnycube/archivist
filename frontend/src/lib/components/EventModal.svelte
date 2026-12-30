@@ -111,6 +111,29 @@
   function close() {
     if (mayLeave()) dispatch('close');
   }
+  // Opens the element as a modal dialog for as long as it is in the page.
+  // The browser gives the focus back only when the dialog is closed while it
+  // is still in the page; here it leaves the page, so the action does it.
+  function modal(node) {
+    const opener = document.activeElement;
+    const id = event?.id;
+    node.showModal();
+    // Start at the title, not at the first control: that is the favourite
+    // toggle, and a held Enter would switch it.
+    node.querySelector('#ev-title')?.focus();
+    return {
+      destroy() {
+        if (node.open) node.close();
+        // Opened with the keyboard shortcut, or the list was loaded again
+        // behind the dialog: the event's own card, if it is still there.
+        const back =
+          opener?.isConnected && opener !== document.body
+            ? opener
+            : document.querySelector(`[data-eid="${CSS.escape(id || '')}"] .open`);
+        back?.focus();
+      }
+    };
+  }
   function showThread() {
     if (mayLeave()) dispatch('thread', event);
   }
@@ -134,11 +157,28 @@
       : 'undated';
 </script>
 
-<svelte:window on:keydown={(e) => e.key === 'Escape' && event && close()} />
+<!-- Escape is taken at the window, wherever the focus is: a key press that is
+     cancelled here never becomes the browser's own request to close, which a
+     second time would not ask before a typed note is discarded. -->
+<svelte:window
+  on:keydown={(e) => e.key === 'Escape' && !e.isComposing && event && (e.preventDefault(), close())}
+/>
 
 {#if event}
-  <div class="backdrop" on:click|self={() => close()} role="presentation">
-    <div class="card modal" style="--src:{p.color}">
+  <!-- A native modal dialog: the browser keeps the focus inside it, makes the
+       page behind it inert and gives the focus back to the card on close.
+       A click on the backdrop lands on the dialog element itself. Should the
+       browser close it all the same, on:close keeps the page in step. -->
+  <dialog
+    class="modal"
+    use:modal
+    aria-labelledby="ev-title"
+    style="--src:{p.color}"
+    on:cancel={(e) => (e.preventDefault(), close())}
+    on:close={(e) => e.currentTarget.isConnected && dispatch('close')}
+    on:click|self={() => close()}
+  >
+    <div class="card inner">
       <div class="row" style="gap:8px">
         <span class="chip">{p.label}</span>
         <span class="badge cat-{cat}">{cat}</span>
@@ -155,7 +195,7 @@
           {favourite ? '★' : '☆'} Favourite
         </button>
       </div>
-      <h2>{event.title || '(no title)'}</h2>
+      <h2 id="ev-title" tabindex="-1">{event.title || '(no title)'}</h2>
       <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
       {#if event.media && event.media.length}
         {#if isImage(event.media[0]) && mediaUrl(event, 0) && !imgBroken}
@@ -265,7 +305,7 @@
         <button on:click={() => close()}>Close</button>
       </div>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
@@ -331,35 +371,44 @@
     font: inherit;
     margin-bottom: 6px;
   }
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    z-index: 20;
-  }
   .modal {
-    max-width: 640px;
+    max-width: min(640px, calc(100vw - 40px));
     width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 14px;
+    background: none;
+    color: var(--ink);
+    overflow: visible;
+  }
+  .modal::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+  }
+  /* The card scrolls, not the dialog: a click on the scrollbar is then no
+     click on the backdrop. */
+  .inner {
     max-height: 82vh;
     overflow: auto;
+    margin: 0;
     border-top: 3px solid var(--src);
   }
+  /* The source's colour is picked for marks, not for text: lighten it for
+     the label so that it reads on its own tint (LinkedIn's blue did not). */
   .chip {
     font-size: 11px;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    color: var(--src);
+    color: color-mix(in srgb, var(--src) 55%, white);
     border: 1px solid color-mix(in srgb, var(--src) 45%, transparent);
     background: color-mix(in srgb, var(--src) 14%, transparent);
   }
   h2 {
     margin: 8px 0;
     font-size: 18px;
+  }
+  h2:focus {
+    outline: none; /* focused by the dialog on opening, never by Tab */
   }
   .body {
     white-space: pre-wrap;

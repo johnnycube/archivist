@@ -124,12 +124,13 @@
   <Header {user} on:logout={logout} />
 
   <main>
+    <h1 class="vh">Import</h1>
     <div class="grid">
       <section>
         <ImportForm on:queued={refreshJobs} on:imported={refreshJobs} />
 
         <div class="card">
-          <h3>Supported sources</h3>
+          <h2>Supported sources</h2>
           <ul class="srcs">
             {#each sources as s}
               <li>
@@ -149,7 +150,7 @@
 
       <section>
         <div class="card">
-          <h3>Recent imports</h3>
+          <h2>Recent imports</h2>
           {#if actionErr}<div class="err">{actionErr}</div>{/if}
           {#if !jobs.length}
             <div class="muted">No imports yet.</div>
@@ -249,7 +250,7 @@
       grid-template-columns: 1fr;
     }
   }
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

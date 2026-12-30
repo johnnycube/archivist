@@ -29,18 +29,16 @@
   $: fileHref = file ? mediaUrl(event, file.i) || externalUrl(event, file.i) : '';
 </script>
 
+<!-- The button around the title is the control (keyboard, screen reader); its
+     click bubbles up here. The card itself stays a target for the mouse only,
+     so that it holds links of its own without nesting controls. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="ev"
   class:selected
   style="--src:{p.color}"
   data-eid={event.id}
   on:click={() => dispatch('open', event)}
-  on:keydown={(e) =>
-    (e.key === 'Enter' || e.key === ' ') &&
-    e.target === e.currentTarget &&
-    (e.preventDefault(), dispatch('open', event))}
-  role="button"
-  tabindex="0"
 >
   <div class="c">
     <div class="meta">
@@ -49,10 +47,16 @@
       {#if time}<span class="mono">{time}</span>{/if}
       <span class="mono dim">{event.type}</span>
       <span class="grow"></span>
-      {#if event.favourite}<span class="star" title="Favourite" aria-label="Favourite">★</span>{/if}
+      {#if event.favourite}<span class="star" role="img" title="Favourite" aria-label="Favourite">
+          ★
+        </span>{/if}
       <span class="badge cat-{cat}">{cat}</span>
     </div>
-    {#if event.title}<div class="title">{event.title}</div>{/if}
+    <button class="open" type="button">
+      {#if event.title}<span class="title">{event.title}</span>{:else}<span class="vh">
+          {event.body ? event.body.slice(0, 80) : 'Open this ' + event.type + ' event'}
+        </span>{/if}
+    </button>
     {#if event.note}<div class="note" title="Your note">✎ {event.note}</div>{/if}
     {#if event.tags?.length}
       <div class="tags" title="Your tags">
@@ -160,10 +164,15 @@
     box-shadow: 0 8px 24px -16px var(--src);
   }
   .ev.selected,
-  .ev:focus-visible {
-    outline: none;
+  .ev:has(.open:focus-visible) {
     border-color: color-mix(in srgb, var(--src) 70%, var(--border));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--src) 35%, transparent);
+  }
+  /* The keyboard focus is more than the selection's glow: a line that reads
+     on the background and survives forced colours. */
+  .ev:has(.open:focus-visible) {
+    outline: 2px solid color-mix(in srgb, var(--src) 60%, white);
+    outline-offset: 1px;
   }
   .c {
     flex: 1;
@@ -222,7 +231,8 @@
     border: 1px solid color-mix(in srgb, var(--src) 45%, transparent);
   }
   .src {
-    color: var(--src);
+    /* lightened: several sources' own colours are too dark for text here */
+    color: color-mix(in srgb, var(--src) 60%, white);
     font-weight: 600;
     font-size: 12.5px;
   }
@@ -242,7 +252,25 @@
   }
   /* a title can be one long unbreakable token (a pasted URL): break it rather
      than let the card push a horizontal scrollbar onto the whole page */
+  .open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    user-select: text;
+  }
+  /* The card shows the focus, above - where the browser can select it. */
+  @supports selector(:has(*)) {
+    .open:focus-visible {
+      outline: none;
+    }
+  }
   .title {
+    display: block;
     font-weight: 600;
     overflow-wrap: anywhere;
   }

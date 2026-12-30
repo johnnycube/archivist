@@ -107,7 +107,7 @@
 
 {#if status && status.available && user.has_password}
   <div class="card">
-    <h3>Two-factor login</h3>
+    <h2>Two-factor login</h2>
     {#if setup}
       <p class="muted note">
         Scan this with an authenticator app (or type the key into it), then enter the six-digit code
@@ -177,7 +177,7 @@
 {/if}
 
 <style>
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

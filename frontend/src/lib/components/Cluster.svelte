@@ -130,20 +130,7 @@
   style="--src:{p.color}"
   data-eid={id}
 >
-  <div
-    class="hd"
-    role="button"
-    tabindex="0"
-    aria-expanded={expanded}
-    aria-label="{n} {noun(cluster.type, n)}, {p.label}{span ? ', ' + span : ''}. {expanded
-      ? 'Collapse'
-      : 'Expand'}"
-    on:click={toggle}
-    on:keydown={(e) =>
-      (e.key === 'Enter' || e.key === ' ') &&
-      e.target === e.currentTarget &&
-      (e.preventDefault(), toggle())}
-  >
+  <button class="hd" type="button" aria-expanded={expanded} on:click={toggle}>
     <span class="caret" aria-hidden="true">{expanded ? '▼' : '▶'}</span>
     <span class="glyph" aria-hidden="true">{p.glyph}</span>
     <span class="count">{n.toLocaleString()} {noun(cluster.type, n)}</span>
@@ -153,7 +140,7 @@
     <span class="mono dim">{cluster.type}</span>
     <span class="grow"></span>
     <span class="badge cat-{cluster.category || 'other'}">{cluster.category || 'other'}</span>
-  </div>
+  </button>
   {#if !expanded && samples.length}
     <div class="samples">
       {#each samples as t, i (i)}<span class="smp">{t}</span>{/each}
@@ -210,11 +197,19 @@
   }
   .cl.selected .hd,
   .hd:focus-visible {
-    outline: none;
     border-radius: 10px;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--src) 35%, transparent);
   }
+  .hd:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--src) 60%, white);
+    outline-offset: 1px;
+  }
   .hd {
+    width: 100%;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -252,7 +247,7 @@
     font-weight: 600;
   }
   .src {
-    color: var(--src);
+    color: color-mix(in srgb, var(--src) 60%, white);
     font-weight: 600;
     font-size: 12.5px;
   }

@@ -137,12 +137,16 @@
     if (e.key === 'j' || e.key === 'k') {
       e.preventDefault();
       sel = e.key === 'j' ? Math.min(sel + 1, flat.length - 1) : Math.max(sel - 1, 0);
-      const el = document.querySelector(`[data-eid="${flat[sel]?.id}"]`);
+      const el = document.querySelector(`[data-eid="${CSS.escape(flat[sel]?.id || '')}"]`);
       el?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+      // The keyboard focus goes where the selection goes: Enter then acts on
+      // what is highlighted, and Tab continues from there.
+      el?.querySelector('.open, .hd')?.focus({ preventScroll: true });
     } else if (
-      (e.key === 'Enter' || e.key === 'o') &&
       sel >= 0 &&
-      document.activeElement?.tagName !== 'BUTTON'
+      // Enter on a control is that control's own (a card's title opens it, a link goes).
+      (e.key === 'o' ||
+        (e.key === 'Enter' && !document.activeElement?.closest('a, button, summary, [tabindex]')))
     ) {
       const it = flat[sel];
       if (!it) return;
