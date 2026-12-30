@@ -884,8 +884,8 @@ archivist/
     seed/              # demo data
     archivetest/       # test helper: build ZIPs from fixtures
   providers/
-    chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ reddit/
-    snapchat/ spotify/ telegram/ tiktok/ twitter/ whatsapp/
+    chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ mastodon/
+    reddit/ snapchat/ spotify/ telegram/ tiktok/ twitter/ whatsapp/
     internal/meta/ internal/jsonwalk/ internal/jsonpreview/
   frontend/            # SvelteKit app (adapter-static → internal/webui/dist);
                        #   src/lib/exportGuides.js drives /help/exports, the
@@ -923,9 +923,9 @@ follows, followers, blocks, mutes, lists, saved searches, Moments, note-tweets,
 account/profile. Bookmarks are not part of the X archive.
 `meta` (Facebook + Instagram JSON, with the encoding repair) **[done]** —
 Facebook against a real export, Instagram against fixtures. The X **OAuth API
-pull** **[open]**. Beyond the plan, eight more bundle providers were added:
+pull** **[open]**. Beyond the plan, nine more bundle providers were added:
 `google` (YouTube), `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`,
-`linkedin`, `discord` **[done]**, fixtures only.
+`linkedin`, `discord`, `mastodon` **[done]**, fixtures only.
 
 **Phase 3 — Hardening & scale.** Zip-bomb/upload hardening review **[done]**
 (limits, central-directory pre-check, atomic quotas, record cap, streaming,

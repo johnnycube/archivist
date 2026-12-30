@@ -15,6 +15,7 @@ import (
 	"github.com/johnnycube/archivist/providers/google"
 	"github.com/johnnycube/archivist/providers/instagram"
 	"github.com/johnnycube/archivist/providers/linkedin"
+	"github.com/johnnycube/archivist/providers/mastodon"
 	"github.com/johnnycube/archivist/providers/reddit"
 	"github.com/johnnycube/archivist/providers/snapchat"
 	"github.com/johnnycube/archivist/providers/spotify"
@@ -46,6 +47,7 @@ func New() *Catalog {
 		"spotify":   spotify.New(),
 		"linkedin":  linkedin.New(),
 		"discord":   discord.New(),
+		"mastodon":  mastodon.New(),
 	}}
 }
 

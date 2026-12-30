@@ -1,0 +1,307 @@
+package mastodon
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/johnnycube/archivist/internal/archivetest"
+	"github.com/johnnycube/archivist/internal/bundle"
+	"github.com/johnnycube/archivist/internal/domain"
+	"github.com/johnnycube/archivist/internal/provider"
+)
+
+const ada = "https://social.example/users/ada"
+
+// stored are the media the last importFixture put into the blob store.
+var stored map[string]bool
+
+func importFixture(t testing.TB) ([]domain.Event, *domain.Coverage) {
+	t.Helper()
+	zipPath := filepath.Join(t.TempDir(), "archive.zip")
+	if err := archivetest.ZipDir("testdata", zipPath); err != nil {
+		t.Fatal(err)
+	}
+	var events []domain.Event
+	stored = map[string]bool{}
+	im := bundle.NewImporter(New())
+	im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
+		stored[key] = true
+		_, err := io.Copy(io.Discard, r)
+		return err
+	}
+	cov, err := im.ImportZip(context.Background(), zipPath, func(ev domain.Event) error {
+		events = append(events, ev)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events, cov
+}
+
+func byID(t *testing.T, events []domain.Event, id string) domain.Event {
+	t.Helper()
+	for _, ev := range events {
+		if ev.ExternalID == id {
+			return ev
+		}
+	}
+	t.Fatalf("no event %q", id)
+	return domain.Event{}
+}
+
+func TestImportMastodon(t *testing.T) {
+	events, cov := importFixture(t)
+	want := map[string]int{
+		"mastodon.post":     4, // 101, 103 (unlisted, CW), 104 (followers), 106 (poll)
+		"mastodon.reply":    2, // 102, 107
+		"mastodon.direct":   1,
+		"mastodon.boost":    1,
+		"mastodon.like":     2,
+		"mastodon.bookmark": 1,
+		"mastodon.profile":  1,
+		"mastodon.unknown":  1, // the Delete activity
+	}
+	if fmt.Sprint(cov.PerType) != fmt.Sprint(want) {
+		t.Errorf("PerType = %v, want %v", cov.PerType, want)
+	}
+	// The four documents are mapped; the three images are media, not events,
+	// stored under the keys the events carry.
+	if cov.Mapped != 4 || cov.Generic != 0 || cov.MediaStored != 3 || cov.Duplicates != 0 {
+		t.Errorf("mapped/generic/media/duplicates = %d/%d/%d/%d, want 4/0/3/0", cov.Mapped, cov.Generic, cov.MediaStored, cov.Duplicates)
+	}
+	keys := 0
+	for _, ev := range events {
+		for _, m := range ev.Media {
+			keys++
+			if !stored[m.BlobKey] {
+				t.Errorf("%s names media %q, which was not stored (stored: %v)", ev.ExternalID, m.BlobKey, stored)
+			}
+		}
+	}
+	if keys != 3 {
+		t.Errorf("%d media on the events, want 3", keys)
+	}
+	for _, ev := range events {
+		if strings.Contains(ev.Title, "@context") {
+			t.Errorf("the JSON-LD context became an event: %+v", ev)
+		}
+	}
+}
+
+func TestStatuses(t *testing.T) {
+	events, _ := importFixture(t)
+
+	post := byID(t, events, "status:"+ada+"/statuses/101")
+	wantBody := "Hello fediverse! Reading https://example.org/a-long/article with @bob #caturday\n\nTea & biscuits\nafterwards."
+	if post.Type != "mastodon.post" || post.Body != wantBody || post.Title != "Post" || post.Actor != "@ada@social.example" ||
+		!post.OccurredAt.Equal(time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("post = %+v\nbody %q", post, post.Body)
+	}
+	if len(post.Media) != 1 || post.Media[0].BlobKey != "media_attachments/files/111/222/333/original/cat.png" || post.Media[0].MIME != "image/png" || post.Media[0].URL != "" {
+		t.Errorf("media = %+v", post.Media)
+	}
+	md := post.Metadata
+	if md["visibility"] != "public" || md["url"] != "https://social.example/@ada/101" || md["language"] != "en" ||
+		fmt.Sprint(md["hashtags"]) != "[caturday]" || fmt.Sprint(md["mentions"]) != "[@bob@other.example]" ||
+		fmt.Sprint(md["links"]) != "[https://example.org/a-long/article]" || fmt.Sprint(md["media_descriptions"]) != "[A cat on a keyboard]" {
+		t.Errorf("metadata = %v", md)
+	}
+	if post.ThreadExternalID != "tag:social.example,2024-03-01:objectId=101:objectType=Conversation" || post.ParentExternalID != "" || len(post.Targets) != 0 {
+		t.Errorf("thread/parent/targets = %q %q %v", post.ThreadExternalID, post.ParentExternalID, post.Targets)
+	}
+
+	reply := byID(t, events, "status:"+ada+"/statuses/102")
+	bobs := "https://other.example/users/bob/statuses/9001"
+	if reply.Type != "mastodon.reply" || reply.Title != "Reply to a post on other.example" || reply.ParentExternalID != "status:"+bobs ||
+		len(reply.Targets) != 1 || reply.Targets[0] != (domain.Target{Relation: domain.RelationRepliedTo, TargetSource: "mastodon", TargetExternalID: "status:" + bobs, TargetURL: bobs}) {
+		t.Errorf("reply = %+v", reply)
+	}
+	// A reply to one's own post is threaded under it.
+	own := byID(t, events, "status:"+ada+"/statuses/107")
+	if own.ParentExternalID != post.ExternalID || own.ThreadExternalID != post.ThreadExternalID || own.Metadata["edited_at"] != "2024-03-08T15:05:00Z" {
+		t.Errorf("reply to own post = %+v", own)
+	}
+
+	cw := byID(t, events, "status:"+ada+"/statuses/103")
+	if cw.Title != "CW: Spoilers" || cw.Metadata["visibility"] != "unlisted" || cw.Metadata["sensitive"] != true || cw.Metadata["content_warning"] != "Spoilers" {
+		t.Errorf("post with a warning = %+v", cw)
+	}
+	if got := byID(t, events, "status:"+ada+"/statuses/104"); got.Metadata["visibility"] != "private" || got.Type != "mastodon.post" || got.Metadata["sensitive"] != nil {
+		t.Errorf("followers-only post = %+v", got)
+	}
+	dm := byID(t, events, "status:"+ada+"/statuses/105")
+	if dm.Type != "mastodon.direct" || dm.Category != domain.CategoryMessage || dm.Title != "Direct message" || dm.Body != "@bob a private word." {
+		t.Errorf("direct message = %+v", dm)
+	}
+	poll := byID(t, events, "status:"+ada+"/statuses/106")
+	if poll.Title != "Poll" || poll.Body != "Tabs or spaces?\n\n• Tabs (3)\n• Spaces (4)" ||
+		fmt.Sprint(poll.Metadata["poll"]) != "map[ends_at:2024-03-07T14:00:00Z multiple:false options:[map[name:Tabs votes:3] map[name:Spaces votes:4]]]" {
+		t.Errorf("poll = %+v\nbody %q", poll, poll.Body)
+	}
+}
+
+func TestBoostsLikesBookmarksProfile(t *testing.T) {
+	events, _ := importFixture(t)
+
+	boosted := "https://other.example/users/bob/statuses/9002"
+	boost := byID(t, events, "boost:"+ada+"/statuses/108/activity")
+	if boost.Type != "mastodon.boost" || boost.Title != "Boosted a post on other.example" || boost.Body != "" ||
+		!boost.OccurredAt.Equal(time.Date(2024, 3, 9, 16, 0, 0, 0, time.UTC)) || boost.Metadata["visibility"] != "public" ||
+		len(boost.Targets) != 1 || boost.Targets[0].Relation != domain.RelationShared || boost.Targets[0].TargetURL != boosted {
+		t.Errorf("boost = %+v", boost)
+	}
+
+	like := byID(t, events, "like:https://third.example/users/eve/statuses/5")
+	if like.Type != "mastodon.like" || like.Category != domain.CategoryReaction || !like.OccurredAt.IsZero() || like.Title != "Liked a post on third.example" ||
+		like.Targets[0].Relation != domain.RelationLiked || like.Targets[0].TargetExternalID != "status:https://third.example/users/eve/statuses/5" {
+		t.Errorf("like = %+v", like)
+	}
+	// The same status bookmarked is another event.
+	mark := byID(t, events, "bookmark:https://third.example/users/eve/statuses/5")
+	if mark.Type != "mastodon.bookmark" || mark.Category != domain.CategorySave || mark.Targets[0].Relation != domain.RelationSaved {
+		t.Errorf("bookmark = %+v", mark)
+	}
+
+	profile := byID(t, events, "profile:"+ada)
+	if profile.Title != "Mastodon profile · Ada L." || profile.Body != "Engines, analytical & otherwise." || profile.Actor != "@ada@social.example" ||
+		!profile.OccurredAt.Equal(time.Date(2022, 11, 5, 0, 0, 0, 0, time.UTC)) ||
+		fmt.Sprint(profile.Metadata["fields"]) != "map[Web:ada.example]" || profile.Metadata["url"] != "https://social.example/@ada" {
+		t.Errorf("profile = %+v", profile)
+	}
+	if len(profile.Media) != 2 || profile.Media[0].BlobKey != "avatar.png" || profile.Media[1].BlobKey != "header.png" {
+		t.Errorf("profile media = %+v", profile.Media)
+	}
+	for _, v := range profile.Metadata {
+		if strings.Contains(fmt.Sprint(v), "PUBLIC KEY") {
+			t.Errorf("the key material is in the metadata: %v", v)
+		}
+	}
+
+	var unknown *domain.Event
+	for i := range events {
+		if events[i].Type == "mastodon.unknown" {
+			unknown = &events[i]
+		}
+	}
+	if unknown == nil || unknown.Metadata["reason"] != `activity of type "Delete"` || unknown.Metadata["member"] != "outbox.json" {
+		t.Errorf("unknown = %+v", unknown)
+	}
+}
+
+// An import run twice gives the same ids: events are upserted on them.
+func TestIDsAreStable(t *testing.T) {
+	first, _ := importFixture(t)
+	second, _ := importFixture(t)
+	ids := func(evs []domain.Event) string {
+		var out []string
+		for _, ev := range evs {
+			out = append(out, ev.ExternalID)
+		}
+		return strings.Join(out, "\n")
+	}
+	if ids(first) != ids(second) || len(first) != 13 {
+		t.Errorf("ids differ between two imports, or %d events (want 13)", len(first))
+	}
+	seen := map[string]bool{}
+	for _, ev := range first {
+		if seen[ev.ExternalID] {
+			t.Errorf("id used twice: %s", ev.ExternalID)
+		}
+		seen[ev.ExternalID] = true
+	}
+}
+
+func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
+	p := New()
+	one := func(kind, payload string) domain.Event {
+		t.Helper()
+		evs, err := p.Normalize(context.Background(), provider.RawRecord{Kind: kind, Payload: []byte(payload), Member: "export/outbox.json"})
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("Normalize(%s) = %v, %v", payload, evs, err)
+		}
+		return evs[0]
+	}
+	// to as one string, the object's addressing missing, the reply target an
+	// object, a remote attachment, a file beside a document in a folder.
+	ev := one("activity", `{"type":"Create","published":"2024-01-02T03:04:05.678Z","to":"as:Public","object":{"id":"https://x.example/n/1","type":"Note","content":"plain text",
+		"inReplyTo":{"id":"https://y.example/n/2"},"attachment":[{"type":"Document","url":"https://cdn.example/a.jpg","mediaType":"image/jpeg"},{"type":"Document","url":"media/b.png"},
+		{"type":"Document","url":"javascript:alert(1)"},{"type":"Document","url":"../../etc/passwd"}]}}`)
+	if ev.Type != "mastodon.reply" || ev.Body != "plain text" || ev.Metadata["visibility"] != "public" || ev.ParentExternalID != "status:https://y.example/n/2" ||
+		!ev.OccurredAt.Equal(time.Date(2024, 1, 2, 3, 4, 5, 678000000, time.UTC)) || ev.ThreadExternalID != "status:https://x.example/n/1" {
+		t.Errorf("event = %+v", ev)
+	}
+	want := []domain.Media{{URL: "https://cdn.example/a.jpg", MIME: "image/jpeg"}, {BlobKey: "export/media/b.png"}, {BlobKey: "export/etc/passwd"}}
+	if fmt.Sprint(ev.Media) != fmt.Sprint(want) {
+		t.Errorf("media = %+v, want %+v", ev.Media, want)
+	}
+	// A link that is no web address is not offered as one.
+	like := one("like", `"javascript:alert(1)"`)
+	if like.Type != "mastodon.like" || like.Targets[0].TargetURL != "" || like.Title != "Liked a post" {
+		t.Errorf("like of a non-web URI = %+v", like)
+	}
+	for kind, payload := range map[string]string{
+		"activity": `{"type":"Create","object":{"type":"Note","content":"no id"}}`,
+		"like":     `{"no":"id"}`,
+		"bookmark": `42`,
+		"profile":  `[]`,
+		"other":    `{}`,
+	} {
+		if got := one(kind, payload); got.Type != "mastodon.unknown" || got.ExternalID == "" {
+			t.Errorf("%s %s = %+v; want mastodon.unknown", kind, payload, got)
+		}
+	}
+}
+
+func TestPlain(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                "",
+		"  no markup  ":                   "no markup",
+		"<p>one</p><p>two</p>":            "one\n\ntwo",
+		"<p>a<br>b<br/>c</p>":             "a\nb\nc",
+		"<p>x &lt;script&gt; &amp; y</p>": "x <script> & y",
+		"<p>a</p><script>alert(1)</script><style>p{}</style><p>b</p>": "a\n\nb",
+		"<ul><li>one</li><li>two</li></ul>":                           "• one\n• two",
+		"<p>unclosed <b>bold":                                         "unclosed bold",
+		"<p>   </p><p>\n\n\nspaced   </p>":                            "spaced",
+	} {
+		if got := plain(in); got != want {
+			t.Errorf("plain(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestVisibilityAndHandle(t *testing.T) {
+	pub := "https://www.w3.org/ns/activitystreams#Public"
+	fol := ada + "/followers"
+	for want, tc := range map[string][2]refs{
+		"public":   {{pub}, {fol}},
+		"unlisted": {{fol}, {pub}},
+		"private":  {{fol}, nil},
+		"direct":   {{"https://other.example/users/bob"}, nil},
+	} {
+		if got := visibility(tc[0], tc[1]); got != want {
+			t.Errorf("visibility(%v, %v) = %q, want %q", tc[0], tc[1], got, want)
+		}
+	}
+	if got := visibility(nil, nil); got != "direct" {
+		t.Errorf("visibility of nobody = %q; want the narrowest", got)
+	}
+	for in, want := range map[string]string{
+		ada:                            "@ada@social.example",
+		"https://social.example/@ada":  "@ada@social.example",
+		"https://social.example/":      "",
+		"https://social.example/a/b/c": "",
+		"not a url":                    "",
+		"":                             "",
+	} {
+		if got := handle(in); got != want {
+			t.Errorf("handle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

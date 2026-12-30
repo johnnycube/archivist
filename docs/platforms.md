@@ -26,6 +26,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 | `spotify` | extended streaming history and/or account data ZIP | play, search, save, playlist, playlist_item |
 | `linkedin` | ZIP of CSV | connection, message, post, comment, reaction, invitation, search, position, education, follow, save |
 | `discord` | data package ZIP (`messages.json` and older `messages.csv`) | message (own messages only; attachments are CDN links), channel, server (index + guild.json), friend |
+| `mastodon` | archive ZIP (`outbox.json`, `likes.json`, `bookmarks.json`, `actor.json` + media; Mastodon 4.2 or later, older `.tar.gz` repacked) | post (incl. polls, content warnings, media with their descriptions), reply, direct, boost, like and bookmark (both without a date), profile |
 
 > **Verification status.** `facebook` was developed against a real export
 > (`Maturity: verified` in its descriptor); every other source is marked
@@ -35,7 +36,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 >
 > `facebook` was developed against a real export.
 > `google`, `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`,
-> `discord` and the newer `instagram` types were written from the documented
+> `discord`, `mastodon` and the newer `instagram` types were written from the documented
 > export formats, reconciled against vendor documentation and well-known
 > open-source parsers of each format (see the provider package comments for the
 > sources), fuzz-tested, and checked with **synthetic fixtures only**. Expect to adjust
@@ -98,8 +99,8 @@ as an ordering, not as precise figures.
 | 8 | **Discord** | ~200 M | Data package ZIP: `messages/c<id>/messages.json` + `channel.json`, servers, activity | `discord.message` (own messages only), servers joined | Low. Only your side of each conversation is included |
 | 9 | **Pinterest** | 540–580 M | Request form; delivered as loosely structured HTML | pins, boards | High for little value — parked until the export improves |
 
-Small but nearly free, if wanted: **Mastodon** (ActivityPub `outbox.json` archive)
-and **Bluesky** (repo export), both open, documented formats.
+Small but nearly free, if wanted: **Bluesky** (repo export), an open,
+documented format. (Mastodon is built: `mastodon`.)
 
 ### Not feasible as export providers
 
@@ -119,7 +120,7 @@ and **Bluesky** (repo export), both open, documented formats.
 4. Decide how high-volume `consumption` events (`spotify.play`,
    `google.youtube.watch`, `tiktok.watch`) should appear on the timeline; they
    can outnumber everything else by orders of magnitude.
-5. Pinterest, Mastodon, Bluesky if wanted.
+5. Pinterest, Bluesky if wanted.
 
 ## Sources
 

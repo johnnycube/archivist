@@ -1,11 +1,11 @@
 ---
-title: "Sources: the 14 data exports Archivist reads"
+title: "Sources: the 15 data exports Archivist reads"
 linkTitle: Sources
-description: The data exports of 14 services that Archivist can import, with the format to choose, the waiting time and a page for each service.
+description: The data exports of 15 services that Archivist can import, with the format to choose, the waiting time and a page for each service.
 weight: 40
 ---
 
-Archivist reads the official data exports of 14 services. In the EU and the UK the GDPR obliges them to hand you your
+Archivist reads the official data exports of 15 services. In the EU and the UK the GDPR obliges them to hand you your
 data, and most offer the same file everywhere. Read the page of a service before you request its export: where there is a
 choice of format, the preselected one is often HTML, which Archivist cannot read.
 
@@ -18,6 +18,7 @@ choice of format, the preselected one is often HTML, which Archivist cannot read
 | [Google Takeout](/docs/sources/google/) | JSON instead of HTML for activity and history, `.zip` | minutes to days |
 | [Instagram](/docs/sources/instagram/) | JSON instead of HTML, all time | hours to 2 days |
 | [LinkedIn](/docs/sources/linkedin/) | the larger archive | 24 to 48 hours |
+| [Mastodon](/docs/sources/mastodon/) | no choice | minutes to hours |
 | [Reddit](/docs/sources/reddit/) | all data | hours to 30 days |
 | [Snapchat](/docs/sources/snapchat/) | Export JSON files, all time | hours to 7 days |
 | [Spotify](/docs/sources/spotify/) | extended streaming history | 5 days, or up to 30 |
