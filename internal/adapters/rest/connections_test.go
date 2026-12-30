@@ -9,6 +9,7 @@ import (
 	"github.com/johnnycube/archivist/internal/adapters/memory"
 	"github.com/johnnycube/archivist/internal/adapters/rest"
 	"github.com/johnnycube/archivist/internal/app"
+	"github.com/johnnycube/archivist/internal/domain"
 )
 
 type connectionsBody struct {
@@ -206,6 +207,22 @@ func TestRenameConnection(t *testing.T) {
 	drain(t, a)
 	if again := list(); len(again.Connections) != 2 || again.Connections[0].ID != work.ID {
 		t.Errorf("connections after reprocessing the renamed import = %+v; want the same two", again.Connections)
+	}
+
+	// Not while an import of the connection waits or runs.
+	users, err := store.Users.List(t.Context())
+	if err != nil || len(users) != 1 {
+		t.Fatalf("users = %d, %v; want the one that signed up", len(users), err)
+	}
+	waiting, err := store.Jobs.Create(t.Context(), domain.ImportJob{UserID: users[0].ID, Source: "reddit", Label: "private", Status: domain.JobQueued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := rename(private.ID, `{"label":"later"}`, c); code != http.StatusConflict || !strings.Contains(body, "queued or running") || strings.Contains(body, "code") {
+		t.Errorf("rename during an import = %d %s; want 409 without a code", code, body)
+	}
+	if _, err := store.Jobs.Delete(t.Context(), waiting.UserID, waiting.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Another user cannot rename it, and learns nothing from trying.

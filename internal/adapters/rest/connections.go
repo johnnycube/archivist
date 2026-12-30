@@ -58,6 +58,8 @@ func (s *Server) handleRenameConnection(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusConflict, map[string]string{"error": app.ErrLabelTaken.Error(), "code": labelTakenCode})
 	case errors.Is(err, app.ErrJobBusy):
 		httpError(w, http.StatusConflict, "an import of this connection is queued or running; rename it when that has finished")
+	case errors.Is(err, app.ErrQueryTimeout):
+		httpError(w, http.StatusServiceUnavailable, app.ErrQueryTimeout.Error())
 	case err != nil:
 		s.serverError(w, r, err)
 	default:

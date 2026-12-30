@@ -287,7 +287,9 @@ type Users interface {
 // same reason Rename answers ErrJobBusy, and changes nothing, while one of
 // those jobs is queued or running. A job enqueued while a rename is under
 // way is either seen by it (ErrJobBusy) or keeps the old label and opens a
-// connection of its own, like an import made after the rename. The label
+// connection of its own, like an import made after the rename. A label that
+// only a waiting job names, and no connection yet, is free: that job then
+// goes into the renamed connection. The label
 // another connection of the same source has is ErrLabelTaken (also when a
 // job is active); the label it has already is a success. The caller passes
 // a label that passed NormalizeLabel.

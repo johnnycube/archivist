@@ -31,10 +31,15 @@
 
   // The connections change with the imports: one that ran created its own,
   // a deleted one may have emptied it. A list that cannot be read stays.
+  // Only the answer to the latest question counts: one asked before a
+  // rename may arrive after the one asked after it.
   let connections = [];
+  let asked = 0;
   async function loadConnections() {
+    const mine = ++asked;
     try {
-      connections = (await api.connections()).connections || [];
+      const list = (await api.connections()).connections || [];
+      if (mine === asked) connections = list;
     } catch {
       /* the imports are what this page is for */
     }

@@ -339,6 +339,13 @@ RETURNING id`, userID, source, label).Scan(&id)
 // label. Only the jobs it locked are relabelled - a job enqueued meanwhile
 // was not seen, keeps the old label in its row and in its worker alike, and
 // is an import under the old label made after the rename.
+//
+// The locks are FOR NO KEY UPDATE: a running import's batch holds FOR KEY
+// SHARE on its job and on the connection (the events' foreign keys), in an
+// order of its own, and must neither wait for a rename nor deadlock with it.
+// The rename then sees the job running and answers ErrJobBusy. The label's
+// UPDATE takes the stronger lock only once no job of the connection is
+// active, when nothing writes events into it.
 func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (bool, error) {
 	if !isUUID(userID) || !isUUID(accountID) {
 		return false, nil
@@ -364,7 +371,7 @@ func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (
 	if busy {
 		return false, app.ErrJobBusy
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET label = $1 WHERE id = $2`, label, accountID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET label = $1 WHERE id = $2 AND user_id = $3`, label, accountID, userID); err != nil {
 		// An Ensure of the label that committed since the lock was taken.
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -372,8 +379,8 @@ func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (
 		}
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE import_jobs SET label = $1 WHERE id = ANY($2::uuid[])`,
-		label, pq.Array(jobs)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE import_jobs SET label = $1 WHERE id = ANY($2::uuid[]) AND user_id = $3`,
+		label, pq.Array(jobs), userID); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -386,7 +393,7 @@ func lockSourceAccounts(ctx context.Context, tx *sql.Tx, userID, accountID, want
 	rows, err := tx.QueryContext(ctx, `
 SELECT id, source_id, label FROM accounts
 WHERE user_id = $1 AND source_id = (SELECT source_id FROM accounts WHERE id = $2 AND user_id = $1)
-ORDER BY id FOR UPDATE`, userID, accountID)
+ORDER BY id FOR NO KEY UPDATE`, userID, accountID)
 	if err != nil {
 		return "", "", false, false, err
 	}
@@ -412,7 +419,7 @@ func lockAccountJobs(ctx context.Context, tx *sql.Tx, userID, source, label stri
 	rows, err := tx.QueryContext(ctx, `
 SELECT id, status FROM import_jobs
 WHERE user_id = $1 AND source = $2 AND COALESCE(NULLIF(label, ''), 'default') = $3
-ORDER BY id FOR UPDATE`, userID, source, label)
+ORDER BY id FOR NO KEY UPDATE`, userID, source, label)
 	if err != nil {
 		return nil, false, err
 	}
