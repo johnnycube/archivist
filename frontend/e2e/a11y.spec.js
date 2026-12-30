@@ -1,0 +1,51 @@
+// Every view passes the axe audit (helpers.js says against what).
+import { test, expect } from '@playwright/test';
+import { expectAccessible, ungrouped, dialog } from './helpers.js';
+
+test.describe('without a session', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('login', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expectAccessible(page);
+  });
+
+  test('reset password', async ({ page }) => {
+    await page.goto('/reset-password#token=none');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expectAccessible(page);
+  });
+});
+
+test('timeline, grouped, with a cluster open', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.ev, .cl').first()).toBeVisible();
+  await expectAccessible(page);
+  const header = page.locator('.cl .hd').first();
+  await header.click();
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.cl .kids .ev').first()).toBeVisible();
+  await expectAccessible(page);
+});
+
+test('timeline, ungrouped, and the event dialog', async ({ page }) => {
+  await ungrouped(page);
+  await expectAccessible(page);
+  await page.locator('.ev .open').first().click();
+  await expect(dialog(page)).toBeVisible();
+  await expectAccessible(page);
+});
+
+for (const [name, path, ready] of [
+  ['import', '/import', 'Import an export'],
+  ['account', '/account', 'Signed in as'],
+  ['export guides', '/help/exports', 'How to get your data']
+]) {
+  test(name, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: ready })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+    await expectAccessible(page);
+  });
+}

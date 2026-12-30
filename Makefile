@@ -1,6 +1,6 @@
 # Archivist — developer tasks. See docs/development.md for context; `make help` lists targets.
 .DEFAULT_GOAL := help
-.PHONY: help setup tools web build run run-pg test test-pg test-s3 vet fmt lint cover audit mutate check check-fast \
+.PHONY: help setup tools web build run run-pg test e2e test-pg test-s3 vet fmt lint cover audit mutate check check-fast \
         tidy docker dev-db dev-db-podman dev-db-stop dev-s3 dev-s3-stop migrate-blobs clean distclean demo export-docs icons
 
 # Task-runner contract (fleetlint taskrunner/targets): fmt, lint, test, cover,
@@ -54,6 +54,9 @@ run-pg: ## Run the server against $(DATABASE_URL) + the dev S3 blob store (make 
 test: ## All tests with the race detector (Postgres and S3 integration tests skip without their env)
 	go test -race -shuffle=on ./...
 	cd frontend && npx vitest run
+
+e2e: web ## Browser tests (Playwright + axe) against the real server with demo data; E2E_CHROMIUM=/path uses a browser of the machine
+	cd frontend && npx playwright test
 
 test-pg: ## Run all Go tests including the Postgres AND S3 integration tests (make dev-db dev-s3)
 	DATABASE_URL="$(DATABASE_URL)" $(S3_TEST_ENV) go test ./...
