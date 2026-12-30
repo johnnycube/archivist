@@ -253,6 +253,66 @@ func TestAnImportDeletedWhileAnotherWritesItsEvents(t *testing.T) {
 	}
 }
 
+// An import that is being deleted is run: it adds an event, and then writes it
+// again together with one that the deletion has locked.
+func TestAnImportDeletedWhileItRuns(t *testing.T) {
+	db := emptyDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	env := envOf(db)
+	events := postgres.NewEvents(db)
+	u := env.NewUser(t)
+	account, job := env.NewAccount(t, u, "reddit"), env.NewJob(t, u)
+	save := func(run string, ids ...string) error {
+		var batch []domain.Event
+		for _, id := range ids {
+			batch = append(batch, domain.Event{SourceID: "reddit", ExternalID: id, Type: "reddit.post", Category: domain.CategoryContent})
+		}
+		_, err := events.SaveBatch(ctx, u, account, app.ImportRun{JobID: job, RunID: run}, batch)
+		return err
+	}
+	// waiting returns once so many statements wait for a lock.
+	waiting := func(want int) {
+		t.Helper()
+		for n := 0; n < want; time.Sleep(5 * time.Millisecond) {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := save("1", "b"); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.ExecContext(ctx, `SELECT 1 FROM events WHERE user_id=$1 FOR UPDATE`, u); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var deleted int
+	var deleteErr, saveErr error
+	wg.Go(func() { deleted, deleteErr = events.DeleteByImport(ctx, u, job) })
+	waiting(1) // for b
+	if err := save("2", "a"); err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() { saveErr = save("2", "a", "b") })
+	waiting(2) // for b too, with a locked
+	if err := hold.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if deleteErr != nil || saveErr != nil || deleted != 1 {
+		t.Fatalf("deleting: %d, %v; saving: %v; want b deleted and no error", deleted, deleteErr, saveErr)
+	}
+	if n, err := events.DeleteByImport(ctx, u, job); err != nil || n != 2 {
+		t.Errorf("the run left %d events, %v; want a and b", n, err)
+	}
+}
+
 // More files than one step takes.
 func TestAnImportWithManyFilesIsDeletedInSteps(t *testing.T) {
 	db := emptyDB(t)

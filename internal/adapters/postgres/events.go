@@ -278,22 +278,22 @@ func (s *Events) DeleteByImport(ctx context.Context, userID, importJobID string)
 }
 
 // deleteOwned deletes the events of an import, but for those the run keepRun
-// wrote ("" for none). It locks them first, in the order of batchRows: another import may be writing
-// the same events. Those it has taken over by then are not deleted.
+// wrote ("" for none). It locks them in the order of batchRows, since another
+// import may be writing the same events, and deletes those it locked: neither
+// one that another import has taken over by then, nor one that a run of this
+// import has added, which it would lock out of order.
 func (s *Events) deleteOwned(ctx context.Context, userID, jobID, keepRun string) (int, error) {
-	const owned = `user_id=$1 AND import_job_id=$2 AND ($3='' OR import_run IS DISTINCT FROM $3)`
 	tx, err := beginForUser(ctx, s.db, userID)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op after Commit
-	if _, err := tx.ExecContext(ctx, `
-SELECT count(*) FROM (
-  SELECT 1 FROM events WHERE `+owned+`
-  ORDER BY source_id COLLATE "C", external_id COLLATE "C" FOR UPDATE) AS locked`, userID, jobID, keepRun); err != nil {
-		return 0, err
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM events WHERE `+owned, userID, jobID, keepRun)
+	res, err := tx.ExecContext(ctx, `
+WITH locked AS MATERIALIZED (
+  SELECT id FROM events
+  WHERE user_id=$1 AND import_job_id=$2 AND ($3='' OR import_run IS DISTINCT FROM $3)
+  ORDER BY source_id COLLATE "C", external_id COLLATE "C" FOR UPDATE)
+DELETE FROM events WHERE id IN (SELECT id FROM locked)`, userID, jobID, keepRun)
 	if err != nil {
 		return 0, err
 	}
