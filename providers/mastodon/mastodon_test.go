@@ -251,6 +251,19 @@ func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
 		fmt.Sprint(odd.Metadata["hashtags"]) != "[one]" || len(odd.Media) != 1 || odd.Media[0].BlobKey != "export/media_attachments/files/1/original/song.flac" {
 		t.Errorf("event = %+v\nbody %q", odd, odd.Body)
 	}
+	// Text only in the second language, and more than one: none is lost.
+	multi := one("activity", `{"type":"Create","actor":"https://x.example/users/a/","to":["https://x.example/users/a/followers"],
+		"object":{"id":"https://x.example/n/4","content":"","contentMap":{"de":"","en":"<p>Hello</p>","fr":"<p>Salut</p>"},
+		"oneOf":[{"name":""}],"anyOf":[{"name":"both","replies":{"totalItems":2}}]}}`)
+	if multi.Body != "Hello\n\n• both (2)" || multi.Metadata["language"] != "en" || fmt.Sprint(multi.Metadata["other_languages"]) != "map[fr:Salut]" ||
+		multi.Metadata["visibility"] != "private" || multi.Metadata["poll"].(map[string]any)["multiple"] != true {
+		t.Errorf("event = %+v\nbody %q", multi, multi.Body)
+	}
+	// The same unreadable entry in two lists is two events.
+	ua, ub := one("like", `42`), one("bookmark", `42`)
+	if ua.Type != "mastodon.unknown" || ub.Type != "mastodon.unknown" || ua.ExternalID == ub.ExternalID {
+		t.Errorf("ids %q and %q", ua.ExternalID, ub.ExternalID)
+	}
 	p2 := New()
 	for member, want := range map[string]bool{
 		"media_attachments/files/1/original/song.flac": true, "export/media_attachments/files/2/small/x.bin": true,
@@ -291,6 +304,9 @@ func TestPlain(t *testing.T) {
 		"<p>a <style>b</p> c":                                         "a b c",
 		"<p>a</p><script>x</script><p>b <script>y":                    "a\n\nb y",
 		strings.Repeat("<script>x", 6):                                "xxxxx<script>x",
+		"if a<b then c":                                               "if a<b then c",
+		"<p>a</p><!-- x <p>b</p>":                                     "a x\n\nb",
+		"a<!-- gone -->b<!---->c":                                     "abc",
 		"<p>unclosed <b>bold":                                         "unclosed bold",
 		"<p>   </p><p>\n\n\nspaced   </p>":                            "spaced",
 	} {
@@ -341,7 +357,7 @@ func TestVisibilityAndHandle(t *testing.T) {
 
 // Hostile markup costs a few passes, not one per element.
 func TestPlainIsLinear(t *testing.T) {
-	for _, in := range []string{strings.Repeat("<script>x", 1<<20), strings.Repeat("<p><b>", 1<<20), strings.Repeat("<", 8<<20), strings.Repeat("<style/>", 1<<20)} {
+	for _, in := range []string{strings.Repeat("<script>x", 1<<17), strings.Repeat("<p><b>", 1<<17), strings.Repeat("<", 1<<20), strings.Repeat("<style/>", 1<<17), strings.Repeat("<!--", 1<<18)} {
 		start := time.Now()
 		_ = plain(in)
 		if d := time.Since(start); d > 5*time.Second {

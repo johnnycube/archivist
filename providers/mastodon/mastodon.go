@@ -21,6 +21,7 @@
 package mastodon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -348,10 +349,7 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 		to, cc = a.To, a.CC
 	}
 	published := firstNonEmpty(string(n.Published), string(a.Published))
-	content, langs := string(n.Content), languages(n.ContentMap)
-	if content == "" && len(langs) > 0 { // only the per-language form
-		content = string(n.ContentMap[langs[0]])
-	}
+	content, lang, others := statusText(n)
 	author := firstNonEmpty(string(n.AttributedTo), string(a.Actor))
 	vis := visibility(author, to, cc)
 	ev := domain.Event{
@@ -381,8 +379,9 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 	if ev.OccurredAt.IsZero() {
 		set(&ev, "published", published) // a date that could not be read is kept as written
 	}
-	if len(langs) > 0 {
-		ev.Metadata["language"] = langs[0]
+	set(&ev, "language", lang)
+	if len(others) > 0 {
+		ev.Metadata["other_languages"] = others
 	}
 	statusDetails(&ev, raw, n)
 	return []domain.Event{ev}
@@ -406,6 +405,30 @@ func statusDetails(ev *domain.Event, raw provider.RawRecord, n note) {
 	statusTags(ev, n.Tag)
 }
 
+// statusText is the status' HTML and its language, and the text it has in
+// other languages. Mastodon writes content and the same once more under its
+// language; where content is missing, the first language that has text is it.
+func statusText(n note) (content, lang string, others map[string]string) {
+	content = string(n.Content)
+	for _, l := range languages(n.ContentMap) {
+		t := string(n.ContentMap[l])
+		switch {
+		case strings.TrimSpace(t) == "":
+		case content == "" || (t == content && lang == ""):
+			content, lang = t, l
+		case t != content:
+			if others == nil {
+				others = map[string]string{}
+			}
+			others[l] = plain(t)
+		}
+	}
+	if lang == "" && len(others) == 0 && len(n.ContentMap) > 0 {
+		lang = languages(n.ContentMap)[0] // a language without a text of its own
+	}
+	return content, lang, others
+}
+
 // languages are the languages of a contentMap, sorted.
 func languages(m byLanguage) []string {
 	langs := make([]string, 0, len(m))
@@ -416,16 +439,9 @@ func languages(m byLanguage) []string {
 	return langs
 }
 
-func statusPoll(ev *domain.Event, n note) {
-	opts, multiple := n.OneOf, false
-	if len(opts) == 0 {
-		opts, multiple = n.AnyOf, true
-	}
-	if len(opts) == 0 {
-		return
-	}
-	var lines []string
-	var list []map[string]any
+// pollOptions are the options of a poll that have a name: as lines of text
+// and as metadata.
+func pollOptions(opts list) (lines []string, list []map[string]any) {
 	for _, rawOpt := range opts {
 		var o option
 		if json.Unmarshal(rawOpt, &o) != nil || o.Name == "" {
@@ -434,6 +450,16 @@ func statusPoll(ev *domain.Event, n note) {
 		votes, _ := o.Replies.TotalItems.Int64()
 		lines = append(lines, fmt.Sprintf("• %s (%d)", o.Name, votes))
 		list = append(list, map[string]any{"name": string(o.Name), "votes": votes})
+	}
+	return lines, list
+}
+
+func statusPoll(ev *domain.Event, n note) {
+	lines, list := pollOptions(n.OneOf)
+	multiple := false
+	if len(list) == 0 {
+		lines, list = pollOptions(n.AnyOf)
+		multiple = true
 	}
 	if len(list) == 0 {
 		return
@@ -576,6 +602,7 @@ func public(r string) bool {
 // is not known, a collection named followers has to do — which an account
 // called "followers" would be mistaken for.
 func visibility(author string, to, cc refs) string {
+	author = strings.TrimRight(author, "/")
 	for _, r := range to {
 		if public(r) {
 			return "public"
@@ -696,8 +723,8 @@ func plain(s string) string {
 
 const maxUnclosedPasses = 4
 
-// htmlText writes the text of s to b and returns what an unclosed <script>
-// or <style> swallowed ("" when none did).
+// htmlText writes the text of s to b and returns what an unclosed <script>,
+// <style> or comment swallowed ("" when none did).
 func htmlText(b *strings.Builder, s string) (unclosed string) {
 	z := html.NewTokenizer(strings.NewReader(s))
 	raw := false             // inside <script> or <style>
@@ -706,6 +733,7 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 		tt := z.Next()
 		switch tt {
 		case html.ErrorToken:
+			b.Write(z.Raw()) // a tag that never ends ("a<b") is text
 			return held.String()
 		case html.TextToken:
 			if raw {
@@ -730,7 +758,11 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 		case html.EndTagToken:
 			raw = false
 			held.Reset()
-		case html.CommentToken, html.DoctypeToken:
+		case html.CommentToken:
+			if r := z.Raw(); bytes.HasPrefix(r, []byte("<!--")) && !bytes.HasSuffix(r, []byte("-->")) && !bytes.HasSuffix(r, []byte("--!>")) {
+				held.Write(z.Text()) // never closed: it swallowed the rest
+			}
+		case html.DoctypeToken:
 			// no text
 		}
 	}
@@ -788,7 +820,7 @@ func firstNonEmpty(vals ...string) string {
 func unknown(raw provider.RawRecord, reason string) []domain.Event {
 	sum := sha256.Sum256(raw.Payload)
 	ev := domain.Event{
-		SourceID: sourceID, ExternalID: "unknown:" + firstNonEmpty(raw.ExternalID, hex.EncodeToString(sum[:8])),
+		SourceID: sourceID, ExternalID: "unknown:" + raw.Kind + ":" + firstNonEmpty(raw.ExternalID, hex.EncodeToString(sum[:8])),
 		Type: "mastodon.unknown", Category: domain.CategoryOther,
 		Title:    "Unrecognized Mastodon record",
 		Metadata: map[string]any{"reason": reason, "preview": preview(raw.Payload), "bytes": len(raw.Payload)},

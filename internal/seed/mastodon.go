@@ -119,7 +119,7 @@ func mastodonAccount(g *gen) {
 		},
 	})
 	g.add(domain.Event{
-		SourceID: src, ExternalID: "unknown:" + short(me + "/delete")[:16], Type: "mastodon.unknown", Category: domain.CategoryOther,
+		SourceID: src, ExternalID: "unknown:activity:" + short(me + "/delete")[:16], Type: "mastodon.unknown", Category: domain.CategoryOther,
 		Title:    "Unrecognized Mastodon record",
 		Metadata: map[string]any{"reason": `activity of type "Delete"`, "member": "outbox.json", "bytes": 164, "preview": `{"id":"` + me + `/statuses/1100000000000000000/activity","type":"Delete","actor":"` + me + `"}`},
 	})
