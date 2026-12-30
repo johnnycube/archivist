@@ -26,6 +26,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -118,7 +119,9 @@ func (actorExtractor) Match(memberPath string) bool {
 // it on as it is.
 func (actorExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
 	var doc json.RawMessage
-	if err := bundle.ReadJSON(r, &doc); err != nil {
+	if err := bundle.ReadJSON(r, &doc); errors.Is(err, io.EOF) {
+		return nil // an empty file
+	} else if err != nil {
 		return err
 	}
 	return emit(provider.RawRecord{Kind: "profile", Payload: doc})
@@ -670,7 +673,7 @@ const mediaDir = "media_attachments/"
 // profile's pictures, whatever their type, instead of taking one with an
 // extension it does not know for unmapped data.
 func (p *Provider) IsAttachment(memberPath string) bool {
-	if strings.HasPrefix(memberPath, mediaDir) || strings.Contains(memberPath, "/"+mediaDir) {
+	if _, ok := mediaPath(memberPath); ok {
 		return true
 	}
 	// the profile's pictures lie beside actor.json: at the top, or in the one
@@ -679,7 +682,32 @@ func (p *Provider) IsAttachment(memberPath string) bool {
 	return strings.Count(memberPath, "/") <= 1 && (strings.HasPrefix(base, "avatar.") || strings.HasPrefix(base, "header."))
 }
 
-var _ provider.AttachmentMatcher = (*Provider)(nil)
+// AttachmentPath is where a post looks for its file: a server's archive names
+// the files after its storage, which may put a folder or a key prefix before
+// media_attachments/, and the posts do not say the same one.
+func (p *Provider) AttachmentPath(memberPath string) string {
+	if at, ok := mediaPath(memberPath); ok {
+		return at
+	}
+	return memberPath
+}
+
+// mediaPath is the part of a path from the media_attachments folder on, if the
+// path has one.
+func mediaPath(p string) (string, bool) {
+	if strings.HasPrefix(p, mediaDir) {
+		return p, true
+	}
+	if i := strings.Index(p, "/"+mediaDir); i >= 0 {
+		return p[i+1:], true
+	}
+	return p, false
+}
+
+var (
+	_ provider.AttachmentMatcher = (*Provider)(nil)
+	_ provider.AttachmentPather  = (*Provider)(nil)
+)
 
 // media is an attachment as the event's media: a file of the archive (a path,
 // relative to the document that names it) becomes a blob key, an http(s) URL
@@ -694,12 +722,11 @@ func media(member, ref, mime string) (domain.Media, bool) {
 	if strings.Contains(ref, ":") { // another scheme: not a file of the archive
 		return domain.Media{}, false
 	}
-	// The archive's files are stored without what a server with object
-	// storage puts before them in the address (a bucket, a prefix).
-	if i := strings.Index(ref, mediaDir); i > 0 {
-		ref = ref[i:]
+	key := path.Clean("/" + ref)
+	if at, ok := mediaPath(key); ok { // see AttachmentPath
+		return domain.Media{BlobKey: at, MIME: mime}, true
 	}
-	key := path.Join(path.Dir(member), path.Clean("/"+ref))
+	key = path.Join(path.Dir(member), key)
 	if key == "" || key == "." || key == "/" {
 		return domain.Media{}, false
 	}

@@ -1,6 +1,8 @@
 package mastodon
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -248,7 +250,7 @@ func TestNormalizeShapesOtherSoftwareWrites(t *testing.T) {
 		"attachment":{"type":"Document","url":"/bucket/media_attachments/files/1/original/song.flac","mediaType":"audio/flac"},
 		"tag":{"type":"Hashtag","name":"#one"},"oneOf":{"name":"only","replies":{"totalItems":1}}}}`)
 	if odd.Type != "mastodon.direct" || odd.Body != "Hallo\n\n• only (1)" || odd.Metadata["language"] != "de" || odd.Metadata["published"] != "1 March 2024" || !odd.OccurredAt.IsZero() ||
-		fmt.Sprint(odd.Metadata["hashtags"]) != "[one]" || len(odd.Media) != 1 || odd.Media[0].BlobKey != "export/media_attachments/files/1/original/song.flac" {
+		fmt.Sprint(odd.Metadata["hashtags"]) != "[one]" || len(odd.Media) != 1 || odd.Media[0].BlobKey != "media_attachments/files/1/original/song.flac" {
 		t.Errorf("event = %+v\nbody %q", odd, odd.Body)
 	}
 	// Text only in the second language, and more than one: none is lost.
@@ -468,5 +470,51 @@ func TestLabelledLinksAndFields(t *testing.T) {
 	if fmt.Sprint(prof.Metadata["fields"]) != "[map[name:Web value:one.example] map[name:Web value:two] map[name: value:nameless]]" ||
 		fmt.Sprint(prof.Metadata["links"]) != "[https://c.example/ https://two.example/]" {
 		t.Errorf("profile = %+v", prof)
+	}
+}
+
+// A server's archive names the files after its storage, the posts after their
+// address: what a post refers to is what was stored.
+func TestMediaOfPrefixedStorage(t *testing.T) {
+	const file = "media_attachments/files/1/original/a.png"
+	for member, address := range map[string]string{
+		file:                                     file,                       // the default layout
+		"var/lib/mastodon/public-system/" + file: file,                       // PAPERCLIP_ROOT_PATH
+		"myprefix/" + file:                       "/bucket/myprefix/" + file, // S3_KEY_PREFIX
+		"archive/" + file:                        file,                       // packed into a folder again
+	} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for name, body := range map[string]string{
+			"outbox.json": `{"orderedItems":[{"type":"Create","object":{"id":"https://x.example/1","attachment":[{"type":"Document","url":"` + address + `"}]}}]}`,
+			"actor.json":  "",
+			member:        "png",
+		} {
+			w, err := zw.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		im := bundle.NewImporter(New())
+		im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
+			keys = append(keys, key)
+			_, err := io.Copy(io.Discard, r)
+			return err
+		}
+		var events []domain.Event
+		_, err := im.ImportParts(context.Background(), []bundle.Part{{ReaderAt: bytes.NewReader(buf.Bytes()), Size: int64(buf.Len()), Name: "a.zip"}}, func(ev domain.Event) error {
+			events = append(events, ev)
+			return nil
+		})
+		if err != nil || len(events) != 1 || len(events[0].Media) != 1 || len(keys) != 1 || events[0].Media[0].BlobKey != keys[0] {
+			t.Errorf("%s: stored %v, events %+v, %v", member, keys, events, err)
+		}
 	}
 }

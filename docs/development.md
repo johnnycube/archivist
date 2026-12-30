@@ -15,7 +15,7 @@ Nothing in `domain` or `app` imports a framework, a database, a transport or
 internal/domain/      entities, no dependencies: Event (+ Capped size bounds), User,
                         Coverage, ImportJob, Descriptor (what a source is, its maturity)
 internal/provider/    provider SPI (imports domain only): Provider, BundleProvider,
-                        Extractor, RawRecord, optional AttachmentMatcher, Lookup
+                        Extractor, RawRecord, optional AttachmentMatcher + AttachmentPather, Lookup
 internal/app/         APPLICATION LAYER
   ports.go              driven ports: EventRepository, Users, Accounts, Jobs,
                           PasswordHasher, Sessions, AttemptLimiter, AuditLog, SecondFactors,
@@ -120,7 +120,7 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   (`go.sum` pins, `make tidy`). `go.mod` says what each direct dependency is for.
 - **Add a provider**: create `providers/<name>/` implementing
   `provider.BundleProvider` (`Descriptor`, `Capabilities`, `Extractors`,
-  `Normalize`; optionally `AttachmentMatcher`). Reuse `bundle.ReadCSV`,
+  `Normalize`; optionally `AttachmentPather` (the path events use for a stored file when it is not the member's) and `AttachmentMatcher`). Reuse `bundle.ReadCSV`,
   `StreamJSONArray`, `StreamJSONArraysReport`, `StreamJSVarArray`,
   `FixMetaMojibake`. Extractors must **stream** (never `io.ReadAll` a member —
   real exports are hundreds of MB) and pass `bundle.ReportSkipped(member, emit)`

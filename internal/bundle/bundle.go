@@ -192,6 +192,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 	extractors := im.p.Extractors()
 	sourceID := im.p.Descriptor().ID
 	attachments, _ := im.p.(provider.AttachmentMatcher)
+	storedAs := attachmentPaths(im.p, files)
 
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 
@@ -233,7 +234,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 				return cov, fmt.Errorf("open member %q: %w", f.Name, err)
 			}
 			lr := im.memberReader(rc, cov, 0)
-			err = im.PutBlob(f.Name, sum, size, lr)
+			err = im.PutBlob(storedAs(f.Name), sum, size, lr)
 			cov.Bytes += lr.read
 			cov.MediaStored++
 			rc.Close()
@@ -281,6 +282,29 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 		}
 	}
 	return cov, nil
+}
+
+// attachmentPaths returns the path a stored member is recorded under: the one
+// the provider's events carry (provider.AttachmentPather), else its own name.
+// A path is given once, and never one that is another member's name: two files
+// under one path would leave one of them recorded nowhere.
+func attachmentPaths(p provider.BundleProvider, files []member) func(name string) string {
+	pather, ok := p.(provider.AttachmentPather)
+	if !ok {
+		return func(name string) string { return name }
+	}
+	taken := make(map[string]bool, len(files))
+	for _, f := range files {
+		taken[f.Name] = true
+	}
+	return func(name string) string {
+		as := pather.AttachmentPath(name)
+		if taken[as] {
+			return name
+		}
+		taken[as] = true
+		return as
+	}
 }
 
 // report publishes progress: finished members plus the bytes read so far from
