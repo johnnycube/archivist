@@ -99,7 +99,7 @@ These limits protect the server from broken and hostile files. They are fixed, n
 | files in the archive, all parts together | 200,000 |
 | size after unpacking, all parts together | 20 GiB |
 | the path of a file in the archive | 4,096 bytes |
-| one JSON record | 64 MiB and 1,000,000 values; of a chat that is one record, values are counted per message |
+| one JSON record | 64 MiB and 1,000,000 values; in Twitter messages and Hangouts, values are counted per message |
 | one text in a JSON record | 16 MiB |
 | files of one event | 10,000; the event says how many more there were |
 | one CSV row | 4 MiB, 1,024 columns with names of 16 KiB together |

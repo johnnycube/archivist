@@ -481,7 +481,7 @@ func scalar(v any) string {
 }
 
 func preview(b []byte) string {
-	s := string(b)
+	s := string(b[:min(len(b), (previewRunes+1)*utf8.UTFMax)])
 	if utf8.RuneCountInString(s) <= previewRunes {
 		return s
 	}

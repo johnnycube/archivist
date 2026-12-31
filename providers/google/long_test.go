@@ -97,3 +97,23 @@ func TestLongStartOfALongPath(t *testing.T) {
 		}
 	}
 }
+
+// The column is the one with the name, else the first that has it in its name,
+// and one of many is found as fast.
+func TestColumns(t *testing.T) {
+	row := map[string]string{"\ufeffVideo-ID": " 1 ", "a video id": "2", "Parent comment ID": "3", "b comment id": "4", "c comment id": "5", "a": "", "z": "x", "y": "x "}
+	for want, got := range map[string]string{
+		"1": field(row, "video id"), "4": field(row, "comment id", "parent", "top"), "3": field(row, "parent comment id"), "": field(row, "price"),
+		"x": sniff(row, func(v string) bool { return v == "x" }),
+	} {
+		if got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	for i := range 1024 {
+		row[fmt.Sprintf("c%d", i)] = ""
+	}
+	if n := testing.AllocsPerRun(10, func() { _ = field(row, "comment text") }); n > 100 {
+		t.Errorf("%v allocations for a column of 1024", n)
+	}
+}

@@ -630,7 +630,7 @@ func unknown(raw provider.RawRecord, reason string) []domain.Event {
 const previewRunes = 240
 
 func preview(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
+	s := strings.ToValidUTF8(string(b[:min(len(b), (previewRunes+1)*utf8.UTFMax)]), "")
 	if utf8.RuneCountInString(s) <= previewRunes {
 		return s
 	}

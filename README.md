@@ -188,7 +188,7 @@ before switching and the `/healthz` version after.
   archives: entry count and central-directory size checked before the ZIP is
   opened and summed over all parts of an import; total (declared sizes checked
   up front) and per-member bytes; 64 MiB and a million values per JSON
-  record (per message, of a chat that is one record) and at most 8,192 levels of nesting; 4 MiB per CSV record and 1,024 CSV columns whose names take 16 KiB together; a
+  record (per message in Twitter messages and Hangouts) and at most 8,192 levels of nesting; 4 MiB per CSV record and 1,024 CSV columns whose names take 16 KiB together; a
   bounded dedupe set. An event's text is capped (title 4 KiB, body 1 MiB,
   metadata 256 KiB) and the cut is recorded on the event and counted in the
   coverage report; the original stays in the preserved archive.

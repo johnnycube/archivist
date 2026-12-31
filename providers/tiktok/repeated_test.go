@@ -42,3 +42,13 @@ func TestLongComment(t *testing.T) {
 		t.Error("a record without end is read")
 	}
 }
+
+// Lines that belong to no record are none, however many there are.
+func TestTextWithoutRecords(t *testing.T) {
+	doc := strings.Repeat("https://www.tiktokv.com/share/video/7300000000000000000/\n\n", 160_000) + "Date: 2024-01-01 00:00:00\nLink: https://a.example/\n"
+	n := 0
+	err := textEx{}.Extract("Activity/Watch History.txt", strings.NewReader(doc), func(provider.RawRecord) error { n++; return nil })
+	if err != nil || n != 1 {
+		t.Errorf("%d records, %v", n, err)
+	}
+}

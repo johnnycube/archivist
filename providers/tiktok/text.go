@@ -144,7 +144,9 @@ func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) 
 			fields[key] = &strings.Builder{}
 			_, _ = fields[key].WriteString(strings.TrimSpace(v))
 			last = key
-		} else if last != "" {
+		} else if last == "" {
+			continue // of no record
+		} else {
 			_, _ = fields[last].WriteString("\n" + line) // continuation of a multi-line value
 		}
 		if size += len(line) + 1; size > maxTextRecord {
