@@ -1,3 +1,4 @@
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
@@ -13,18 +14,21 @@ import { defineConfig } from 'vite';
 // unchanged frontend rebuilds to a byte-identical, committed dist/.
 function sourceVersion() {
   const root = fileURLToPath(new URL('.', import.meta.url));
+  const generated = join(root, 'src/lib/paraglide'); // made from messages/
   const h = createHash('sha256');
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1
     )) {
       const p = join(dir, e.name);
+      if (p === generated) continue;
       if (e.isDirectory()) walk(p);
       else h.update(p.slice(root.length)).update('\0').update(readFileSync(p)).update('\0');
     }
   };
   walk(join(root, 'src'));
-  for (const f of ['package-lock.json', 'vite.config.js'])
+  walk(join(root, 'messages'));
+  for (const f of ['package-lock.json', 'vite.config.js', 'project.inlang/settings.json'])
     h.update(f).update(readFileSync(join(root, f)));
   return h.digest('hex').slice(0, 12);
 }
@@ -34,6 +38,15 @@ function sourceVersion() {
 // vite-plugin-svelte.
 export default defineConfig({
   plugins: [
+    // Interface texts (docs/i18n.md): messages/<locale>.json become functions in
+    // #lib/paraglide. A choice made in the app wins over the browser's language.
+    paraglideVitePlugin({
+      project: './project.inlang',
+      outdir: './src/lib/paraglide',
+      strategy: ['localStorage', 'preferredLanguage', 'baseLocale'],
+      localStorageKey: 'archivist.locale',
+      outputStructure: 'message-modules'
+    }),
     sveltekit({
       preprocess: vitePreprocess(),
       version: { name: sourceVersion() },

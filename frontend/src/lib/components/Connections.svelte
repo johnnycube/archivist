@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   // The user's connections (the accounts at the sources that imports went
   // into), each with a way to give it another label.
   import { createEventDispatcher, tick } from 'svelte';
@@ -94,7 +95,7 @@
               <span class="src">{platform(c.source).label}</span>
               <span class="label">{c.label}</span>
             </span>
-            <span class="muted n">{c.events.toLocaleString()} events</span>
+            <span class="muted n">{formatNumber(c.events)} events</span>
             <button
               id="conn-rename-{c.id}"
               type="button"

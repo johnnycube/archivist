@@ -2,6 +2,9 @@
 /frontend/node_modules/
 /frontend/.svelte-kit/
 /frontend/build/
+# Generated from frontend/messages by the build
+/frontend/src/lib/paraglide/
+/frontend/project.inlang/cache/
 
 # Local env & secrets
 .env

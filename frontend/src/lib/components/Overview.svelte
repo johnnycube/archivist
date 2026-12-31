@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { platform, chartColor, CHART_STACK } from '#lib/platform.js';
 
@@ -274,7 +275,7 @@
   <section class="ov" aria-label="Archive overview: events over time by source">
     <div class="head">
       <span class="mono muted">
-        ARCHIVE · {domFrom} → {domTo} · peak {maxTotal.toLocaleString()} / {gran}
+        ARCHIVE · {domFrom} → {domTo} · peak {formatNumber(maxTotal)} / {gran}
       </span>
       {#if useLog}
         <span
@@ -308,13 +309,13 @@
             <div
               class="rowlabel"
               style="height:{rowH + ROWGAP}px"
-              title="{platform(s).label}: {perSource[
-                s
-              ].toLocaleString()} events in range, peak {rowPeak[s].toLocaleString()} / {gran}"
+              title="{platform(s).label}: {formatNumber(
+                perSource[s]
+              )} events in range, peak {formatNumber(rowPeak[s])} / {gran}"
             >
               <i style="background:{chartColor(s)}"></i>
               <span class="rl-name">{platform(s).label}</span>
-              <span class="rl-peak mono">{rowPeak[s].toLocaleString()}</span>
+              <span class="rl-peak mono">{formatNumber(rowPeak[s])}</span>
             </div>
           {/each}
         </div>
@@ -400,13 +401,13 @@
         {#if hovered && !dragging}
           <div class="tip" style="left:{tipX}px">
             <div class="mono tiplabel">
-              {labelOf(hovered.key, gran)} · {hovered.total.toLocaleString()} events
+              {labelOf(hovered.key, gran)} · {formatNumber(hovered.total)} events
             </div>
             {#each sources as s (s)}
               {#if hovered.by[s]}
                 <div class="tiprow">
                   <i style="background:{chartColor(s)}"></i>{platform(s).label}<span class="grow"
-                  ></span>{hovered.by[s].toLocaleString()}
+                  ></span>{formatNumber(hovered.by[s])}
                 </div>
               {/if}
             {/each}

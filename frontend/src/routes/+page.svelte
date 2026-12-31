@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { onMount } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
   import { api } from '#lib/api.js';
@@ -567,11 +568,11 @@
         </div>
       {/if}
       <div class="bar mono muted">
-        {total.toLocaleString()} events{#if consumptionTotal && !filters.hideConsumption}<span
+        {formatNumber(total)} events{#if consumptionTotal && !filters.hideConsumption}<span
             class="dimmer"
             title="high-volume consumption events (plays, watches, visits)"
           >
-            · {consumptionTotal.toLocaleString()} consumption
+            · {formatNumber(consumptionTotal)} consumption
           </span>{/if}
       </div>
 

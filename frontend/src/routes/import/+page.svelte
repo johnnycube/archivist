@@ -1,4 +1,5 @@
 <script>
+  import { formatDateTime, formatNumber } from '#lib/i18n.js';
   import { onMount, onDestroy } from 'svelte';
   import { api } from '#lib/api.js';
   import Login from '#lib/components/Login.svelte';
@@ -130,7 +131,7 @@
     }
   }
 
-  const fmtDate = (s) => (s ? new Date(s).toLocaleString() : '');
+  const fmtDate = (s) => (s ? formatDateTime(s) : '');
   const pct = (j) => (j.bytes_total ? Math.floor((j.bytes_done / j.bytes_total) * 100) : 0);
 </script>
 
@@ -196,7 +197,7 @@
                     </td>
                     <td>
                       {#if j.status === 'done'}
-                        {j.saved.toLocaleString()}
+                        {formatNumber(j.saved)}
                         {#if j.coverage}
                           <div class="muted detail">
                             {j.coverage.new || 0} new · {j.coverage.reimported || 0} already archived{#if j.coverage.superseded}
@@ -205,7 +206,7 @@
                           </div>
                         {/if}
                       {:else if j.status === 'running'}
-                        {j.saved.toLocaleString()}
+                        {formatNumber(j.saved)}
                         {#if j.cancel_requested}<div class="muted detail">Stopping…</div>{/if}
                         <div class="bar"><div style="width:{pct(j)}%"></div></div>
                         <div class="muted detail">{pct(j)}% of archive read</div>

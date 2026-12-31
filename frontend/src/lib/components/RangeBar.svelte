@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
 
   const dispatch = createEventDispatcher();
@@ -125,7 +126,7 @@
     return (n / 1000000).toFixed(1) + 'M';
   }
 
-  const fmt = (n) => n.toLocaleString();
+  const fmt = (n) => formatNumber(n);
 
   // ---- breadcrumb --------------------------------------------------------
   $: trail = buildTrail(level, from, to, totals);

@@ -1,0 +1,1 @@
+import{t as e}from"./zKxQ2vVg.js";var t=((t={},n={})=>(n.locale??e(),`Export guides per service`)),n=((t={},n={})=>(n.locale??e(),`How to get your data`));export{t as n,n as t};
