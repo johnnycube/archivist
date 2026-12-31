@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -40,7 +42,7 @@ func newCollections() collections {
 type saved struct {
 	Collection string            `json:"collection"`
 	Created    int64             `json:"created"`
-	Other      map[string]string `json:"other,omitempty"` // the fields of the flat form that are not known
+	Other      map[string]string `json:"other,omitempty"` // what else the record says
 	Post       *savedPost        `json:"post,omitempty"`
 }
 
@@ -49,6 +51,8 @@ type savedPost struct {
 	Href    string `json:"href"`
 	Added   int64  `json:"added"`
 	Caption string `json:"caption,omitempty"`
+
+	other map[string]string // of the newer form, on its way to saved
 }
 
 func (c collections) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
@@ -69,14 +73,16 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 			name, created := e.collection()
 			in = &saved{Collection: collectionName(name), Created: created}
 			header := *in
-			header.Other = e.other(name)
+			header.Other = e.other(strListItem{Value: name, Timestamp: created})
 			if in.Collection == "" {
 				return emit(raw)
 			}
 			return emitSaved(header, emit)
 		case in != nil && e.isPost():
 			post := e.post()
-			return emitSaved(saved{Collection: in.Collection, Created: in.Created, Post: &post, Other: e.other(post.Account)}, emit)
+			return emitSaved(saved{Collection: in.Collection, Created: in.Created, Post: &post, Other: e.other(strListItem{Value: post.Account, Href: post.Href, Timestamp: post.Added})}, emit)
+		case e.Title != "":
+			in = nil // perhaps a collection, too
 		}
 		return emit(raw) // neither, or a post before any collection
 	})
@@ -94,7 +100,14 @@ func emitSaved(s saved, emit func(provider.RawRecord) error) error {
 // the whole record is kept as an unknown one too.
 func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
 	c := saved{Created: e.Timestamp}
-	read := true
+	var more struct {
+		ID    json.RawMessage `json:"fbid"`
+		Media json.RawMessage `json:"media"`
+	}
+	read := json.Unmarshal(raw.Payload, &more) == nil && (len(more.Media) == 0 || string(more.Media) == "[]" || string(more.Media) == "null")
+	if len(more.ID) > 0 {
+		c.Other = map[string]string{"fbid": strings.Trim(string(more.ID), `"`)}
+	}
 	var posts []meta.LabelValue
 	for _, lv := range e.LabelValues {
 		switch {
@@ -131,7 +144,7 @@ func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawR
 			read = read && isEmptyLabel(item)
 			continue
 		}
-		if err := emitSaved(saved{Collection: c.Collection, Created: c.Created, Post: &post}, emit); err != nil {
+		if err := emitSaved(saved{Collection: c.Collection, Created: c.Created, Post: &post, Other: post.other}, emit); err != nil {
 			return false, err
 		}
 	}
@@ -141,7 +154,7 @@ func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawR
 // labelledPost reads a post of the newer form; all says that nothing else is
 // known of it.
 func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
-	post.Added, all = item.TimestampValue, true
+	post.Added, post.other, all = item.TimestampValue, map[string]string{}, true
 	for _, lv := range item.Dict {
 		switch {
 		case lv.Label == "URL" && post.Href == "":
@@ -149,14 +162,40 @@ func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 		case lv.Label == "Caption" && post.Caption == "":
 			post.Caption = lv.Value
 		case lv.Title == "Owner" && post.Account == "":
-			post.Account = meta.FirstNonEmpty(meta.LabelFind(lv.Dict, "Username"), meta.LabelFind(lv.Dict, "Name"))
+			all = post.owner(lv.Dict) && all
 		case lv.TimestampValue > 0 && post.Added == 0:
 			post.Added = lv.TimestampValue
+			post.other["date"] = lv.Label // which one that is
 		default:
 			all = all && isEmptyLabel(lv)
 		}
 	}
 	return post, all
+}
+
+// owner reads the account of a post; all says that nothing else is known of it.
+func (p *savedPost) owner(dict []meta.LabelValue) (all bool) {
+	known := map[string]string{"Username": "", "Name": "", "URL": ""}
+	all = true
+	var walk func([]meta.LabelValue)
+	walk = func(lvs []meta.LabelValue) {
+		for _, lv := range lvs {
+			if v, ok := known[lv.Label]; ok && v == "" && len(lv.Dict) == 0 {
+				known[lv.Label] = meta.FirstNonEmpty(lv.Value, lv.Href)
+			} else if lv.Label == "" && lv.Value == "" && lv.Href == "" && lv.TimestampValue == 0 {
+				walk(lv.Dict)
+			} else {
+				all = all && isEmptyLabel(lv)
+			}
+		}
+	}
+	walk(dict)
+	p.Account = meta.FirstNonEmpty(known["Username"], known["Name"])
+	if known["Name"] != p.Account {
+		p.other["owner"] = known["Name"]
+	}
+	p.other["owner_url"] = known["URL"]
+	return all
 }
 
 func isEmptyLabel(lv meta.LabelValue) bool {
@@ -170,12 +209,14 @@ func collectionName(s string) string { return bundle.RepeatedName(bundle.FixMeta
 // that a collection has a title ("Collection") and no link.
 func (e entry) isCollection() bool {
 	_, created := e.StringMapData["Creation Time"]
-	return len(e.StringMapData) > 0 && e.link().Href == "" && (created || e.Title != "")
+	_, added := e.StringMapData["Added Time"]
+	return len(e.StringMapData) > 0 && !added && e.link().Href == "" && (created || e.Title != "")
 }
 
 // isPost holds without a link too: the post may be gone.
 func (e entry) isPost() bool {
-	return e.link().Href != "" || e.Title == "" && e.StringMapData["Name"].Value != ""
+	_, added := e.StringMapData["Added Time"]
+	return e.link().Href != "" || (added || e.Title == "") && e.StringMapData["Name"].Value != ""
 }
 
 // link is the field with the link; its value is the name of the account.
@@ -197,28 +238,44 @@ func (e entry) post() savedPost {
 	return savedPost{Account: it.Value, Href: it.Href, Added: added.Timestamp}
 }
 
-// other is what the record says beside the name that was read.
-func (e entry) other(name string) map[string]string {
+// other is what the record says beside the name, the link and the time that were
+// read.
+func (e entry) other(read strListItem) map[string]string {
 	out := map[string]string{}
 	for k, it := range e.StringMapData {
-		if it.Value != "" && it.Value != name {
+		if it.Value != "" && it.Value != read.Value {
 			out[k] = it.Value
 		}
+		if it.Href != "" && it.Href != read.Href {
+			out[k+" (link)"] = it.Href
+		}
+		if it.Timestamp != 0 && it.Timestamp != read.Timestamp {
+			out[k+" (time)"] = time.Unix(it.Timestamp, 0).UTC().Format(time.RFC3339)
+		}
+	}
+	if e.Title != "" && !e.isCollection() { // the title of a collection is the word for one
+		out["title"] = e.Title
 	}
 	return out
 }
 
+// collection is its name, or none if it is not clear which text that is.
 func (e entry) collection() (name string, created int64) {
-	name = e.StringMapData["Name"].Value
-	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
-		it := e.StringMapData[k]
-		name = meta.FirstNonEmpty(name, it.Value)
+	var texts []string
+	for _, it := range e.StringMapData {
+		if it.Value != "" {
+			texts = append(texts, it.Value)
+		}
 		if it.Timestamp > 0 && (created == 0 || it.Timestamp < created) {
 			created = it.Timestamp // the other is that of the last change
 		}
 	}
 	if it, ok := e.StringMapData["Creation Time"]; ok {
 		created = it.Timestamp
+	}
+	name = e.StringMapData["Name"].Value
+	if name == "" && len(texts) == 1 {
+		name = texts[0]
 	}
 	return name, created
 }
@@ -233,6 +290,9 @@ func normalizeSaved(base domain.Event, raw provider.RawRecord) ([]domain.Event, 
 	ev := base
 	ev.Type, ev.Category = "instagram.collection", domain.CategorySave
 	for k, v := range s.Other {
+		if strings.EqualFold(k, "collection") {
+			k += " (field)"
+		}
 		meta.Set(ev, bundle.FixMetaMojibake(k), bundle.FixMetaMojibake(v))
 	}
 	meta.Set(ev, "collection", s.Collection)

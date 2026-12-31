@@ -75,6 +75,22 @@ func TestCollections(t *testing.T) {
 			`[` + recipes + `,{"string_map_data":{"Name":{"href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|20|https://i.example/p/1"},
 		},
+		"two texts": {
+			`[{"title":"Sammlung","string_map_data":{"Titel":{"value":"Rezepte"},"Beschreibung":{"value":"lecker"},"Erstellt":{"timestamp":10}}},` + post + `]`,
+			[]string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"},
+		},
+		"a post with a title is gone": {
+			`[` + recipes + `,{"title":"gone","string_map_data":{"Name":{"value":"gone"},"Added Time":{"timestamp":15}}},` + post + `]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by gone to Recipes|15|", "collection|Added a post by anna to Recipes|20|https://i.example/p/1"},
+		},
+		"below a collection of nothing": {
+			`[` + recipes + `,{"title":"Collection","string_map_data":{}},` + post + `]`,
+			[]string{"collection|Created the collection Recipes|10|", "unknown", "unknown"},
+		},
+		"one record, with media": {
+			`[{"timestamp":10,"media":[{"uri":"a.jpg"}],"label_values":[{"label":"Name","value":"Recipes"}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "unknown"},
+		},
 		"no collection yet":    {`[` + post + `]`, []string{"unknown"}},
 		"no name":              {`[{"title":"Collection","string_map_data":{"Creation Time":{"timestamp":10}}},` + post + `]`, []string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"}},
 		"neither name or link": {`[` + recipes + `,{"string_map_data":{"Added Time":{"timestamp":20}}}]`, []string{"collection|Created the collection Recipes|10|", "unknown"}},
@@ -127,18 +143,29 @@ func TestCollections(t *testing.T) {
 }
 
 func TestCollectionKeepsOtherFields(t *testing.T) {
-	doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1},"Description":{"value":"Caf\u00c3\u00a9"}}},` +
-		`{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Note":{"value":"n"}}}]`
-	var got []string
-	err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
-		evs, err := New().Normalize(context.Background(), raw)
-		for _, ev := range evs {
-			got = append(got, fmt.Sprint(ev.Metadata))
+	for doc, want := range map[string][]string{
+		`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1},"Update Time":{"timestamp":99},"Description":{"value":"Caf\u00c3\u00a9"},"Collection":{"value":"x"}}},` +
+			`{"title":"T","string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Note":{"value":"n","href":"https://n"}}}]`: {
+			"map[Collection (field):x Description:Café Update Time (time):1970-01-01T00:01:39Z collection:R]",
+			"map[Note:n Note (link):https://n collection:R title:T]",
+		},
+		`[{"timestamp":10,"fbid":"17","label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Creation time","timestamp_value":5},` +
+			`{"title":"Owner","dict":[{"dict":[{"label":"URL","value":"https://i.example/anna"},{"label":"Name","value":"Anna A."},{"label":"Username","value":"anna"}]}]}]}]}]}]`: {
+			"map[collection:R fbid:17]",
+			"map[collection:R date:Creation time owner:Anna A. owner_url:https://i.example/anna]",
+		},
+	} {
+		var got []string
+		err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+			evs, err := New().Normalize(context.Background(), raw)
+			for _, ev := range evs {
+				got = append(got, fmt.Sprint(ev.Metadata))
+			}
+			return err
+		})
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q, %v; want %q", got, err, want)
 		}
-		return err
-	})
-	if want := []string{"map[Description:Café collection:R]", "map[Note:n collection:R]"}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("%q, %v; want %q", got, err, want)
 	}
 }
 

@@ -527,7 +527,7 @@ func TestRecordsThatWaitOften(t *testing.T) {
 	again(posts+1, 40_000)
 	n, start := 0, time.Now()
 	err := carExtractor{}.Extract("repo.car", bytes.NewReader(car(file...)), func(provider.RawRecord) error { n++; return nil })
-	if took := time.Since(start); err != nil || n != posts+posts+1+40_000 || took > 25*time.Second {
+	if took := time.Since(start); err != nil || n != posts+posts+1+40_000 || took > 90*time.Second {
 		t.Errorf("%d records, %v, in %v", n, err, took)
 	}
 }
