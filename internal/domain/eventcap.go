@@ -36,6 +36,24 @@ func CompactExternalID(id string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// MaxEventMedia bounds the media of an event whose keys repeat the path of its
+// file or its id: a long list of short names would take gigabytes.
+const MaxEventMedia = 10_000
+
+// AddMedia adds m, or counts it in Metadata["media_omitted"] when the event
+// has MaxEventMedia already.
+func (ev *Event) AddMedia(m Media) {
+	if len(ev.Media) < MaxEventMedia {
+		ev.Media = append(ev.Media, m)
+		return
+	}
+	if ev.Metadata == nil {
+		ev.Metadata = map[string]any{}
+	}
+	n, _ := ev.Metadata["media_omitted"].(int)
+	ev.Metadata["media_omitted"] = n + 1
+}
+
 // TruncatedKey is the Metadata key Capped records what it cut under:
 // field name → original size in bytes.
 const TruncatedKey = "truncated"

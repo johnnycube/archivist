@@ -282,3 +282,26 @@ func TestRecordDecoderKeepsNumbers(t *testing.T) {
 		t.Errorf("%v, %v", v, err)
 	}
 }
+
+// A record is at most as long as the limit when it is written as part of a
+// payload, too: encoding/json makes six bytes of a "<".
+func TestEscapedRecordIsBounded(t *testing.T) {
+	const limit = 6000
+	for name, tc := range map[string]struct {
+		text string
+		fail bool
+	}{
+		"as long as allowed": {strings.Repeat("<", limit/6-1), false},
+		"longer":             {strings.Repeat("<>&", limit/18+1), true},
+		"nothing to escape":  {strings.Repeat("y", limit-100), false},
+	} {
+		var raw json.RawMessage
+		err := NewRecordLimitedDecoder(strings.NewReader(`"`+tc.text+`"`), limit).Decode(&raw)
+		if tc.fail != errors.Is(err, ErrRecordTooLarge) || !tc.fail && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if b, _ := json.Marshal(raw); err == nil && int64(len(b)) != escapedSize(raw) {
+			t.Errorf("%s: written as %d bytes, counted %d", name, len(b), escapedSize(raw))
+		}
+	}
+}

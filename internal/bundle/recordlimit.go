@@ -111,8 +111,8 @@ func (d *RecordDecoder) More() bool {
 	return d.Decoder.More()
 }
 
-// Decode is json.Decoder.Decode, bounded to the record limit and
-// MaxRecordValues. The values are counted before any is decoded.
+// Decode is json.Decoder.Decode, bounded to the record limit, also as a
+// payload that is encoded again, and MaxRecordValues. The values are counted before any is decoded.
 func (d *RecordDecoder) Decode(v any) error {
 	d.mark()
 	raw, asIs := v.(*json.RawMessage)
@@ -121,6 +121,9 @@ func (d *RecordDecoder) Decode(v any) error {
 	}
 	if err := d.Decoder.Decode(raw); err != nil {
 		return err
+	}
+	if escapedSize(*raw) > d.lr.max {
+		return fmt.Errorf("%w (%d bytes, with <, > and & escaped)", ErrRecordTooLarge, d.lr.max)
 	}
 	if tooManyValues(*raw) {
 		return fmt.Errorf("%w (more than %d)", ErrTooManyValues, MaxRecordValues)
@@ -139,6 +142,16 @@ func (d *RecordDecoder) Decode(v any) error {
 func (d *RecordDecoder) UseNumber() {
 	d.Decoder.UseNumber()
 	d.useNumber = true
+}
+
+// escapedSize is how long b is when json.Marshal writes it as part of a payload:
+// it makes six bytes of each <, > and &.
+func escapedSize(b []byte) int64 {
+	n := int64(len(b))
+	for _, c := range []string{"<", ">", "&"} {
+		n += 5 * int64(bytes.Count(b, []byte(c)))
+	}
+	return n
 }
 
 // tooManyValues counts the values of a valid JSON value, itself included: one

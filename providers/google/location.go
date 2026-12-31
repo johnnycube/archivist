@@ -354,6 +354,7 @@ func normalizeSemanticSegment(base domain.Event, raw provider.RawRecord) ([]doma
 		return nil, err
 	}
 	start, rawStart := rawTime(s.StartTime)
+	rawStart = domain.CompactExternalID(rawStart) // each point repeats it
 	end, _ := rawTime(s.EndTime)
 	var out []domain.Event
 	if v := s.Visit; v != nil {

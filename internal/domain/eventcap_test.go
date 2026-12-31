@@ -75,3 +75,13 @@ func TestCappedCompactsLongIDsAndTheirReferences(t *testing.T) {
 		t.Errorf("truncation record = %v", rec)
 	}
 }
+
+func TestAddMediaCountsWhatItLeavesOut(t *testing.T) {
+	var ev Event
+	for range MaxEventMedia + 2 {
+		ev.AddMedia(Media{URL: "u"})
+	}
+	if len(ev.Media) != MaxEventMedia || ev.Metadata["media_omitted"] != 2 {
+		t.Errorf("%d media, %v", len(ev.Media), ev.Metadata)
+	}
+}

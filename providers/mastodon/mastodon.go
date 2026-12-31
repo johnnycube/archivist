@@ -539,7 +539,7 @@ func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list, link
 			}
 			continue
 		}
-		ev.Media = append(ev.Media, m)
+		ev.AddMedia(m)
 		alts = append(alts, string(a.Name)) // by position, like the media
 	}
 	setList(ev, "links", links)
@@ -650,7 +650,7 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	var alts []string // by position, like the media
 	for _, img := range []attachment{a.Icon, a.Image} {
 		if m, ok := media(raw.Member, img.address(), string(img.MediaType)); ok {
-			ev.Media = append(ev.Media, m)
+			ev.AddMedia(m)
 			alts = append(alts, firstNonEmpty(string(img.Summary), string(img.Name)))
 		}
 	}

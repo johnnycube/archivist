@@ -30,11 +30,15 @@ type Media struct {
 // which precede the messages in the file.
 type MessageExtractor struct{}
 
-// labelNames is how many participants name a thread, and all of them that are
-// kept: a file can list any number, and each message would repeat them.
+// labelNames is how many participants name a thread.
+const labelNames = 3
+
+// A file can list any number of participants, and each of its messages repeats
+// them, so only the first are kept: a Messenger group has at most 250.
 const (
-	labelNames   = 3
-	maxNameBytes = 1000
+	maxParticipants     = 256
+	maxParticipantBytes = 16 << 10
+	maxNameBytes        = 1000
 )
 
 func (MessageExtractor) Match(member string) bool {
@@ -43,16 +47,20 @@ func (MessageExtractor) Match(member string) bool {
 
 func (MessageExtractor) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
 	var participants []string
-	count := 0
+	count, size := 0, 0
 	return bundle.StreamJSONArraysReport(r, []string{"participants", "messages"}, func(key string, el json.RawMessage) error {
 		if key == "participants" {
 			var p struct {
 				Name string `json:"name"`
 			}
 			if err := json.Unmarshal(el, &p); err == nil { // anything else is not a participant
-				if count++; count <= labelNames {
-					participants = append(participants, domain.TruncateUTF8(p.Name, maxNameBytes))
+				count++
+				name := domain.TruncateUTF8(p.Name, maxNameBytes)
+				if len(participants) == maxParticipants || size+len(name) > maxParticipantBytes {
+					return nil
 				}
+				participants = append(participants, name)
+				size += len(name)
 			}
 			return nil
 		}

@@ -400,7 +400,8 @@ flowchart TB
 > `bundle.Limits`: 200 000 entries and a 256 MiB central directory (both
 > checked by `zipcheck.go` *before* `archive/zip` opens the part; a refusal is
 > a typed `*bundle.LimitError`), 20 GiB total and per
-> member (all mail of an account is one), 64 MiB and
+> member (all mail of an account is one), 4096
+> bytes per member path, 64 MiB (as `json.Marshal` writes it) and
 > 1 million values per JSON record, 5 million dedupe entries (beyond that
 > `Coverage.DedupeTruncated` is set and the store's upsert is the dedupe),
 > JSON object nesting depth 32 (64 in `jsonwalk`). The coverage report lists

@@ -63,20 +63,41 @@ func TestIsAttachment(t *testing.T) {
 	}
 }
 
-// Each message repeats who takes part, so that is short, and still says how
+// Each message repeats who takes part, so that is bounded, and still says how
 // many there are.
 func TestParticipantsAreBounded(t *testing.T) {
-	doc := `{"participants":[{"name":"` + strings.Repeat("x", 1<<20) + `"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"}],"messages":[{"content":"hi"}]}`
-	var title string
-	err := MessageExtractor{}.Extract("messages/inbox/a_1/message_1.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
-		if len(raw.Payload) > 2*maxNameBytes {
-			t.Errorf("a record of %d bytes", len(raw.Payload))
+	for list, want := range map[string]string{
+		`{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"}`:                                        "A, B, C +2 more",
+		`{"name":"` + strings.Repeat("x", 1<<20) + `"},{"name":"B"},{"name":"C"}` + strings.Repeat(",{}", 1000):   "x…, B, C +1000 more",
+		`{"name":"A"},{"name":"B"},{"name":"C"}` + strings.Repeat(`,{"name":"`+strings.Repeat("y", 900)+`"}`, 97): "A, B, C +97 more",
+	} {
+		doc := `{"participants":[` + list + `],"messages":[{"content":"hi"}]}`
+		var title string
+		err := MessageExtractor{}.Extract("messages/inbox/a_1/message_1.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+			if len(raw.Payload) > 2*maxParticipantBytes {
+				t.Errorf("a record of %d bytes", len(raw.Payload))
+			}
+			evs, err := Messages{EventType: "x.message"}.Normalize(domain.Event{Metadata: map[string]any{}}, raw)
+			title = evs[0].Title
+			return err
+		})
+		if err != nil || !strings.HasSuffix(title, want) {
+			t.Errorf("title = %q, %v; want %s", title, err, want)
 		}
-		evs, err := Messages{EventType: "x.message"}.Normalize(domain.Event{Metadata: map[string]any{}}, raw)
-		title = evs[0].Title
-		return err
+	}
+}
+
+// The id of a message that is not readable is a digest of the record, which
+// says no more than before for a thread that is not hostile.
+func TestRecordOfAnOrdinaryThread(t *testing.T) {
+	doc := `{"participants":[{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"}],"messages":[{"timestamp_ms":"3"}]}`
+	err := MessageExtractor{}.Extract("messages/inbox/a_1/message_1.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+		if got := string(raw.Payload); got != `{"participants":["A","B","C","D"],"message":{"timestamp_ms":"3"}}` {
+			t.Errorf("record = %s", got)
+		}
+		return nil
 	})
-	if err != nil || !strings.HasSuffix(title, "x…, B, C +2 more") {
-		t.Errorf("title = %q, %v", title, err)
+	if err != nil {
+		t.Error(err)
 	}
 }

@@ -205,7 +205,10 @@ func (e dmExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord
 		for i, m := range conv.Messages {
 			var wrap map[string]json.RawMessage
 			if err := json.Unmarshal(m, &wrap); err != nil || len(wrap) != 1 {
-				return emit(provider.RawRecord{Kind: "unknown", Payload: m})
+				if err := emit(provider.RawRecord{Kind: "unknown", Payload: m}); err != nil {
+					return err
+				}
+				continue
 			}
 			for event, body := range wrap {
 				kind := "dm_event"
@@ -476,8 +479,9 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		if len(mediaList) == 0 {
 			mediaList = t.Entities.Media
 		}
+		fileID := domain.CompactExternalID(id) // each file repeats it
 		for _, m := range mediaList {
-			ev.Media = append(ev.Media, tweetMedia(raw.Member, id, m))
+			ev.AddMedia(tweetMedia(raw.Member, fileID, m))
 		}
 		return []domain.Event{ev}, nil
 
@@ -641,7 +645,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		set(ev, "header_url", pr.HeaderMediaURL)
 		for _, u := range []string{pr.AvatarMediaURL, pr.HeaderMediaURL} {
 			if u != "" {
-				ev.Media = append(ev.Media, domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), "profile_media", basename(u))})
+				ev.AddMedia(domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), "profile_media", basename(u))})
 			}
 		}
 		return []domain.Event{ev}, nil
@@ -683,7 +687,7 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 			return unknown(raw, "malformed messageCreate: "+err.Error()), nil
 		}
 		ev.Type, ev.Category = "twitter.dm", domain.CategoryMessage
-		id := m.ID
+		id := domain.CompactExternalID(m.ID) // each file repeats it
 		if id == "" {
 			id = digest(r.ConversationID, m.SenderID, m.CreatedAt, m.Text)
 		}
@@ -722,7 +726,7 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 			if u == "" {
 				continue
 			}
-			ev.Media = append(ev.Media, domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), mediaDir, id+"-"+basename(u))})
+			ev.AddMedia(domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), mediaDir, id+"-"+basename(u))})
 		}
 		return []domain.Event{ev}, nil
 	}

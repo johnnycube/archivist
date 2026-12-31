@@ -35,24 +35,39 @@ func (r repeated) writeTo(w io.Writer) error {
 }
 
 // A small archive does not make an importer hold much more than one record:
-// neither with what each of many events repeats nor with a list that goes on
-// for the whole file.
+// neither with what each of many events, or files of an event, repeats nor with
+// a list that goes on for the whole file.
 func TestSmallArchivesTakeLittleMemory(t *testing.T) {
-	const maxHeap = 50 << 20
+	const maxHeap = 30 << 20
 	long := strings.Repeat("x", 1<<20)
 	same := func(s string) func(int) string { return func(int) string { return s } }
 	for name, tc := range map[string]struct {
 		source, member string
 		doc            repeated
 	}{
-		"participants": {"facebook", "messages/inbox/a_1/message_1.json", repeated{`{"participants":[{}`, `],"messages":[{}]}`, 4_000_000, same(",{}")}},
+		"participants": {"facebook", "messages/inbox/a_1/message_1.json", repeated{`{"participants":[{}`, `],"messages":[{}]}`, 2_500_000, same(",{}")}},
 		"events of a Hangouts conversation": {"google", "Takeout/Hangouts/Hangouts.json", repeated{
 			`{"conversations":[{"conversation":{"conversation":{"id":{"id":"` + long + `"},"name":"` + long + `"}},"events":[{}`, `]}]}`, 400, same(",{}"),
 		}},
 		"nodes of a ChatGPT conversation": {"chatgpt", "conversations.json", repeated{
 			`[{"title":"` + long + `","conversation_id":"` + long + `","mapping":{"a":{}`, `}}]`, 400, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
 		}},
-		"fields of a Discord account": {"discord", "account/user.json", repeated{`{"a":1`, `}`, 1_500_000, func(i int) string { return fmt.Sprintf(`,"%d":1`, i) }}},
+		"fields of a Discord account": {"discord", "account/user.json", repeated{`{"a":1`, `}`, 500_000, func(i int) string { return fmt.Sprintf(`,"%d":1`, i) }}},
+		"points of a path": {"google", "Takeout/Location History/Timeline.json", repeated{
+			`{"semanticSegments":[{"startTime":"` + long + `","timelinePath":[{}`, `]}]}`, 400, same(`,{"point":"1,1"}`),
+		}},
+		"files of a tweet": {"twitter", "data/tweets.js", repeated{
+			`window.YTD.tweets.part0 = [{"tweet":{"id_str":"` + long + `","full_text":"x","entities":{"media":[{}`, `]}}}]`, 400, same(`,{"media_url":"https://a.example/b.jpg"}`),
+		}},
+		"files of a direct message": {"twitter", "data/direct-messages.js", repeated{
+			`window.YTD.direct_messages.part0 = [{"dmConversation":{"conversationId":"1","messages":[{"messageCreate":{"id":"` + long + `","text":"x","mediaUrls":[""`, `]}}]}}]`, 400, same(`,"https://a.example/b.jpg"`),
+		}},
+		"attachments of a note": {"google", "Takeout/Keep" + strings.Repeat("d", 1000) + "/a.json", repeated{
+			`{"title":"x","createdTimestampUsec":1,"attachments":[{}`, `]}`, 100_000, same(`,{"filePath":"a"}`),
+		}},
+		"folders of bookmarks": {"google", "Takeout/Chrome/Bookmarks.html", repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 60, same("<H3>" + long[1000:] + "</H3><DL>\n")}},
+		"levels of bookmarks":  {"google", "Takeout/Chrome/Bookmarks.html", repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 2_000_000, same("<DL>\n")}},
+		"heads of a chat":      {"whatsapp", "WhatsApp Chat with A.txt", repeated{"", "", 200, same(strings.Repeat("\u200e", 330_000) + "04.05.22, 14:03 - a: b\n")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b bytes.Buffer
@@ -72,7 +87,7 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 				t.Fatalf("no source %q", tc.source)
 			}
 			// What is alive at an event, and at the end of the file.
-			events, peak := 0, uint64(0)
+			events, reads, peak := 0, 0, uint64(0)
 			measure := func() {
 				var m runtime.MemStats
 				runtime.GC()
@@ -80,10 +95,15 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 				peak = max(peak, m.HeapAlloc)
 			}
 			_, err = bundle.NewImporter(p).ImportParts(context.Background(), []bundle.Part{{
-				Name: "export.zip", ReaderAt: watched{bytes.NewReader(b.Bytes()), measure}, Size: int64(b.Len()),
-			}}, func(domain.Event) error {
-				if events++; events%100 == 1 && events < 1000 {
+				Name: "export.zip", ReaderAt: watched{bytes.NewReader(b.Bytes()), func() {
+					if reads++; reads%4 == 1 {
+						measure()
+					}
+				}}, Size: int64(b.Len()),
+			}}, func(ev domain.Event) error {
+				if events++; events%50 == 1 && events < 1000 {
 					measure()
+					runtime.KeepAlive(ev)
 				}
 				return nil
 			})

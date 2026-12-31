@@ -129,7 +129,7 @@ func normalizeKeepNote(base domain.Event, raw provider.RawRecord) ([]domain.Even
 	}
 	for _, a := range n.Attachments {
 		if a.FilePath != "" {
-			ev.Media = append(ev.Media, domain.Media{BlobKey: path.Dir(raw.Member) + "/" + a.FilePath, MIME: a.Mimetype})
+			ev.AddMedia(domain.Media{BlobKey: path.Dir(raw.Member) + "/" + a.FilePath, MIME: a.Mimetype})
 		}
 	}
 	// createdTimestampUsec is the note's identity: it survives edits and is

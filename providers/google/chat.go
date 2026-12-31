@@ -141,7 +141,7 @@ func normalizeChatMessage(base domain.Event, raw provider.RawRecord) ([]domain.E
 			continue
 		}
 		files = append(files, f.OriginalName)
-		ev.Media = append(ev.Media, domain.Media{BlobKey: dir + "/" + name})
+		ev.AddMedia(domain.Media{BlobKey: dir + "/" + name})
 	}
 	meta(ev, "attachments", strings.Join(files, ", "))
 	var links []string
@@ -357,7 +357,7 @@ func normalizeHangoutsEvent(base domain.Event, raw provider.RawRecord) ([]domain
 	}
 	for _, a := range e.ChatMessage.MessageContent.Attachment {
 		if u := a.EmbedItem.PlusPhoto.URL; u != "" {
-			ev.Media = append(ev.Media, domain.Media{URL: u})
+			ev.AddMedia(domain.Media{URL: u})
 		}
 	}
 	ev.Type, ev.Category = "google.hangouts.message", domain.CategoryMessage
