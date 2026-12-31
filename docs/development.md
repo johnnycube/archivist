@@ -132,13 +132,14 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
 - **A record is hostile until read**: a ZIP of some KiB can hold a record of
   64 MiB with a million values. The readers in `internal/bundle` refuse more
   than that; a provider must not multiply what is left. What each event of a
-  record repeats (the name of a chat, an id) goes through
-  `bundle.RepeatedName` once, not per event; times go through
+  record repeats is made short once, not per event: a name by
+  `bundle.RepeatedName`, an id by `domain.CompactExternalID`; times go through
   `bundle.ParseTime`; files are added with `Event.AddMedia`, and other lists go
-  into metadata through `domain.AtMost`. Where one record is a whole
-  conversation, read it with `bundle.LongRecords` and `EachElement`, message
-  by message. Add a case for a new format to
-  `TestSmallArchivesTakeLittleMemory` in `internal/adapters/catalog`.
+  into metadata (which must not be nil) through `domain.AtMost`. Where one record is a whole
+  conversation, read it with `bundle.LongRecords`, its messages one by one with
+  `EachElement` and the rest with `DecodeRecord`, never as a whole. Add a case for a new format to
+  `TestSmallArchivesTakeLittleMemory` in `internal/adapters/catalog` (`make
+  cover` runs it; `make test` does not, because of the race detector).
 - **ExternalIDs** are user data identities: deterministic per export record,
   unique within the account. Changing how one is derived is a user-visible
   change; say so in the commit body so the release notes can ask users to
