@@ -11,12 +11,13 @@
 
   let user = null;
   let ready = false;
+  let failed = ''; // why it is not known whether somebody is logged in
 
   onMount(async () => {
     try {
       user = await api.me();
-    } catch {
-      user = null;
+    } catch (e) {
+      if (e.status !== 401) failed = e.message;
     } finally {
       ready = true;
     }
@@ -52,6 +53,8 @@
     <h2>{m.about_build()}</h2>
     {#if !ready}
       <p class="muted">{m.loading()}</p>
+    {:else if failed}
+      <p role="alert" class="err">{m.about_failed({ error: failed })}</p>
     {:else if !user}
       <p><RichText text={m.about_log_in()} href="/" /></p>
     {:else if info}

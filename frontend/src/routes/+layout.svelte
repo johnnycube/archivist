@@ -1,7 +1,7 @@
 <script>
   import '../app.css';
   import { m } from '#lib/paraglide/messages.js';
-  import { build, shortVersion } from '#lib/about.js';
+  import { build } from '#lib/about.js';
   import { EXPORT_GUIDES } from '#lib/exportGuides.js';
 </script>
 
@@ -21,7 +21,7 @@
       <a href="/about">{m.footer_about()}</a>
       {#if $build.info}
         <span class="version">
-          {m.footer_version({ version: shortVersion($build.info.version) })}
+          {m.footer_version({ version: $build.info.version })}
         </span>
       {/if}
     </span>

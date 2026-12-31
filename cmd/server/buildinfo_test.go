@@ -1,6 +1,12 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"testing"
@@ -41,5 +47,35 @@ func TestDescribeBuild(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The linker ignores -X for a variable that is not there, so a renamed one
+// would quietly leave the images without their version.
+func TestDockerfileStampsVariablesThatExist(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "buildinfo.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, d := range file.Decls {
+		if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
+			for _, spec := range g.Specs {
+				for _, name := range spec.(*ast.ValueSpec).Names {
+					declared[name.Name] = true
+				}
+			}
+		}
+	}
+	dockerfile, err := os.ReadFile("../../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamped := map[string]bool{}
+	for _, m := range regexp.MustCompile(`-X main\.(\w+)=`).FindAllSubmatch(dockerfile, -1) {
+		stamped[string(m[1])] = true
+	}
+	if len(declared) != 3 || !maps.Equal(declared, stamped) {
+		t.Errorf("buildinfo.go declares %v, the Dockerfile stamps %v", declared, stamped)
 	}
 }

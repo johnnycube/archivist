@@ -131,7 +131,7 @@ the database and blob-store settings stay in one place; `ARCHIVIST_IMAGE`,
 `REGISTRY`, `IMAGE_NAME`, `ARCHIVIST_COMPOSE_OVERLAYS` (e.g.
 `deploy/compose.s3.yml`), `APP_URL` and `COMPOSE` (`podman compose`,
 `docker-compose`) can also live in `.env`. The script prints the previous image
-before switching and the `/healthz` version after.
+before switching and whether the new one is ready after.
 
 ## What works
 
