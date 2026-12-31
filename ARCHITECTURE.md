@@ -551,7 +551,7 @@ profile change, or passive consumption.
 | `content` | `reddit.post`, `reddit.comment`, `twitter.tweet`, `instagram.post`, `facebook.post` | yes | reply → parent |
 | `message` | `twitter.dm`, `reddit.message`, `instagram.dm`, `facebook.message`, `chatgpt.message` | yes | conversation |
 | `reaction` | `twitter.like`, `reddit.vote.up`, `reddit.vote.down`, `facebook.reaction`, `instagram.like` | no | **required** |
-| `save` | `reddit.save`, `instagram.save`, `spotify.save` | no | **required** |
+| `save` | `reddit.save`, `instagram.save`, `spotify.save` | no | **required**, but for a collection itself (`instagram.collection`) |
 | `connection` | `twitter.follow`, `reddit.subscribe`, `facebook.friend` | no | **required** |
 | `media` | `instagram.story`, `instagram.media`, `facebook.photo` | caption | — |
 | `profile` | `*.profile.update`, `*.username.change`, bio edits | maybe | — |

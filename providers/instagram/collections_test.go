@@ -129,6 +129,14 @@ func TestCollections(t *testing.T) {
 			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Creation time","timestamp_value":5},{"label":"Added time","timestamp_value":20}]}]}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|20|https://i.example/p/1", "unknown"},
 		},
+		"a text with a time": {
+			`[{"title":"Sammlung","string_map_data":{"Titel":{"value":"Rezepte","timestamp":5},"Beschreibung":{"value":"lecker"},"Erstellt":{"timestamp":10}}}]`,
+			[]string{"unknown"},
+		},
+		"a post with a link to its account": {
+			`[` + recipes + `,{"string_map_data":{"Account":{"value":"a","href":"https://i.example/anna"},"Name":{"value":"anna","href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by anna to Recipes|20|https://i.example/p/1"},
+		},
 		"no collection yet":    {`[` + post + `]`, []string{"unknown"}},
 		"no name":              {`[{"title":"Collection","string_map_data":{"Creation Time":{"timestamp":10}}},` + post + `]`, []string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"}},
 		"neither name or link": {`[` + recipes + `,{"string_map_data":{"Added Time":{"timestamp":20}}}]`, []string{"collection|Created the collection Recipes|10|", "unknown"}},
@@ -207,6 +215,55 @@ func TestCollectionKeepsOtherFields(t *testing.T) {
 	}
 }
 
+// The time of the last change is not in the id of a post.
+func TestPostsOfANamelessCollectionKeepTheirID(t *testing.T) {
+	const doc = `[{"title":"Collection","string_map_data":{"Text":{"value":""},"Creation Time":{"timestamp":1},"Update Time":{"timestamp":50}}},` +
+		`{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`
+	_, a := readCollections(t, doc)
+	_, b := readCollections(t, strings.ReplaceAll(doc, "50", "51"))
+	if len(a) != 2 || len(b) != 2 || a[1] != b[1] {
+		t.Errorf("%q, %q", a, b)
+	}
+}
+
+// What is too long for the metadata of an event keeps the record.
+func TestLongFieldsOfACollection(t *testing.T) {
+	var fields strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&fields, `,"f%d":{"value":"%s"}`, i, strings.Repeat("<", 4000))
+	}
+	long := strings.Repeat("x", 300_000)
+	flat := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}%s}},{%s"string_map_data":{"Name":{"value":"a","href":"h"}}}]`
+	labelled := `[{"timestamp":1,%s"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{%s"dict":[{"label":"URL","value":"u"}%s]}]}]}]`
+	for _, doc := range []string{
+		fmt.Sprintf(flat, fields.String(), ""),
+		fmt.Sprintf(flat, "", `"title":"`+long+`",`),
+		fmt.Sprintf(labelled, `"fbid":"`+long+`",`, "", ""),
+		fmt.Sprintf(labelled, "", `"title":"`+long+`",`, ""),
+		fmt.Sprintf(labelled, "", "", `,{"label":"`+long+`","timestamp_value":5}`),
+		fmt.Sprintf(labelled, "", "", `,{"title":"Owner","dict":[{"label":"URL","value":"`+long+`"}]}`),
+		fmt.Sprintf(labelled, "", "", `,{"title":"Owner","dict":[{"label":"Username","value":"a"},{"label":"Name","value":"`+long+`"}]}`),
+	} {
+		kinds := map[string]int{}
+		err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+			kinds[raw.Kind]++
+			if raw.Kind != savedKind {
+				return nil
+			}
+			evs, err := New().Normalize(context.Background(), raw)
+			for _, ev := range evs {
+				if _, cut := ev.Capped(); cut {
+					t.Errorf("%.80s: metadata is cut", doc)
+				}
+			}
+			return err
+		})
+		if err != nil || kinds[savedKind] != 2 || len(kinds) != 2 {
+			t.Errorf("%.80s: %v, %v", doc, kinds, err)
+		}
+	}
+}
+
 // A record with anything in a field that is not known, at any level, is kept as
 // a whole; one where such fields are empty is not.
 func TestUnknownFieldsOfACollection(t *testing.T) {
@@ -228,6 +285,12 @@ func TestUnknownFieldsOfACollection(t *testing.T) {
 		labelled(``, `"fbid":"LOST",`, ``):                                                                                                    true,
 		labelled(``, ``, `,{"label":"Hashtags","vec":[{"value":"LOST"}]}`):                                                                    true,
 		labelled(``, ``, `,{"label":"Is private","boolean_value":true}`):                                                                      true,
+		labelled(``, `"value":"LOST",`, ``):                                                                                                   true,
+		labelled(``, ``, `,{"title":"Owner","dict":[{"label":"Bio","value":"LOST"}]}`):                                                        true,
+		labelled(``, ``, `,{"title":"Owner","dict":[{"label":"Name","value":"b","href":"LOST"}]}`):                                            true,
+		labelled(`,{"title":"Media","dict":[{"title":"LOST"}]}`, ``, ``):                                                                      true,
+		strings.Replace(labelled(``, ``, ``), `"value":"R"`, `"value":"R","href":"LOST"`, 1):                                                  true,
+		strings.Replace(labelled(``, `"title":"LOST",`, ``), url, ``, 1):                                                                      true,
 		labelled(``, ``, `,{"title":"Owner","value":"LOST"}`):                                                                                 true,
 		labelled(``, ``, `,{"title":"Owner","dict":[{"label":"URL","value":"u"}]},{"title":"Owner","dict":[{"label":"URL","value":"LOST"}]}`): true,
 	} {

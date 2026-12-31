@@ -76,8 +76,7 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 			name, created := e.collection()
 			in = &saved{Collection: collectionName(name), Created: created}
 			if in.Collection == "" {
-				sum := sha256.Sum256(raw.Payload)
-				in.Nameless = hex.EncodeToString(sum[:8])
+				in.Nameless = e.texts()
 				return emit(raw)
 			}
 			header, all := *in, false
@@ -116,6 +115,17 @@ func emitFlat(s saved, all bool, raw provider.RawRecord, emit func(provider.RawR
 	return nil
 }
 
+// texts is a hash of what the record says without its times: one of them is that
+// of the last change.
+func (e entry) texts() string {
+	var b []byte
+	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
+		b = fmt.Appendf(b, "%q|%q|%q\n", k, e.StringMapData[k].Value, e.StringMapData[k].Href)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
 // titleKey is where the title of a record goes, which can have a field "title".
 func titleKey(other map[string]string) string {
 	if _, taken := other["title"]; taken {
@@ -135,14 +145,8 @@ func emitSaved(s saved, emit func(provider.RawRecord) error) error {
 // emitLabelled reads the newer form. If it holds anything that is not known,
 // the whole record is kept as an unknown one too.
 func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
-	c := saved{Created: e.Timestamp}
-	read := !hasMore(raw.Payload, labelledRecord)
-	var id struct {
-		FBID json.RawMessage `json:"fbid"`
-	}
-	if json.Unmarshal(raw.Payload, &id) == nil && len(id.FBID) > 0 && string(id.FBID) != "null" {
-		c.Other = map[string]string{"fbid": strings.Trim(string(id.FBID), `"`)}
-	}
+	c := saved{Created: e.Timestamp, Other: map[string]string{}}
+	read := keepField(c.Other, "fbid", fbid(raw)) && !hasMore(raw.Payload, labelledRecord)
 	var posts []meta.LabelValue
 	for _, lv := range e.LabelValues {
 		switch {
@@ -172,6 +176,17 @@ func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord)
 	return nil
 }
 
+// fbid is the id of a record, a text or a number.
+func fbid(raw provider.RawRecord) string {
+	var id struct {
+		FBID json.RawMessage `json:"fbid"`
+	}
+	if !decode(raw, &id) || string(id.FBID) == "null" {
+		return ""
+	}
+	return strings.Trim(string(id.FBID), `"`)
+}
+
 func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawRecord) error) (read bool, err error) {
 	read = true
 	for _, item := range posts {
@@ -192,9 +207,7 @@ func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawR
 // known of it.
 func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 	post.Added, post.other, all = item.TimestampValue, map[string]string{}, item.Value == "" && item.Href == ""
-	if item.Title != "" {
-		post.other["title"] = item.Title
-	}
+	all = keepField(post.other, "title", item.Title) && all
 	owned := false
 	for _, lv := range item.Dict {
 		switch {
@@ -210,10 +223,7 @@ func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 			lv.Dict = nil
 			all = all && isEmptyLabel(lv)
 		case post.dated(lv):
-			all = all && post.Added == 0
-			post.Added, lv.TimestampValue = lv.TimestampValue, 0
-			post.other["date"] = lv.Label // which one that is
-			all = all && isEmptyLabel(lv)
+			all = post.date(lv) && all
 		default:
 			all = all && isEmptyLabel(lv)
 		}
@@ -227,6 +237,14 @@ func (p *savedPost) dated(lv meta.LabelValue) bool {
 	const added = "Added"
 	return lv.TimestampValue > 0 &&
 		(p.Added == 0 || strings.HasPrefix(lv.Label, added) && !strings.HasPrefix(p.other["date"], added))
+}
+
+// date takes the date from lv; all says that this is all there is.
+func (p *savedPost) date(lv meta.LabelValue) (all bool) {
+	all = p.Added == 0
+	p.Added, lv.TimestampValue = lv.TimestampValue, 0
+	delete(p.other, "date")
+	return keepField(p.other, "date", lv.Label) && all && isEmptyLabel(lv) // which one that is
 }
 
 // owner reads the account of a post; all says that nothing else is known of it.
@@ -249,10 +267,9 @@ func (p *savedPost) owner(dict []meta.LabelValue) (all bool) {
 	walk(dict)
 	p.Account = meta.FirstNonEmpty(known["Username"], known["Name"])
 	if known["Name"] != p.Account {
-		p.other["owner"] = known["Name"]
+		all = keepField(p.other, "owner", known["Name"]) && all
 	}
-	p.other["owner_url"] = known["URL"]
-	return all
+	return keepField(p.other, "owner_url", known["URL"]) && all
 }
 
 // nothingBeside tells whether v is all there is.
@@ -298,6 +315,9 @@ func (e entry) isPost(word string) bool {
 
 // link is the field with the link; its value is the name of the account.
 func (e entry) link() strListItem {
+	if it := e.StringMapData["Name"]; it.Href != "" {
+		return it
+	}
 	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
 		if it := e.StringMapData[k]; it.Href != "" {
 			return it
@@ -318,7 +338,7 @@ func (e entry) post() savedPost {
 // The other fields of a record that its event has, which are metadata.
 const (
 	maxOtherFields = 50
-	maxOtherText   = 4 << 10 // of one
+	maxOtherText   = 4 << 10 // of one, as JSON: all of them are less than domain.Event.Capped takes
 )
 
 // other is what the record says beside the name, the link and the time that were
@@ -344,8 +364,15 @@ func (e entry) other(read strListItem) (out map[string]string, all bool) {
 }
 
 // keepField is false if there is no room for the field, or another of its name.
+// One without a value is left out.
 func keepField(fields map[string]string, k, v string) bool {
+	if v == "" {
+		return true
+	}
 	if _, taken := fields[k]; taken || len(fields) >= maxOtherFields || len(k)+len(v) > maxOtherText {
+		return false
+	}
+	if b, err := json.Marshal([]string{k, v}); err != nil || len(b) > maxOtherText {
 		return false
 	}
 	fields[k] = v
@@ -356,7 +383,7 @@ func keepField(fields map[string]string, k, v string) bool {
 func (e entry) collection() (name string, created int64) {
 	var texts []string
 	for _, it := range e.StringMapData {
-		if it.Href == "" && it.Timestamp == 0 { // also an empty one: it may be the name
+		if it.Href == "" && (it.Timestamp == 0 || it.Value != "") { // also an empty one: it may be the name
 			texts = append(texts, it.Value)
 		}
 		if it.Timestamp > 0 && (created == 0 || it.Timestamp < created) {
