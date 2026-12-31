@@ -129,6 +129,10 @@ func TestCollections(t *testing.T) {
 			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Creation time","timestamp_value":5},{"label":"Added time","timestamp_value":20}]}]}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|20|https://i.example/p/1", "unknown"},
 		},
+		"one record, the time of a post": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"timestamp_value":7,"dict":[{"label":"URL","value":"https://i.example/p/1"}]}]}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|7|https://i.example/p/1"},
+		},
 		"a text with a time": {
 			`[{"title":"Sammlung","string_map_data":{"Titel":{"value":"Rezepte","timestamp":5},"Beschreibung":{"value":"lecker"},"Erstellt":{"timestamp":10}}}]`,
 			[]string{"unknown"},
@@ -221,7 +225,7 @@ func TestPostsOfANamelessCollectionKeepTheirID(t *testing.T) {
 		`{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`
 	_, a := readCollections(t, doc)
 	_, b := readCollections(t, strings.ReplaceAll(doc, "50", "51"))
-	if len(a) != 2 || len(b) != 2 || a[1] != b[1] {
+	if len(a) != 2 || len(b) != 2 || a[1] != b[1] || len(a[1]) != len("collected:")+32 {
 		t.Errorf("%q, %q", a, b)
 	}
 }

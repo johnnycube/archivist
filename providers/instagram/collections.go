@@ -118,12 +118,14 @@ func emitFlat(s saved, all bool, raw provider.RawRecord, emit func(provider.RawR
 // texts is a hash of what the record says without its times: one of them is that
 // of the last change.
 func (e entry) texts() string {
-	var b []byte
+	h := sha256.New()
 	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
-		b = fmt.Appendf(b, "%q|%q|%q\n", k, e.StringMapData[k].Value, e.StringMapData[k].Href)
+		for _, t := range []string{k, e.StringMapData[k].Value, e.StringMapData[k].Href} {
+			_, _ = fmt.Fprintf(h, "%d|", len(t))
+			_, _ = io.WriteString(h, t) // not a copy of all of them: they can be long
+		}
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 // titleKey is where the title of a record goes, which can have a field "title".

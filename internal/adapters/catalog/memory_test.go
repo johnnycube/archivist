@@ -119,6 +119,11 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 				return fmt.Sprintf(`,"%s%6d":{"value":"v%d","href":"w%d","timestamp":%d}`, long[:500], i, i, i, i+1)
 			},
 		}, maxMB: 500},
+		"a collection without a clear name": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"title":"C","string_map_data":{"":{}`, `}}]`, 4, func(i int) string {
+				return fmt.Sprintf(`,"%d":{"value":"%s"}`, i, strings.Repeat("\x7f", 15<<20))
+			},
+		}, maxMB: 500},
 		"posts of a labelled collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
 			`[{"x":1,"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{}`, `]}]}]`, 970_000, same(",{}"),
 		}, maxMB: 400},
