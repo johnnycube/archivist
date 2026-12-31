@@ -41,6 +41,7 @@ func newCollections() collections {
 // saved is a collection or, with a post, that post in it.
 type saved struct {
 	Collection string            `json:"collection"`
+	Nameless   string            `json:"nameless,omitempty"` // what tells one without a clear name from others
 	Created    int64             `json:"created"`
 	Other      map[string]string `json:"other,omitempty"` // what else the record says
 	Post       *savedPost        `json:"post,omitempty"`
@@ -75,18 +76,16 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 			name, created := e.collection()
 			in = &saved{Collection: collectionName(name), Created: created}
 			if in.Collection == "" {
+				sum := sha256.Sum256(raw.Payload)
+				in.Nameless = hex.EncodeToString(sum[:8])
 				return emit(raw)
 			}
-			header := *in
-			header.Other = e.other(strListItem{Value: name, Timestamp: created})
-			return emitFlat(header, raw, emit)
+			header, all := *in, false
+			header.Other, all = e.other(strListItem{Value: name, Timestamp: created})
+			return emitFlat(header, all, raw, emit)
 		case in != nil && e.isPost(word):
-			post := e.post()
-			other := e.other(strListItem{Value: post.Account, Href: post.Href, Timestamp: post.Added})
-			if e.Title != "" {
-				other[titleKey(other)] = e.Title
-			}
-			return emitFlat(saved{Collection: in.Collection, Created: in.Created, Post: &post, Other: other}, raw, emit)
+			post, all := in.with(e)
+			return emitFlat(post, all, raw, emit)
 		case e.Title != "" && (word == "" || e.Title == word):
 			in = nil // perhaps a collection, too
 		}
@@ -94,13 +93,24 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 	})
 }
 
-// emitFlat hands on a record of the flat form, and the whole one too if it holds
-// anything that is not known.
-func emitFlat(s saved, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
+// with is the collection with the post that e is; all says that it is all of e.
+func (s saved) with(e entry) (_ saved, all bool) {
+	post := e.post()
+	s.Post = &post
+	s.Other, all = e.other(strListItem{Value: post.Account, Href: post.Href, Timestamp: post.Added})
+	if e.Title != "" {
+		all = keepField(s.Other, titleKey(s.Other), e.Title) && all
+	}
+	return s, all
+}
+
+// emitFlat hands on a record of the flat form, and the whole one too if s is not
+// all of it.
+func emitFlat(s saved, all bool, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
 	if err := emitSaved(s, emit); err != nil {
 		return err
 	}
-	if hasMore(raw.Payload, flatRecord) {
+	if !all || hasMore(raw.Payload, flatRecord) {
 		return emit(raw)
 	}
 	return nil
@@ -130,7 +140,7 @@ func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord)
 	var id struct {
 		FBID json.RawMessage `json:"fbid"`
 	}
-	if json.Unmarshal(raw.Payload, &id) == nil && len(id.FBID) > 0 {
+	if json.Unmarshal(raw.Payload, &id) == nil && len(id.FBID) > 0 && string(id.FBID) != "null" {
 		c.Other = map[string]string{"fbid": strings.Trim(string(id.FBID), `"`)}
 	}
 	var posts []meta.LabelValue
@@ -199,16 +209,24 @@ func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 			all = post.owner(lv.Dict) && all
 			lv.Dict = nil
 			all = all && isEmptyLabel(lv)
-		case lv.TimestampValue > 0 && post.Added == 0:
-			post.Added = lv.TimestampValue
+		case post.dated(lv):
+			all = all && post.Added == 0
+			post.Added, lv.TimestampValue = lv.TimestampValue, 0
 			post.other["date"] = lv.Label // which one that is
-			lv.TimestampValue = 0
 			all = all && isEmptyLabel(lv)
 		default:
 			all = all && isEmptyLabel(lv)
 		}
 	}
 	return post, all
+}
+
+// dated tells whether the date of the post is better taken from lv: from any
+// field if it has none, or from the one that says when it was added.
+func (p *savedPost) dated(lv meta.LabelValue) bool {
+	const added = "Added"
+	return lv.TimestampValue > 0 &&
+		(p.Added == 0 || strings.HasPrefix(lv.Label, added) && !strings.HasPrefix(p.other["date"], added))
 }
 
 // owner reads the account of a post; all says that nothing else is known of it.
@@ -262,10 +280,10 @@ func (e entry) isCollection(word string) bool {
 	if len(e.StringMapData) == 0 {
 		return false
 	}
-	if _, created := e.StringMapData["Creation Time"]; created {
+	_, added := e.StringMapData["Added Time"]
+	if _, created := e.StringMapData["Creation Time"]; created && !added {
 		return true
 	}
-	_, added := e.StringMapData["Added Time"]
 	return !added && e.link().Href == "" && e.Title != "" && (word == "" || e.Title == word)
 }
 
@@ -297,23 +315,41 @@ func (e entry) post() savedPost {
 	return savedPost{Account: it.Value, Href: it.Href, Added: added.Timestamp}
 }
 
+// The other fields of a record that its event has, which are metadata.
+const (
+	maxOtherFields = 50
+	maxOtherText   = 4 << 10 // of one
+)
+
 // other is what the record says beside the name, the link and the time that were
-// read.
-func (e entry) other(read strListItem) map[string]string {
-	out := map[string]string{}
-	for k, it := range e.StringMapData {
-		k = bundle.RepeatedName(k)
+// read; all is false if there is more than an event has.
+func (e entry) other(read strListItem) (out map[string]string, all bool) {
+	out, all = map[string]string{}, true
+	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
+		it := e.StringMapData[k]
 		if it.Value != "" && it.Value != read.Value {
-			out[k] = it.Value
+			all = keepField(out, k, it.Value) && all
 		}
 		if it.Href != "" && it.Href != read.Href {
-			out[k+" (link)"] = it.Href
+			all = keepField(out, k+" (link)", it.Href) && all
 		}
 		if it.Timestamp != 0 && it.Timestamp != read.Timestamp {
-			out[k+" (time)"] = time.Unix(it.Timestamp, 0).UTC().Format(time.RFC3339)
+			all = keepField(out, k+" (time)", time.Unix(it.Timestamp, 0).UTC().Format(time.RFC3339)) && all
+		}
+		if !all {
+			break
 		}
 	}
-	return out
+	return out, all
+}
+
+// keepField is false if there is no room for the field, or another of its name.
+func keepField(fields map[string]string, k, v string) bool {
+	if _, taken := fields[k]; taken || len(fields) >= maxOtherFields || len(k)+len(v) > maxOtherText {
+		return false
+	}
+	fields[k] = v
+	return true
 }
 
 // collection is its name, or none if it is not clear which text that is.
@@ -375,7 +411,7 @@ func normalizeSaved(base domain.Event, raw provider.RawRecord) ([]domain.Event, 
 	if post == "" {
 		post = fmt.Sprintf("%s|%d|%s", s.Post.Account, s.Post.Added, s.Post.Caption)
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%d|%q|%q", s.Created, s.Collection, post))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d|%q|%q", s.Created, meta.FirstNonEmpty(s.Collection, s.Nameless), post))
 	ev.ExternalID = "collected:" + hex.EncodeToString(sum[:16])
 	ev.Targets = []domain.Target{{Relation: domain.RelationSaved, TargetSource: sourceID, TargetExternalID: account, TargetURL: s.Post.Href}}
 	return meta.One(ev), nil

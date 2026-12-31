@@ -117,6 +117,18 @@ func TestCollections(t *testing.T) {
 			`[{"title":"Sammlung","string_map_data":{"Name":{"value":"A"},"Erstellt":{"timestamp":10}}},{"title":"Sammlung","string_map_data":{"Name":{"value":"B","href":"l"},"Erstellt":{"timestamp":11}}},` + post + `]`,
 			[]string{"collection|Created the collection A|10|", "unknown", "unknown"},
 		},
+		"a post with the date of its creation": {
+			`[` + recipes + `,{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Creation Time":{"timestamp":5},"Added Time":{"timestamp":20}}}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by anna to Recipes|20|https://i.example/p/1"},
+		},
+		"two without a name": {
+			`[{"title":"Collection","string_map_data":{"Name":{"value":""},"Creation Time":{}}},` + post + `,{"title":"Collection","string_map_data":{"Creation Time":{}}},` + post + `]`,
+			[]string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1", "unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"},
+		},
+		"one record, two dates of a post": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Creation time","timestamp_value":5},{"label":"Added time","timestamp_value":20}]}]}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|20|https://i.example/p/1", "unknown"},
+		},
 		"no collection yet":    {`[` + post + `]`, []string{"unknown"}},
 		"no name":              {`[{"title":"Collection","string_map_data":{"Creation Time":{"timestamp":10}}},` + post + `]`, []string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"}},
 		"neither name or link": {`[` + recipes + `,{"string_map_data":{"Added Time":{"timestamp":20}}}]`, []string{"collection|Created the collection Recipes|10|", "unknown"}},
@@ -251,13 +263,26 @@ func TestPostOfACollection(t *testing.T) {
 	}
 }
 
-// The long name of a field is not repeated for each of its values.
-func TestLongFieldOfACollection(t *testing.T) {
-	doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":2},"` + strings.Repeat("x", 1<<20) + `":{"value":"a","href":"b","timestamp":1}}}]`
-	size := 0
-	err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error { size += len(raw.Payload); return nil })
-	if err != nil || size == 0 || size > 4000 {
-		t.Errorf("%d bytes, %v", size, err)
+// Of many or long fields an event has only some, and the record is kept.
+func TestManyFieldsOfACollection(t *testing.T) {
+	var many strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&many, `,"f%d":{"value":"v%d"}`, i, i)
+	}
+	for name, fields := range map[string]string{"many": many.String(), "long": `,"` + strings.Repeat("x", 1<<20) + `":{"value":"a","timestamp":3}`} {
+		doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":2}` + fields + `}}]`
+		size, whole := 0, 0
+		err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+			if raw.Kind == savedKind {
+				size += len(raw.Payload)
+			} else {
+				whole++
+			}
+			return nil
+		})
+		if err != nil || size == 0 || size > 4000 || whole != 1 {
+			t.Errorf("%s: %d bytes, %d whole records, %v", name, size, whole, err)
+		}
 	}
 }
 

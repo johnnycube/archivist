@@ -115,16 +115,10 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			`{"participants":[],"messages":[{"sender_name":"a","timestamp_ms":1,"content":"x","reactions":[{}`, `]}]}`, 985_000, same(",{}"),
 		}, maxMB: 300},
 		"fields of a post in a collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
-			`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{"string_map_data":{"A":{"value":"a","href":"h"}`, `}}]`, 45, func(i int) string {
-				switch i % 15 {
-				case 0:
-					return fmt.Sprintf(`,"z%d`, i) + long
-				case 14:
-					return long + fmt.Sprintf(`":{"value":"v%d","href":"w%d","timestamp":%d}`, i, i, i)
-				}
-				return long
+			`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{"string_map_data":{"A":{"value":"a","href":"h"}`, `}}]`, 110_000, func(i int) string {
+				return fmt.Sprintf(`,"%s%6d":{"value":"v%d","href":"w%d","timestamp":%d}`, long[:500], i, i, i, i+1)
 			},
-		}, maxMB: 450},
+		}, maxMB: 500},
 		"posts of a labelled collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
 			`[{"x":1,"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{}`, `]}]}]`, 970_000, same(",{}"),
 		}, maxMB: 400},
