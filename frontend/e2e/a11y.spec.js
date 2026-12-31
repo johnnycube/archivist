@@ -24,6 +24,8 @@ test.describe('without a session', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('New password');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+    // Nobody chose it, so a language added later still reaches this browser.
+    expect(await page.evaluate(() => localStorage.getItem('archivist.locale'))).toBeNull();
     await context.close();
   });
 });

@@ -18,16 +18,17 @@ English stays the only language for now, but texts live in
 `frontend/messages/<locale>.json` and are compiled by Paraglide
 (`@inlang/paraglide-js`), which the Svelte CLI offers for this.
 
-- **Compiled, not looked up.** Each message is a function. A wrong name fails, unused
-  messages are dropped, no parser is shipped, and the output has no `eval`.
+- **Compiled, not looked up.** Each message is a function. Unused messages are
+  dropped, no parser is shipped, and the output has no `eval`.
 - **The plugin comes from `node_modules`.** Paraglide's examples load it from a CDN
   during the build. Here `settings.json` names the installed, pinned package.
 - **The language is not in the address.** Links and bookmarks mean the same for
   everyone. A choice kept in the browser wins, then the browser's language,
-  then English.
+  then English. `readLocale` replaces Paraglide's own lookup, which stores what
+  it finds on the first visit as if it had been chosen.
 - **Formats follow the region, not only the language.** `lib/i18n.js` uses the
-  browser's variant of the interface language. A reader for whom English is only
-  the fallback keeps the format of their browser.
+  browser's variant of the interface language. A reader whose first language is
+  another one keeps the format of their browser.
 - **A ratchet moves the old texts.** A lint rule refuses new text in the markup;
   what was there is frozen in `eslint-suppressions.json`.
 
