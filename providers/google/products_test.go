@@ -9,6 +9,7 @@ import (
 
 // enPerType is the exact per-type count of the en fixture (the whole Takeout).
 var enPerType = map[string]int{
+	"google.mail.message": 3,
 	// YouTube (unchanged)
 	"google.youtube.watch":         5, // video + the same video re-watched + ad + YouTube Music + removed video
 	"google.youtube.search":        2,

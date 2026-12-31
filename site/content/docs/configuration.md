@@ -86,7 +86,7 @@ COMPOSE_FILE=docker-compose.yml:deploy/compose.registry.yml:compose.local.yml
 | `MAX_IMPORT_EVENTS` | `25000000` | An import with more events is stopped there. |
 | `STAGING_MAX_AGE` | `24h` | Age at which the rest of a broken upload is deleted, checked at the start and every 6 hours. At least `1h`. |
 
-An archive may have at most 20 GiB after unpacking and no file above 4 GiB, whatever `MAX_UPLOAD_MB` says. These and
+An archive may have at most 20 GiB after unpacking, whatever `MAX_UPLOAD_MB` says. These and
 the other fixed limits are under [Import an export](/docs/import/#what-an-import-cannot-exceed).
 
 ## OpenID Connect

@@ -21,10 +21,13 @@
 //     (google.hangouts.message), see chat.go;
 //   - Google Photos sidecar JSON (google.photos.photo), see photos.go;
 //   - Calendar (google.calendar.event), see calendar.go, and Contacts
-//     (google.contacts.contact), see contacts.go.
+//     (google.contacts.contact), see contacts.go;
+//   - Gmail (google.mail.message), see mail.go. Attachments are listed, not
+//     extracted.
 //
-// Everything else — Gmail (mbox), Drive files, Fit, Pay, Tasks, … — is left to the importer's generic capture and surfaces
-// as google.unknown, one event per member, never dropped.
+// Everything else — Drive files, Fit, Pay, Tasks, … — is left to the importer's
+// generic capture and surfaces as google.unknown, one event per member, never
+// dropped.
 //
 // # Choose JSON in Takeout
 //
@@ -148,6 +151,8 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			// Calendar, Contacts
 			{Type: "google.calendar.event", Category: domain.CategoryOther, HasBody: true},
 			{Type: "google.contacts.contact", Category: domain.CategoryConnection, HasBody: true},
+			// Gmail
+			{Type: "google.mail.message", Category: domain.CategoryMessage, HasBody: true},
 			{Type: "google.unknown", Category: domain.CategoryOther},
 		},
 	}
@@ -184,7 +189,7 @@ var (
 )
 
 // Extractors maps each known member to a provider-local Kind. Unlisted files
-// (HTML history, Gmail, Drive, …) are captured generically by the importer.
+// (HTML history, Drive, …) are captured generically by the importer.
 // Order matters where matchers overlap: the first match wins.
 func (p *Provider) Extractors() []provider.Extractor {
 	return []provider.Extractor{
@@ -202,6 +207,7 @@ func (p *Provider) Extractors() []provider.Extractor {
 		photoMetaEx{},
 		calendarEx{},
 		contactsEx{},
+		mailEx{},
 		csvEx{kind: "comment", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", commentStems) }},
 		csvEx{kind: "subscription", match: func(m string) bool { return inYouTube(m) && stemHasPrefix(m, ".csv", subscriptionStem) }},
 		playlistEx{},
@@ -426,7 +432,9 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeSavedList(base, raw)
 	case "calendar_entry":
 		return normalizeCalendarEntry(base, raw)
-	case "calendar_unread", "contact_unread":
+	case "mail":
+		return normalizeMail(base, raw)
+	case "calendar_unread", "contact_unread", "mail_unread":
 		return one(unknown(base, raw, "", map[string]string{"content": string(raw.Payload)})), nil
 	case "contact":
 		return normalizeContact(base, raw)

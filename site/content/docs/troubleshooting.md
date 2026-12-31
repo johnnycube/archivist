@@ -147,11 +147,10 @@ export. Open it on your computer to check, and download it again.
 The importer found none of its files. Either the **Source** was wrong, or the export is in HTML. The page of the
 [service](/docs/sources/) names the format to choose. Delete the import before you upload the right file.
 
-### archive exceeds MaxMemberBytes=4294967296
+### archive exceeds MaxTotalBytes=21474836480
 
-A single file in the ZIP has more than 4 GiB, usually a video. This limit is fixed. Request the export without videos, or
-remove the file from the ZIP. `MaxTotalBytes` means the same for 20 GiB in total; request the export in smaller pieces,
-for example one Google product at a time.
+The files in the ZIP have more than 20 GiB together, usually because of videos. This limit is fixed. Request the export
+without videos or in smaller pieces, for example one Google product at a time.
 
 ### Stopped after … the import took longer than this server allows (IMPORT_TIMEOUT)
 

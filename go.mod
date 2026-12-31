@@ -16,7 +16,8 @@ ignore ./frontend/node_modules
 //   - descope/virtualwebauthn  an authenticator for the tests of it (webauthntest), test only
 //   - wneessen/go-mail  SMTP client for the password reset mail, internal/adapters/smtp
 //   - x/time/rate       request rate limiting
-//   - x/net/html        HTML tokenizer: the text of a Mastodon status, providers/mastodon
+//   - x/net/html        HTML tokenizer: the text of a Mastodon status and of a mail; html/charset for old mail, providers/{mastodon,google}
+//   - x/text            the character sets of old mail, providers/google
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
 //   - prometheus/client_golang  /metrics: HTTP, import and queue metrics, Go runtime, internal/adapters/metrics
@@ -44,6 +45,7 @@ require (
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 )
 
@@ -75,7 +77,6 @@ require (
 	github.com/zeebo/xxh3 v1.1.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )

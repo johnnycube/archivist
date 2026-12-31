@@ -481,7 +481,7 @@ func google(g *gen) {
 	}
 
 	// ---- unknown: the four shapes a Takeout produces ----
-	g.add(g.unknown(src, "Takeout/Mail/All mail Including Spam and Trash.mbox", "From 1712345678901234567@xxx Mon Sep 01 08:12:44 +0000 2026\nX-GM-THRID: 1712345678901234567\nX-Gmail-Labels: Inbox,Important\n", 4123456789))
+	g.add(g.unknown(src, "Takeout/Tasks/Tasks.json", `{"kind": "tasks#taskLists", "items": [{"kind": "tasks#tasks", "title": "My Tasks"`, 5120))
 	g.add(g.unknown(src, "Takeout/Drive/Talk outline.docx", "PK\x03\x04", 48213))
 	g.add(g.unknown(src, "Takeout/archive_browser.html", `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Google Takeout</title>`, 22190))
 	g.add(domain.Event{
@@ -514,11 +514,43 @@ func googleCalendar(g *gen, base func(typ string, cat domain.Category, at time.T
 		}
 		g.add(ev)
 	}
+	googleMail(g, base)
 	for _, p := range cast {
 		ev := base("google.contacts.contact", domain.CategoryConnection, time.Time{})
 		ev.ExternalID, ev.Title = "g.contact:"+short(p.Name), p.Name
 		ev.Body = g.pick([]string{"Prefers a call.", "Met at the choir.", "Back from holiday in August.", "Has the spare key."})
 		ev.Metadata["phones"], ev.Metadata["emails"] = []string{p.Phone}, []string{p.Handle + "@example.com"}
 		g.add(ev)
+	}
+}
+
+// googleMail adds conversations of a mail and its answer.
+func googleMail(g *gen, base func(typ string, cat domain.Category, at time.Time) domain.Event) {
+	const me = "Jane Doe <jane@example.com>"
+	for i := range 60 {
+		p := cast[i%len(cast)]
+		them := p.Name + " <" + p.Handle + "@example.com>"
+		m := []struct{ subject, body, answer, file string }{
+			{"Packing list", "Tent, stove, and the green bag. The map is attached.", "I bring the stove.", "map.pdf (application/pdf, 184320 bytes)"},
+			{"Invoice for the workshop", "Please find the invoice attached. It is due in two weeks.", "Paid, thank you.", "invoice.pdf (application/pdf, 48213 bytes)"},
+			{"Dinner on Friday?", "We cook at our place, seven o'clock. Bring something to drink.", "With pleasure!", ""},
+			{"Your parcel is on its way", "It arrives tomorrow between 10 and 12.", "", ""},
+		}[i%4]
+		at := g.since(2015)
+		thread := fmt.Sprintf("g.mail:seed-%d", i)
+		add := func(id, subject, body, from, to string, labels []string, at time.Time) {
+			ev := base("google.mail.message", domain.CategoryMessage, at)
+			ev.ExternalID, ev.ThreadExternalID, ev.Title, ev.Body = thread+id, thread, subject, body
+			ev.Actor, _, _ = strings.Cut(from, " <")
+			ev.Metadata["from"], ev.Metadata["to"], ev.Metadata["labels"] = []string{from}, []string{to}, labels
+			if m.file != "" && id == "" {
+				ev.Metadata["attachments"] = []string{m.file}
+			}
+			g.add(ev)
+		}
+		add("", m.subject, m.body, them, me, []string{"Inbox", "Important"}, at)
+		if m.answer != "" {
+			add("-re", "Re: "+m.subject, m.answer, me, them, []string{"Sent"}, at.Add(3*time.Hour))
+		}
 	}
 }
