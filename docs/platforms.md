@@ -16,7 +16,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 | `chatgpt` | `conversations.json` (+ `conversations-NNN.json` parts) | message (threaded; all branches with an `on_current_branch` flag; code/tool/multimodal content) |
 | `claude` | `conversations.json`, `projects.json` | message (threaded), project, project_doc |
 | `twitter` | `data/*.js` (`window.YTD…`; split parts `*-partN.js` read) | tweet (incl. deleted/community/circle, replies, RT-prefixed retweets, media), note_tweet, moment, dm, dm_event, like, follow, follower, block, mute, list, saved_search, account |
-| `instagram` | Meta JSON (choose JSON, not HTML) | post (feed, reels `via: reels`, IGTV, archived), thread_post (Threads), comment, story, message (DMs incl. reactions, shares, attachments, calls), like, save, follow (following, close friends), follower, follow_request, unfollow (unfollowed, blocked), search, login |
+| `instagram` | Meta JSON (choose JSON, not HTML) | post (feed, reels `via: reels`, IGTV, archived), thread_post (Threads), comment, story, message (DMs incl. reactions, shares, attachments, calls), like, save, collection (saved collections and their posts), follow (following, close friends), follower, follow_request, unfollow (unfollowed, blocked), search, login |
 | `facebook` | Meta JSON | post, comment, app_post, message (Messenger), reaction, friend, friend_request, follow, unfollow, group_join, event, app, search, photo, profile_update, login |
 | `google` | Google Takeout ZIP (multi-part OK). **JSON** for "My Activity" and for YouTube "History" is better; the HTML default is read too. Optional: the on-device Maps Timeline export (`Timeline.json`) can be added to the ZIP. | youtube.watch, youtube.search, youtube.comment, youtube.subscribe, youtube.playlist_item, youtube.like; search, visit, chrome.search, chrome.visit, chrome.bookmark, maps.activity, maps.saved, maps.review, play.activity, assistant.query, gemini.prompt, discover.view, ads.view, shopping.activity, books.activity, activity (any other product); location.visit, location.trip, location.point (Records.json is millions of events); keep.note; calendar.event, contacts.contact; mail.message (Gmail mbox; attachments listed, not extracted); chat.message, hangouts.message; photos.photo |
 | `whatsapp` | one "Export chat" ZIP per chat (`_chat.txt` / `WhatsApp Chat with ….txt` + media); any phone language/date format — d/m/y, m/d/y, y/m/d, 2- or 4-digit years, 12h/24h, with/without seconds, bracketed or dashed headers | message, system |
@@ -56,7 +56,10 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   `tweetdeck.js`, `ad-*.js`, `personalization.js` and the `*-headers.js` files
   stay `twitter.unknown`.
 - **Instagram**: personal information, ads/posts viewed, shopping, story polls and
-  quizzes, saved collections are still captured generically.
+  quizzes are still captured generically. Posts of a saved collection that are
+  gone have no link: two of one account with the same date and caption are one
+  event. A collection that is renamed between two exports is there twice, with
+  its posts.
 - **WhatsApp**: two-digit-year-first dates (yy-mm-dd) are read as dd-mm-yy;
   timestamps have no timezone and are stored as UTC; day/month order is decided
   per file and flagged in metadata when it had to be guessed.

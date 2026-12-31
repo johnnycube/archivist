@@ -114,6 +114,19 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"reactions to a message": {source: "instagram", member: "your_instagram_activity/messages/inbox/a_1/message_1.json", doc: repeated{
 			`{"participants":[],"messages":[{"sender_name":"a","timestamp_ms":1,"content":"x","reactions":[{}`, `]}]}`, 985_000, same(",{}"),
 		}, maxMB: 300},
+		"fields of a post in a collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{"string_map_data":{"A":{"value":"a","href":"h"}`, `}}]`, 110_000, func(i int) string {
+				return fmt.Sprintf(`,"%s%6d":{"value":"v%d","href":"w%d","timestamp":%d}`, long[:500], i, i, i, i+1)
+			},
+		}, maxMB: 500},
+		"a collection without a clear name": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"title":"C","string_map_data":{"":{}`, `}}]`, 4, func(i int) string {
+				return fmt.Sprintf(`,"%d":{"value":"%s"}`, i, strings.Repeat("\x7f", 15<<20))
+			},
+		}, maxMB: 500},
+		"posts of a labelled collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"x":1,"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{}`, `]}]}]`, 970_000, same(",{}"),
+		}, maxMB: 400},
 		"small messages of Claude": {source: "claude", member: "conversations.json", doc: repeated{
 			`[{"chat_messages":[{"text":"x"}`, `]}]`, 990_000, same(",{" + strings.Repeat(" ", 60) + "}"),
 		}, maxMB: 450},

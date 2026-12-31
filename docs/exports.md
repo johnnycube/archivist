@@ -190,7 +190,7 @@ Meta e-mails you and shows the export under "Current activity / Available downlo
 - Source: Instagram (`instagram`).
 - Select ALL parts of a split export in one upload — messages and media are spread across them.
 
-**What you get:** `instagram.post`, `instagram.thread_post`, `instagram.comment`, `instagram.story`, `instagram.message`, `instagram.like`, `instagram.save`, `instagram.follow`, `instagram.follower`, `instagram.follow_request`, `instagram.unfollow`, `instagram.search`, `instagram.login` — everything else as `instagram.unknown`.
+**What you get:** `instagram.post`, `instagram.thread_post`, `instagram.comment`, `instagram.story`, `instagram.message`, `instagram.like`, `instagram.save`, `instagram.collection`, `instagram.follow`, `instagram.follower`, `instagram.follow_request`, `instagram.unfollow`, `instagram.search`, `instagram.login` — everything else as `instagram.unknown`.
 
 <a id="facebook"></a>
 

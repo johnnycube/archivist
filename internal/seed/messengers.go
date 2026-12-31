@@ -124,7 +124,7 @@ func telegram(g *gen) {
 				Metadata: map[string]any{"chat": chat, "chat_type": typ},
 			}
 		}
-		start := g.since(2019)
+		start := g.sinceBefore(2019, 31)
 		msgID := 1
 		if typ == "private_group" {
 			names := []string{}

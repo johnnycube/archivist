@@ -37,6 +37,7 @@ spread over the parts.
 | direct messages, with reactions, shared posts, attachments and calls | `instagram.message` |
 | likes of posts, comments, stories and threads | `instagram.like` |
 | saved posts | `instagram.save` |
+| saved collections, and the posts in them | `instagram.collection` |
 | accounts you follow, close friends | `instagram.follow` |
 | followers, follow requests | `instagram.follower`, `instagram.follow_request` |
 | unfollowed and blocked accounts | `instagram.unfollow` |
@@ -45,7 +46,7 @@ spread over the parts.
 
 ## What stays unread
 
-Your personal information, the ads and posts you have seen, shopping, polls and quizzes in stories, and the names of your
-saved collections become `instagram.unknown`.
+Your personal information, the ads and posts you have seen, shopping, and polls and quizzes in stories
+become `instagram.unknown`.
 
 Instagram writes accented letters and emoji in a broken encoding. Archivist repairs them, so "cafÃ©" reads "café".

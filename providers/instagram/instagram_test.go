@@ -33,6 +33,7 @@ func TestImportInstagram(t *testing.T) {
 		"instagram.message":        4, // inbox thread (text, photo, share) + one message request
 		"instagram.like":           5, // post (string_list_data) + post (label_values) + comment + story + thread
 		"instagram.save":           1,
+		"instagram.collection":     5, // two collections, one post in both and one that is gone
 		"instagram.follow":         2, // following.json + close_friends.json
 		"instagram.follower":       3, // followers_1.json (array) + followers_2.json (relationships_followers)
 		"instagram.follow_request": 1,
@@ -49,8 +50,8 @@ func TestImportInstagram(t *testing.T) {
 			t.Errorf("PerType[%q] = %d, want %d", typ, cov.PerType[typ], n)
 		}
 	}
-	if cov.Events != 33 || cov.Duplicates != 0 {
-		t.Errorf("Events = %d, Duplicates = %d, want 33 and 0", cov.Events, cov.Duplicates)
+	if cov.Events != 38 || cov.Duplicates != 0 {
+		t.Errorf("Events = %d, Duplicates = %d, want 38 and 0", cov.Events, cov.Duplicates)
 	}
 
 	declared := map[string]bool{}
