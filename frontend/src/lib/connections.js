@@ -1,6 +1,9 @@
 // The timeline's connection filter. A connection is an account at a source
 // that imports went into (GET /api/connections: [{id, source, label, events}]).
 
+import { formatNumber } from './i18n.js';
+import { m } from '#lib/paraglide/messages.js';
+
 // connectionChoices(connections) are the connections worth offering as a
 // filter: those of sources that have more than one. With one connection per
 // source the source filter already says the same. A connection that is
@@ -22,7 +25,7 @@ export function connectionChoices(connections, selected = new Set()) {
 // connectionName(c) is how a connection is shown: its label; the one made
 // without a label is "default", as the import form calls it.
 export function connectionName(c) {
-  if (c && c.unknown) return 'unknown connection';
+  if (c && c.unknown) return m.connection_unknown();
   const label = c && typeof c.label === 'string' ? c.label.trim() : '';
   return label || 'default';
 }
@@ -48,11 +51,11 @@ const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // made; the server decides.
 export function labelProblem(label, connection, connections) {
   const want = String(label ?? '').trim();
-  if (!want) return 'A label cannot be empty.';
+  if (!want) return m.label_empty();
   const bytes = new TextEncoder().encode(want).length;
   if (bytes > MAX_LABEL_BYTES)
-    return `The label is too long: ${bytes} of ${MAX_LABEL_BYTES} bytes.`;
-  if (CONTROL.test(want)) return 'A label cannot contain control or invisible characters.';
+    return m.label_too_long({ bytes: formatNumber(bytes), max: formatNumber(MAX_LABEL_BYTES) });
+  if (CONTROL.test(want)) return m.label_control();
   const list = Array.isArray(connections) ? connections : [];
   const taken = list.some(
     (c) =>
@@ -62,7 +65,7 @@ export function labelProblem(label, connection, connections) {
       c.source === connection.source &&
       c.label === want
   );
-  return taken ? 'Another connection of this source has that label.' : '';
+  return taken ? m.label_taken() : '';
 }
 
 // labelChanged(label, connection) says whether saving would change anything.
@@ -72,6 +75,6 @@ export function labelChanged(label, connection) {
 
 // renameError(err) is what a refused rename says to the person.
 export function renameError(err) {
-  if (err && err.code === 'label_taken') return 'Another connection of this source has that label.';
-  return (err && err.message) || 'The connection could not be renamed.';
+  if (err && err.code === 'label_taken') return m.label_taken();
+  return (err && err.message) || m.rename_failed();
 }

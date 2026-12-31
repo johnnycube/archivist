@@ -1,11 +1,18 @@
 <script>
-  // Renders guide text: `backtick` spans become <code>, everything else stays
-  // plain text (no {@html} — nothing here is ever parsed as markup).
+  // Renders a sentence with parts set apart (lib/richtext.js). Everything stays
+  // plain text: no {@html}, nothing here is ever parsed as markup.
+  import { richParts } from '#lib/richtext.js';
+
   export let text = '';
-  $: parts = text.split('`').map((t, i) => ({ t, code: i % 2 === 1 }));
+  // Where the link in the sentence leads, if it has one.
+  export let href = '';
 </script>
 
-{#each parts as p}{#if p.code}<code>{p.t}</code>{:else}{p.t}{/if}{/each}
+{#each richParts(text) as p}{#if p.kind === 'code'}<code>
+      {p.text}
+    </code>{:else if p.kind === 'strong'}<strong>{p.text}</strong>{:else if p.kind === 'em'}<em>
+      {p.text}
+    </em>{:else if p.kind === 'link'}<a {href}>{p.text}</a>{:else}{p.text}{/if}{/each}
 
 <style>
   code {

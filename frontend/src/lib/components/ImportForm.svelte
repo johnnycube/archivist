@@ -1,7 +1,9 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { api } from '#lib/api.js';
+  import RichText from '#lib/components/RichText.svelte';
   import { exportGuide } from '#lib/exportGuides.js';
 
   const dispatch = createEventDispatcher();
@@ -26,21 +28,29 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  function doneMessage(j) {
+    const c = j.coverage || {};
+    if (j.saved > 0 && !c.new) {
+      return m.import_all_known({ count: j.saved, shown: formatNumber(j.saved) });
+    }
+    return `${m.import_done({ count: j.saved, shown: formatNumber(j.saved) })} · ${m.import_new({ count: c.new || 0, shown: formatNumber(c.new || 0) })}, ${m.import_known({ count: c.reimported || 0, shown: formatNumber(c.reimported || 0) })}`;
+  }
+
   async function doImport() {
     impErr = '';
     impMsg = '';
     if (!files.length) {
-      impErr = 'Choose a .zip first';
+      impErr = m.import_no_file();
       return;
     }
     busy = true;
     try {
-      impMsg = 'Uploading…';
+      impMsg = m.import_uploading();
       pct = 0;
       // Returns as soon as the upload is staged (job queued).
       const job = await api.importZips(impSource, impLabel, files, (done, total) => {
         pct = total ? (done / total) * 100 : null;
-        impMsg = `Uploading… ${Math.floor(pct)}%`;
+        impMsg = m.import_uploading_percent({ percent: Math.floor(pct) });
       });
       dispatch('queued');
       let j = job;
@@ -48,24 +58,19 @@
       while (j.status === 'queued' || j.status === 'running') {
         if (j.status === 'running' && j.bytes_total) {
           pct = (j.bytes_done / j.bytes_total) * 100;
-          impMsg = `Importing… ${Math.floor(pct)}% · ${formatNumber(j.saved)} events`;
+          impMsg = `${m.import_running_percent({ percent: Math.floor(pct) })} · ${m.count_events({ count: j.saved, shown: formatNumber(j.saved) })}`;
         } else {
           pct = null;
-          impMsg = j.status === 'running' ? 'Importing…' : 'Queued…';
+          impMsg = j.status === 'running' ? m.import_running() : m.import_queued();
         }
         await sleep(600);
         j = await api.importStatus(job.id);
       }
       if (j.status === 'done') {
-        const c = j.coverage || {};
-        if (j.saved > 0 && !c.new) {
-          impMsg = `Already archived — all ${j.saved} events matched an earlier import and were refreshed.`;
-        } else {
-          impMsg = `Imported ${j.saved} events · ${c.new || 0} new, ${c.reimported || 0} already archived`;
-        }
+        impMsg = doneMessage(j);
         dispatch('imported');
       } else {
-        impErr = j.error || 'import failed';
+        impErr = j.error || m.import_failed();
         dispatch('imported');
       }
     } catch (e) {
@@ -78,33 +83,32 @@
 </script>
 
 <div class="card">
-  <h2>Import an export</h2>
-  <label for="imp-source">Source</label>
+  <h2>{m.import_title()}</h2>
+  <label for="imp-source">{m.import_source()}</label>
   <select id="imp-source" bind:value={impSource}>
     {#each sources as s}<option value={s.id}>
-        {s.display_name} ({s.id}){s.maturity === 'verified' ? '' : ' — experimental'}
+        {s.maturity === 'verified'
+          ? `${s.display_name} (${s.id})`
+          : m.import_source_experimental({ name: s.display_name, id: s.id })}
       </option>{/each}
   </select>
   {#if current && current.maturity !== 'verified'}
     <div class="hint muted experimental">
-      Experimental: this importer was written from the documented export format and tested with
-      synthetic exports only. Whatever it does not recognise is still kept (as
-      <code>{current.id}.unknown</code>), and the archive is preserved, so a later fix reaches your
-      data by reprocessing. Please
-      <a href="https://github.com/johnnycube/archivist/issues/new?template=export.yml">
-        report what it gets wrong
-      </a>.
+      <RichText
+        text={m.import_experimental({ type: current.id + '.unknown' })}
+        href="https://github.com/johnnycube/archivist/issues/new?template=export.yml"
+      />
     </div>
   {/if}
   {#if guide}
     <div class="hint muted">
       {guide.hint}
-      <a href="/help/exports#{guide.id}">How to request this export →</a>
+      <a href="/help/exports#{guide.id}">{m.import_how_to_request()}</a>
     </div>
   {/if}
-  <label for="imp-label">Connection label</label>
+  <label for="imp-label">{m.import_label()}</label>
   <input id="imp-label" bind:value={impLabel} />
-  <label for="imp-file">Archive (.zip) — select all parts of a split export</label>
+  <label for="imp-file">{m.import_file()}</label>
   <input
     id="imp-file"
     type="file"
@@ -113,10 +117,10 @@
     on:change={(e) => (files = [...e.target.files])}
   />
   {#if files.length > 1}<div class="muted parts">
-      {files.length} parts, imported as one archive
+      {m.import_parts_chosen({ count: files.length, shown: formatNumber(files.length) })}
     </div>{/if}
   <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={doImport}>
-    Import
+    {m.action_import()}
   </button>
   {#if busy}
     <div class="bar" class:indeterminate={pct === null}>
@@ -146,7 +150,7 @@
     margin-top: 5px;
     line-height: 1.4;
   }
-  .hint a {
+  .hint :global(a) {
     white-space: nowrap;
   }
   .parts {

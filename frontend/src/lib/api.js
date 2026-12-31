@@ -1,4 +1,5 @@
 // Thin API client. Same-origin in production (served by Go); proxied in dev.
+import { m } from '#lib/paraglide/messages.js';
 async function req(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts });
   const data = await r.json().catch(() => ({}));
@@ -142,7 +143,7 @@ export const api = {
       xhr.upload.onprogress = (e) => {
         if (onProgress && e.lengthComputable) onProgress(e.loaded, e.total);
       };
-      xhr.onerror = () => reject(new Error('upload failed — connection lost'));
+      xhr.onerror = () => reject(new Error(m.upload_failed()));
       xhr.onload = () => {
         let data = {};
         try {

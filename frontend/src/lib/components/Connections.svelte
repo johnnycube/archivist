@@ -1,4 +1,5 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatNumber } from '#lib/i18n.js';
   // The user's connections (the accounts at the sources that imports went
   // into), each with a way to give it another label.
@@ -59,9 +60,9 @@
 </script>
 
 <div class="card">
-  <h2>Connections</h2>
+  <h2>{m.connections_title()}</h2>
   {#if !connections.length}
-    <div class="muted">An import creates the connection its label names.</div>
+    <div class="muted">{m.connections_none()}</div>
   {:else}
     <ul>
       {#each connections as c (c.id)}
@@ -72,7 +73,9 @@
               on:keydown={(e) => e.key === 'Escape' && !e.isComposing && !saving && stop(c.id)}
             >
               <label for="conn-label-{c.id}">
-                New label of {platform(c.source).label} / {c.label}
+                {m.connections_new_label({
+                  connection: `${platform(c.source).label} / ${c.label}`
+                })}
               </label>
               <div class="row">
                 <input
@@ -83,8 +86,10 @@
                   aria-describedby={problem || err ? 'conn-problem-' + c.id : undefined}
                   on:input={() => (err = '')}
                 />
-                <button type="submit" disabled={saving || !!problem}>Save</button>
-                <button type="button" disabled={saving} on:click={() => stop(c.id)}>Cancel</button>
+                <button type="submit" disabled={saving || !!problem}>{m.action_save()}</button>
+                <button type="button" disabled={saving} on:click={() => stop(c.id)}>
+                  {m.action_cancel()}
+                </button>
               </div>
               {#if problem || err}
                 <div class="err" id="conn-problem-{c.id}" role="alert">{problem || err}</div>
@@ -95,23 +100,26 @@
               <span class="src">{platform(c.source).label}</span>
               <span class="label">{c.label}</span>
             </span>
-            <span class="muted n">{formatNumber(c.events)} events</span>
+            <span class="muted n">
+              {m.count_events({ count: c.events, shown: formatNumber(c.events) })}
+            </span>
             <button
               id="conn-rename-{c.id}"
               type="button"
-              aria-label="Rename {platform(c.source).label} / {c.label}"
+              aria-label={m.connections_rename({
+                connection: `${platform(c.source).label} / ${c.label}`
+              })}
               disabled={saving}
               on:click={() => edit(c)}
             >
-              Rename
+              {m.action_rename()}
             </button>
           {/if}
         </li>
       {/each}
     </ul>
     <p class="muted hint">
-      A rename keeps the events and takes the connection's imports along. An import under a label no
-      connection of the source has starts a new connection.
+      {m.connections_note()}
     </p>
   {/if}
 </div>

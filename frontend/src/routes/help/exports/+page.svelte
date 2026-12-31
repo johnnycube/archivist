@@ -1,4 +1,5 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   // Public page: readable without a session (it only asks /api/auth/me to decide
   // between the app header and a plain "Log in" bar).
   import { onMount, tick } from 'svelte';
@@ -35,7 +36,7 @@
   const setAll = (v) => (open = Object.fromEntries(EXPORT_GUIDES.map((g) => [g.id, v])));
 </script>
 
-<svelte:head><title>How to get your data — Archivist</title></svelte:head>
+<svelte:head><title>{m.footer_how_to()} — Archivist</title></svelte:head>
 <svelte:window on:hashchange={showHash} />
 
 {#if user}
@@ -46,48 +47,41 @@
       <img src="/favicon.svg" alt="" width="22" height="22" />Archivist
     </a>
     <span style="flex:1"></span>
-    <a href="/">Log in</a>
+    <a href="/">{m.action_log_in()}</a>
   </header>
 {/if}
 
 <main>
-  <h1>How to get your data</h1>
+  <h1>{m.footer_how_to()}</h1>
   <p class="lead muted">
-    Every service below must hand you a copy of your data on request. Ask for it as described,
-    <strong>pick the options in the yellow boxes</strong> — a wrong format usually means waiting
-    days for a second export — then upload the ZIP on the <a href="/import">Import</a> page.
+    <RichText text={m.help_lead()} href="/import" />
   </p>
 
   <div class="card general">
-    <div class="kicker">Uploading, for every service</div>
+    <div class="kicker">{m.help_uploading()}</div>
     <ul>
       <li>
-        Upload the ZIP <strong>unchanged</strong> — do not unpack or re-pack it (Telegram is the exception:
-        you zip its folder yourself).
+        <RichText text={m.help_unchanged()} />
       </li>
       <li>
-        <strong>Split exports</strong> (Google Takeout, Facebook, Instagram, Snapchat, X): select
-        <em>all</em> parts in the one file dialog; they are imported as one archive.
+        <RichText text={m.help_parts()} />
       </li>
       <li>
-        One upload may be at most <strong>{UPLOAD_CAP}</strong> by default, all parts together (the
-        server operator can raise <code>MAX_UPLOAD_MB</code>).
+        <RichText text={m.help_cap({ size: UPLOAD_CAP })} />
       </li>
       <li>
-        Whatever Archivist does not recognise is kept as <code>&lt;source&gt;.unknown</code>;
-        re-importing never duplicates events.
+        <RichText text={m.help_unknown({ type: '<source>.unknown' })} />
       </li>
     </ul>
   </div>
 
   <div class="tools">
     <span class="muted small">
-      Steps checked against the vendors' help pages as of {GUIDES_VERIFIED}. Menus change — when in
-      doubt, follow the linked official article.
+      {m.help_verified({ month: GUIDES_VERIFIED })}
     </span>
     <span style="flex:1"></span>
-    <button class="small" on:click={() => setAll(true)}>Expand all</button>
-    <button class="small" on:click={() => setAll(false)}>Collapse all</button>
+    <button class="small" on:click={() => setAll(true)}>{m.action_expand_all()}</button>
+    <button class="small" on:click={() => setAll(false)}>{m.action_collapse_all()}</button>
   </div>
 
   {#each EXPORT_GUIDES as g (g.id)}
@@ -104,15 +98,15 @@
         <div class="links">
           {#if g.requestUrl}
             <a class="ext primary" href={g.requestUrl} target="_blank" rel="noopener noreferrer">
-              Open the request page ↗
+              {m.help_open_request()}
             </a>
           {/if}
           <a class="ext" href={g.helpUrl} target="_blank" rel="noopener noreferrer">
-            Official help article ↗
+            {m.help_official()}
           </a>
         </div>
 
-        <h2>Where to request it</h2>
+        <h2>{m.help_where()}</h2>
         <p class="where"><RichText text={g.where} /></p>
         {#each g.steps as block}
           {#if block.title}<h3>{block.title}</h3>{/if}
@@ -122,21 +116,21 @@
         {/each}
 
         <div class="callout" role="note">
-          <div class="kicker warn">Choose these options</div>
+          <div class="kicker warn">{m.help_options()}</div>
           <ul>
             {#each g.choose as c}<li><RichText text={c} /></li>{/each}
           </ul>
         </div>
 
-        <h2>How long it takes, how it arrives</h2>
+        <h2>{m.help_delivery()}</h2>
         <p><RichText text={g.delivery} /></p>
 
-        <h2>Upload to Archivist</h2>
+        <h2>{m.help_upload()}</h2>
         <ul>
           {#each g.upload as u}<li><RichText text={u} /></li>{/each}
         </ul>
 
-        <h2>What you get</h2>
+        <h2>{m.help_result()}</h2>
         <p class="types">
           {#each g.events as e}<span class="type chip">{g.id}.{e}</span>{' '}{/each}
         </p>
@@ -177,7 +171,7 @@
     margin: 0 0 16px;
     max-width: 70ch;
   }
-  .lead strong {
+  .lead :global(strong) {
     color: var(--warn);
     font-weight: 600;
   }
@@ -188,16 +182,6 @@
   .general li,
   .body li {
     margin: 4px 0;
-  }
-  code {
-    font:
-      12px/1.4 ui-monospace,
-      Menlo,
-      monospace;
-    background: var(--chip);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 0 4px;
   }
   .tools {
     display: flex;

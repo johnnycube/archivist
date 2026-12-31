@@ -28,6 +28,7 @@ export default mergeConfig(
           'src/lib/threads.js',
           'src/lib/tags.js',
           'src/lib/i18n.js',
+          'src/lib/richtext.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],
