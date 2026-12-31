@@ -124,6 +124,10 @@ func TestLocalTime(t *testing.T) {
 		"Mar 2, 2024, 25:04:05 UTC":          "",
 		"The film of Mar 2, 2024, 2:04:05":   "",
 		"Mar 2, 2024":                        "",
+		"2 Mar 2024, 17:04:05 GMT +3":        want,
+		"2 Mar 2024, 10:04:05 PTG MYT":       "",
+		"02/03/2024، 4:04:05 م غرينتش+2":     "",
+		"2 Mar 2024, 3:04:05 m.d., GMT+1":    "",
 		"99999999999999999999/1/1, 01:01:01": "",
 	} {
 		got := ""
@@ -210,6 +214,8 @@ func TestTimeOfAQuestion(t *testing.T) {
 		"other minus":       {"Prompted why<br>2024-01-02 15:04:05<br>9 mars 2024, 09:04:05 UTC−5" + answer, "2024-03-09T14:04:05Z", "", "why\n2024-01-02 15:04:05"},
 		"Chinese":           {"Prompted hi<br>2024年1月2日 下午3:04:05 CST" + answer, "", "2024年1月2日 下午3:04:05 CST", "hi"},
 		"unknown zone":      {"Prompted hi<br>2 sty 2024, 15:04:05 XYZT" + answer, "", "2 sty 2024, 15:04:05 XYZT", "hi"},
+		"Korean hours":      {"Prompted hi<br>2024. 1. 2. 오후 3시 4분 5초 GMT+9" + answer, "", "2024. 1. 2. 오후 3시 4분 5초 GMT+9", "hi"},
+		"code":              {"Prompted run<pre>a := 1\nb := 2</pre>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "run\na := 1\nb := 2"},
 		"at the limit":      {full + "<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -226,6 +232,40 @@ func TestTimeOfAQuestion(t *testing.T) {
 				t.Errorf("at %q, time %q, body %.80q, %v", at, kept, ev.Body, ev.Metadata["description"])
 			}
 		})
+	}
+}
+
+// Entries whose time cannot be read stay apart from each other.
+func TestUnreadTimesTellEntriesApart(t *testing.T) {
+	for _, form := range []string{
+		"2024. 1. 2. 오후 %d시 4분 5초 GMT+9", "%d:04:05 GMT+7 2 thg 1, 2024", "2 ม.ค. 2567 %d นาฬิกา 04 นาที 05 วินาที GMT+7",
+		"۱۲ دی ۱۴۰۲، ۱۵:۰۴:۰%d (GMT+۱)", "2 Jan 2024, %d:04:05 PTG MYT", "2. sty 2024, %d:04:05 CET",
+	} {
+		var page strings.Builder
+		for hour := 1; hour <= 5; hour++ {
+			page.WriteString(htmlCell("YouTube", `Watched <a href="https://www.youtube.com/watch?v=abc">a</a><br><a href="https://www.youtube.com/channel/x">b</a><br>`+fmt.Sprintf(form, hour), ""))
+		}
+		ids := map[string]bool{}
+		for _, ev := range readActivity(t, activityHTMLEx{}, "Takeout/YouTube and YouTube Music/history/watch-history.html", strings.NewReader(page.String())) {
+			if at, _ := ev.Metadata["time"].(string); at == "" || !ev.OccurredAt.IsZero() || ev.Metadata["channel"] != "b" {
+				t.Errorf("%s: %+v", form, ev)
+			}
+			ids[ev.ExternalID] = true
+		}
+		if len(ids) != 5 {
+			t.Errorf("%s: %d entries", form, len(ids))
+		}
+	}
+}
+
+// Wherever the text of a record ends, a time that was cut is not taken for one.
+func TestTimeAtTheLimit(t *testing.T) {
+	for left := range 60 {
+		page := htmlCell("Gemini Apps", "Prompted "+strings.Repeat("x", maxCellBytes-len("Gemini Apps")-len("Prompted ")-left)+"<br>Mar 9, 2024, 3:04:05\u202fPM CET<br>answer", "")
+		evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Gemini Apps/MyActivity.html", strings.NewReader(page))
+		if len(evs) != 1 || evs[0].OccurredAt.Format(time.RFC3339) != "2024-03-09T14:04:05Z" || strings.Contains(evs[0].Body, "\n") {
+			t.Errorf("%d bytes before the end: %v, …%s", left, evs[0].OccurredAt, evs[0].Body[len(evs[0].Body)-min(40, len(evs[0].Body)):])
+		}
 	}
 }
 

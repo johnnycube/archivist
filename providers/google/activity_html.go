@@ -60,7 +60,7 @@ func (activityHTMLEx) Extract(member string, r io.Reader, emit func(provider.Raw
 		if err := p.token(tt, z); err != nil {
 			return err
 		}
-		if large && !p.raw && (tt == html.StartTagToken || tt == html.EndTagToken) {
+		if large && !p.raw && (tt == html.StartTagToken || tt == html.SelfClosingTagToken || tt == html.EndTagToken) {
 			// The tokenizer keeps room for as many attributes as the largest tag
 			// had, and clears it for each tag that follows.
 			src.unread(z.Buffered())
@@ -135,6 +135,7 @@ type activityPage struct {
 	part   *[]cellLine // where text goes; nil outside of what is read
 	raw    bool        // in an element whose end only the tokenizer knows
 	code   bool        // in one whose text is none
+	pre    bool        // in one where a line break is one
 }
 
 // activityCell is a record: the lines of its three parts.
@@ -208,6 +209,7 @@ func (p *activityPage) open(z *html.Tokenizer) (tag string, err error) {
 			p.line().bold = true
 		}
 	default:
+		p.pre = p.pre || tag == "pre"
 		p.breakAt(tag)
 	}
 	return tag, nil
@@ -241,6 +243,7 @@ func (p *activityPage) div(class []string) error {
 }
 
 func (p *activityPage) shut(tag string) {
+	p.pre = p.pre && tag != "pre"
 	if tag == "b" && p.inCaption() {
 		p.newLine()
 		return
@@ -306,6 +309,19 @@ func (c *activityCell) lateTime() {
 }
 
 func (p *activityPage) text(b []byte) {
+	for p.pre && p.part != nil {
+		line, rest, more := bytes.Cut(b, []byte("\n"))
+		if !more {
+			break
+		}
+		p.words(line)
+		p.newLine()
+		b = rest
+	}
+	p.words(b)
+}
+
+func (p *activityPage) words(b []byte) {
 	l := p.line()
 	switch {
 	case l == nil:
@@ -325,8 +341,8 @@ func (p *activityPage) text(b []byte) {
 // keep is s, or as much of it as the cell has room for.
 func (p *activityPage) keep(s string) string {
 	if room := maxCellBytes - p.cell.size; len(s) > room {
-		p.cell.cut = true
-		s = strings.ToValidUTF8(s[:room], "")
+		p.cell.cut, p.cell.size = true, maxCellBytes
+		return strings.ToValidUTF8(s[:room], "")
 	}
 	p.cell.size += len(s)
 	return s
@@ -346,6 +362,9 @@ func (p *activityPage) finish() error {
 	}
 	a.Header = clip(strings.Join(header, " "), 1000)
 	c.lateTime() // of a page that ends here
+	if last := len(c.content) - 1; c.late != "" && last > 0 && strings.HasPrefix(c.late, c.content[last].String()) {
+		c.content = c.content[:last] // the beginning of the same
+	}
 	if c.late != "" {
 		c.content = append(c.content, cellLine{words: []byte(c.late)})
 	}
@@ -414,10 +433,10 @@ func timeLine(lines []cellLine, answers bool) int {
 		return at
 	}
 	// In a form that is not known.
-	if last := len(lines) - 1; !answers && timeLikeRe.MatchString(clip(lines[last].String(), maxLineBytes)) {
+	if last := len(lines) - 1; !answers && lines[last].link == "" && looksLikeTime(lines[last].String()) {
 		return last
 	}
-	if i := slices.IndexFunc(lines[1:], func(l cellLine) bool { _, ok := unreadTime(l.String()); return ok }); answers && i >= 0 {
+	if i := slices.IndexFunc(lines[1:], func(l cellLine) bool { return looksLikeTime(l.String()) }); answers && i >= 0 {
 		return i + 1
 	}
 	return at
@@ -484,15 +503,14 @@ func (a *activity) section(kind string, lines []cellLine) {
 // ---- the time, as the languages write it ----
 
 var (
-	// What looks like a time: a year and a clock.
-	timeLikeRe   = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
 	zoneRe       = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+−-]\d[\d:]*)$`)
 	unreadTimeRe = regexp.MustCompile(`^(.{0,60}?)\d{1,2}[:.]\d{2}[:.]\d{2}(?: ?[AaPp]\.? ?[Mm]\.?)?(?: (\S{1,12}))?$`)
 	yearRe       = regexp.MustCompile(`\d{4}`)
 	hoursRe      = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
 	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
-	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
+	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S{1,12}))?$`)
+	spacedRe    = regexp.MustCompile(`((?:GMT|UTC)) ([+−-]\d)`) // GMT +3
 	offsetRe    = regexp.MustCompile(`^(?:GMT|UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$`)
 )
 
@@ -558,6 +576,18 @@ func unreadTime(s string) (zone string, ok bool) {
 	return m[2], true
 }
 
+// looksLikeTime tells whether a short line has as many digits as a date and a
+// clock, in whatever way they are written.
+func looksLikeTime(s string) bool {
+	digits := 0
+	for _, r := range clip(s, maxLineBytes+1) {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits >= 7 && len(s) <= maxLineBytes && len(strings.Fields(s)) <= 10
+}
+
 const minTimeBytes = len("1/1/2024 1:01:01")
 
 // logLevels stand after the time in the lines of a log, and look like a zone.
@@ -575,8 +605,8 @@ func localTime(s string) (t time.Time, zoneNote string, ok bool) {
 		}
 		return r
 	}, s)
-	m := localTimeRe.FindStringSubmatch(hoursRe.ReplaceAllString(s, "$1:$2:$3"))
-	if m == nil {
+	m := localTimeRe.FindStringSubmatch(spacedRe.ReplaceAllString(hoursRe.ReplaceAllString(s, "$1:$2:$3"), "$1$2"))
+	if m == nil || m[6] != "" && !zoneRe.MatchString(m[6]) { // a word after the clock can say that it is the afternoon
 		return t, "", false
 	}
 	year, month, day, ok := localDate(m[1])

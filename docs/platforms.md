@@ -71,13 +71,14 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   public descriptions, not from a real export: its times are in whole seconds
   with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning), and
   its ids are not those of the JSON flavour. Blank lines and indentation of a
-  question to Gemini are lost, and a question with a line that is a whole time
+  question to Gemini and its answer are lost, and a question with a line that is a whole time
   with a zone gets that one. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
-  exported (different timestamp precision). Gemini responses are not in Takeout.
+  exported (different timestamp precision). Responses of
+  Gemini are only in the HTML of My Activity, not in the JSON.
 - **Bluesky**: the file names accounts by their DID and has no pictures,
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
   messages only) is not read. Thread and post gates, starter packs, links of the
