@@ -9,6 +9,7 @@
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import TwoFactor from '#lib/components/TwoFactor.svelte';
+  import RichText from '#lib/components/RichText.svelte';
   import Passkeys from '#lib/components/Passkeys.svelte';
 
   let user = null;
@@ -51,8 +52,6 @@
   let delPw = '';
   let delConfirm = '';
   let delErr = '';
-  // The phrase is set in bold, wherever a language puts it in the sentence.
-  const deleteLabel = m.account_delete_type({ phrase: '\n' }).split('\n');
   let delBusy = false;
 
   onMount(async () => {
@@ -429,7 +428,7 @@
         <input id="del-pw" type="password" bind:value={delPw} autocomplete="current-password" />
       {/if}
       <label for="del-confirm">
-        {deleteLabel[0]}<strong>{m.account_delete_phrase()}</strong>{deleteLabel[1]}
+        <RichText text={m.account_delete_type({ phrase: m.account_delete_phrase() })} />
       </label>
       <input id="del-confirm" bind:value={delConfirm} placeholder={m.account_delete_phrase()} />
       <button

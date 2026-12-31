@@ -7,11 +7,6 @@
       "count": 2
     }
   },
-  "src/lib/components/Connections.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 9
-    }
-  },
   "src/lib/components/EventCard.svelte": {
     "archivist/no-hardcoded-text": {
       "count": 5
@@ -26,9 +21,6 @@
     }
   },
   "src/lib/components/ImportForm.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 11
-    },
     "svelte/require-each-key": {
       "count": 1
     }
@@ -84,9 +76,6 @@
     }
   },
   "src/routes/help/exports/+page.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 33
-    },
     "svelte/no-useless-mustaches": {
       "count": 1
     },
@@ -95,9 +84,6 @@
     }
   },
   "src/routes/import/+page.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 28
-    },
     "svelte/require-each-key": {
       "count": 1
     }

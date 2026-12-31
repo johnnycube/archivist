@@ -5,19 +5,26 @@
   "account_delete_note": "Deletes your account and your entire archive — every imported event, media file, and import record. There is no undo.",
   "account_delete_phrase": "delete my archive",
   "account_delete_title": "Delete account",
-  "account_delete_type": "Type {phrase} to confirm",
+  "account_delete_type": "Type **{phrase}** to confirm",
   "account_signed_in_as": "Signed in as",
   "action_back": "Back",
   "action_back_to_login": "Back to the login",
   "action_cancel": "Cancel",
+  "action_collapse_all": "Collapse all",
+  "action_copied": "Copied",
   "action_create_account": "Create account",
+  "action_delete": "Delete",
   "action_download_file": "Download as a file",
+  "action_expand_all": "Expand all",
   "action_link": "Link",
   "action_log_in": "Log in",
   "action_log_out": "Log out",
   "action_opening": "Opening…",
   "action_remove": "Remove",
   "action_removing": "Removing…",
+  "action_rename": "Rename",
+  "action_reprocess": "Reprocess",
+  "action_save": "Save",
   "action_set_up": "Set up",
   "action_sign_out": "Sign out",
   "action_sign_up": "Sign up",
@@ -57,11 +64,183 @@
   "activity_unknown": "Unknown activity",
   "client_on": "{browser} on {system}",
   "client_unknown": "Unknown device",
+  "connection_unknown": "unknown connection",
+  "connections_new_label": "New label of {connection}",
+  "connections_none": "An import creates the connection its label names.",
+  "connections_note": "A rename keeps the events and takes the connection's imports along. An import under a label no connection of the source has starts a new connection.",
+  "connections_rename": "Rename {connection}",
+  "connections_title": "Connections",
+  "count_event_types": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} event type",
+        "form=other": "{shown} event types"
+      }
+    }
+  ],
+  "count_events": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} event",
+        "form=other": "{shown} events"
+      }
+    }
+  ],
+  "count_parts": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} part",
+        "form=other": "{shown} parts"
+      }
+    }
+  ],
   "export_download": "Download events",
   "export_note": "Every event of your archive as one file, one JSON object per line, newest first. The last line says that the export is complete; a file without it was cut off. Photos and other media are not part of it — your original archives are kept on the server.",
   "export_title": "Export",
   "footer_guides": "Export guides per service",
   "footer_how_to": "How to get your data",
+  "help_cap": "One upload may be at most **{size}** by default, all parts together (the server operator can raise `MAX_UPLOAD_MB`).",
+  "help_delivery": "How long it takes, how it arrives",
+  "help_lead": "Every service below must hand you a copy of your data on request. Ask for it as described, **pick the options in the yellow boxes** — a wrong format usually means waiting days for a second export — then upload the ZIP on the [Import] page.",
+  "help_official": "Official help article ↗",
+  "help_open_request": "Open the request page ↗",
+  "help_options": "Choose these options",
+  "help_parts": "**Split exports** (Google Takeout, Facebook, Instagram, Snapchat, X): select *all* parts in the one file dialog; they are imported as one archive.",
+  "help_result": "What you get",
+  "help_unchanged": "Upload the ZIP **unchanged** — do not unpack or re-pack it (Telegram is the exception: you zip its folder yourself).",
+  "help_unknown": "Whatever Archivist does not recognise is kept as `{type}`; re-importing never duplicates events.",
+  "help_upload": "Upload to Archivist",
+  "help_uploading": "Uploading, for every service",
+  "help_verified": "Steps checked against the vendors' help pages as of {month}. Menus change — when in doubt, follow the linked official article.",
+  "help_where": "Where to request it",
+  "import_all_known": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "Already archived — the one event matched an earlier import and was refreshed.",
+        "form=other": "Already archived — all {shown} events matched an earlier import and were refreshed."
+      }
+    }
+  ],
+  "import_copy": "Copy report",
+  "import_copy_failed": "Could not copy: {reason}",
+  "import_copy_note": "Copy the coverage report (counts and file names, no content) for an issue",
+  "import_delete_done": "This removes the import, its preserved archive, and the events it added. Events also contained in a later import are kept.",
+  "import_delete_other": "This removes the import and its uploaded archive.",
+  "import_delete_question": "Delete this {source} import?",
+  "import_done": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "Imported {shown} event",
+        "form=other": "Imported {shown} events"
+      }
+    }
+  ],
+  "import_events": "Events",
+  "import_experimental": "Experimental: this importer was written from the documented export format and tested with synthetic exports only. Whatever it does not recognise is still kept (as `{type}`), and the archive is preserved, so a later fix reaches your data by reprocessing. Please [report what it gets wrong].",
+  "import_failed": "import failed",
+  "import_file": "Archive (.zip) — select all parts of a split export",
+  "import_generic": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} generic",
+        "form=other": "{shown} generic"
+      }
+    }
+  ],
+  "import_how_to_request": "How to request this export →",
+  "import_known": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} already archived",
+        "form=other": "{shown} already archived"
+      }
+    }
+  ],
+  "import_label": "Connection label",
+  "import_label_short": "Label",
+  "import_mapped": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} mapped",
+        "form=other": "{shown} mapped"
+      }
+    }
+  ],
+  "import_new": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} new",
+        "form=other": "{shown} new"
+      }
+    }
+  ],
+  "import_no_file": "Choose a .zip first",
+  "import_none": "No imports yet.",
+  "import_note": "Request your archive from each service, then upload the .zip here unchanged. Anything the importer can't map is kept as `{type}` — nothing is dropped. Re-importing the same archive is idempotent: events you already archived are refreshed in place, never duplicated. Each import reports how many events were new versus already archived.",
+  "import_parts_chosen": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} part, imported as one archive",
+        "form=other": "{shown} parts, imported as one archive"
+      }
+    }
+  ],
+  "import_queued": "Queued…",
+  "import_read": "{percent}% of archive read",
+  "import_recent": "Recent imports",
+  "import_reprocess_note": "Re-derive this import's events from the preserved archive",
+  "import_running": "Importing…",
+  "import_running_percent": "Importing… {percent}%",
+  "import_source": "Source",
+  "import_source_experimental": "{name} ({id}) — experimental",
+  "import_sources": "Supported sources",
+  "import_status": "Status",
+  "import_status_done": "done",
+  "import_status_error": "error",
+  "import_status_queued": "queued",
+  "import_status_running": "running",
+  "import_stop": "Stop this import",
+  "import_stop_note": "Events it saved so far are kept; delete the import afterwards to remove them.",
+  "import_stop_question": "Stop this {source} import?",
+  "import_stopping": "Stopping…",
+  "import_superseded": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} superseded removed",
+        "form=other": "{shown} superseded removed"
+      }
+    }
+  ],
+  "import_title": "Import an export",
+  "import_uploading": "Uploading…",
+  "import_uploading_percent": "Uploading… {percent}%",
+  "import_when": "When",
+  "label_control": "A label cannot contain control or invisible characters.",
+  "label_empty": "A label cannot be empty.",
+  "label_taken": "Another connection of this source has that label.",
+  "label_too_long": "The label is too long: {bytes} of {max} bytes.",
   "loading": "Loading…",
   "login_code": "Code",
   "login_code_intro": "Enter the six-digit code from your authenticator app for {email}, or one of your recovery codes.",
@@ -146,6 +325,7 @@
   "recovery_file_title": "Archivist recovery codes",
   "recovery_file_title_for": "Archivist recovery codes for {email}",
   "recovery_file_use": "Each code logs you in once, in place of the code from your authenticator app.",
+  "rename_failed": "The connection could not be renamed.",
   "reset_done": "Your password is changed, and the account is logged out everywhere.",
   "reset_expired": "This link does not work any more. A link works once, for 30 minutes, and only until the password is changed.",
   "sessions_last_used": "last used {date}",
@@ -189,5 +369,6 @@
   "twofactor_scan": "Scan this with an authenticator app (or type the key into it), then enter the six-digit code the app shows, within 15 minutes. Nothing changes until you do.",
   "twofactor_switched_off": "Two-factor login is off. Your password logs in alone again.",
   "twofactor_switched_on": "Two-factor login is on.",
-  "twofactor_title": "Two-factor login"
+  "twofactor_title": "Two-factor login",
+  "upload_failed": "upload failed — connection lost"
 }
