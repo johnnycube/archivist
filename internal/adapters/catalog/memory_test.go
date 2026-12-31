@@ -130,6 +130,9 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"values of a purchase": {source: "google", member: "Takeout/Google Play Store/Purchase History.json", doc: repeated{
 			`[{"purchaseHistory":{"purchaseTime":"2024-01-01T00:00:00Z","doc":{"title":"x"},"a":[{}`, `]}}]`, 990_000, same(",{}"),
 		}, maxMB: 150},
+		"a long value of a purchase": {source: "google", member: "Takeout/Google Play Store/Purchase History.json", doc: repeated{
+			`[{"purchaseHistory":{"purchaseTime":"2024-01-01T00:00:00Z","doc":{"title":"x"},"a":"`, `"}}]`, 10 << 10, same(strings.Repeat("<", 1<<10)),
+		}, maxMB: 150},
 		"names in a purchase": {source: "google", member: "Takeout/Google Play Store/Purchase History.json", doc: repeated{
 			`[{"purchaseHistory":{"purchaseTime":"2024-01-01T00:00:00Z","doc":{"title":"x"},"` + long + `":{"` + long + `":{"a":1`, `}}}}]`, 300_000, func(i int) string { return fmt.Sprintf(`,"%d":1`, i) },
 		}, maxMB: 150},

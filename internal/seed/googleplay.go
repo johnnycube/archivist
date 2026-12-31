@@ -14,6 +14,9 @@ func googlePlayStore(g *gen, base func(string, domain.Category, time.Time) domai
 	add := func(kind string, cat domain.Category, at time.Time, title, body string, metadata map[string]any) {
 		ev := base("google.play."+kind, cat, at)
 		ev.ExternalID = fmt.Sprintf("g.play.%s:%s", kind, short(at.String()+title))
+		if id, ok := metadata["orderId"].(string); ok {
+			ev.ExternalID = "g.play.order:" + id
+		}
 		ev.Title, ev.Body, ev.Metadata = title, body, metadata
 		g.add(ev)
 	}

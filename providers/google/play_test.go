@@ -40,7 +40,9 @@ func TestPlayStore(t *testing.T) {
 		"subscription":             {`[{"subscription":{"doc":{"title":"X"},"renewalDate":"2030-01-01T00:00:00Z"}}]`, `google.play.subscription|Subscribed to X|0001-01-01||{"renewalDate":"2030-01-01T00:00:00Z"}`},
 		"review":                   {`[{"review":{"document":{"title":"X"},"creationTime":"2023-05-06T07:08:09Z","comment":"good","starRating":5}}]`, `google.play.review|Reviewed X|2023-05-06|good|{"starRating":"5"}`},
 		"another record":           {`[7]`, `google.unknown|Unrecognized Google record|0001-01-01||{"content":"7","kind":"play_record"}`},
-		"settings":                 {`{"a":{"b":true}}`, `google.unknown|Unrecognized Google record|0001-01-01||{"content":"{\"b\":true}","kind":"play_record"}`},
+		"settings":                 {`{"a":{"b":true}}`, `google.unknown|Unrecognized Google record|0001-01-01||{"content":"{\"a\":{\"b\":true}}","kind":"play_record"}`},
+		"list in the settings":     {`{"a":{"b":[7]}}`, `google.unknown|Unrecognized Google record|0001-01-01||{"content":"{\"a.b\":7}","kind":"play_record"}`},
+		"item far behind":          {`[{"orderHistory":{"orderId":"GPA.1","lineItem":[{},{},{},{},{"doc":{"title":"X"}}]}}]`, `google.play.order|Ordered X|0001-01-01||{"lineItem.4.doc.title":"X","orderId":"GPA.1"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			events := readPlay(t, tc.doc)
@@ -68,7 +70,8 @@ func TestPlayStoreIDs(t *testing.T) {
 		{`{"orderHistory":{"orderId":"GPA.1","creationTime":"2023-05-06T07:08:09Z","refundAmount":"0"}}`, `"0"`, `"1"`, "GPA.1"},
 		{`{"orderHistory":{"creationTime":"2023-05-06T07:08:09Z","refundAmount":"0","lineItem":[{"doc":{"title":"X"}}]}}`, `"0"`, `"1"`, "X"},
 		{`{"libraryDoc":{"doc":{"title":"X","documentType":"Book"},"acquisitionTime":"2023-05-06T07:08:09Z","a":"b"}}`, `"b"`, `"c"`, "Book"},
-		{`{"subscription":{"doc":{"title":"X"},"renewalDate":"2030","state":"s","pricing":[{"price":"1"}]}}`, "2030", "2031", `"1"`},
+		{`{"subscription":{"doc":{"title":"X"},"renewalDate":"2030","state":"s","pricing":[{"price":"$1.99","period":{"unit":"MONTH"}}]}}`, "$1.99", "1,99 $", "MONTH"},
+		{`{"subscription":{"doc":{"title":"X"},"renewalDate":"2030","state":"s"}}`, "2030", "2031", "X"},
 		{`{"review":{"document":{"title":"X"},"creationTime":"2023-05-06T07:08:09Z","comment":"good"}}`, "good", "bad", "X"},
 	} {
 		if a, b := id(tc.record), id(strings.Replace(tc.record, tc.old, tc.changed, 1)); a != b {
@@ -84,6 +87,18 @@ func TestPlayStoreIDs(t *testing.T) {
 		if id(tc.record) == id(other) {
 			t.Errorf("%s: the same id as %s", tc.record, other)
 		}
+	}
+}
+
+// Settings with the same values are told apart by where they are.
+func TestEqualPlaySettings(t *testing.T) {
+	events := readPlay(t, `{"s":{"country":"DE","reviews":{"on":true},"updates":{"on":true}}}`)
+	ids := map[string]bool{}
+	for _, ev := range events {
+		ids[ev.ExternalID] = true
+	}
+	if len(ids) != 3 {
+		t.Errorf("%d events, %d ids; want 3", len(events), len(ids))
 	}
 }
 

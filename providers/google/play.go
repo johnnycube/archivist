@@ -43,15 +43,42 @@ func (playEx) Match(member string) bool {
 	if stem(member, ".json") == "" {
 		return false
 	}
-	_, name, ok := strings.Cut(strings.ToLower(path.Base(path.Dir(member))), "google play")
+	// Only the folder of the product: an album of Photos, a folder of Drive and
+	// one of My Activity can have its name.
+	folder := path.Dir(strings.ToLower(member))
+	if above := path.Base(path.Dir(folder)); above != "." && above != "takeout" {
+		return false
+	}
+	_, name, ok := strings.Cut(path.Base(folder), "google play")
 	return ok && (strings.TrimSpace(name) == "" || slices.ContainsFunc(playStoreWords, func(w string) bool { return strings.Contains(name, w) }))
 }
 
 func (playEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
 	return jsonwalk.Walk(r, jsonwalk.Handler{
-		Element: func(_ []string, el json.RawMessage) error { return emit(rec("play_record", el)) },
-		Fields:  func(_ []string, fields json.RawMessage) error { return emit(rec("play_record", fields)) },
+		Element: func(at []string, el json.RawMessage) error { return emit(rec("play_record", named(at, el))) },
+		Fields:  func(at []string, fields json.RawMessage) error { return emit(rec("play_record", named(at, fields))) },
 	})
+}
+
+// named is a value of a file that is not a list with where it was found: of
+// {"a": {"b": {"on": true}}} that is {"a.b": {"on": true}}.
+func named(at []string, value json.RawMessage) json.RawMessage {
+	const enough = 512 // bytes; each of many values repeats it
+	if len(at) == 0 {
+		return value
+	}
+	name := at[0]
+	for _, n := range at[1:] {
+		if len(name) > enough {
+			break
+		}
+		name += "." + n
+	}
+	b, err := json.Marshal(map[string]json.RawMessage{name: value})
+	if err != nil {
+		return value
+	}
+	return b
 }
 
 // The limits of what is kept of a record's values: far more than one has.
@@ -162,12 +189,17 @@ func (r *playRecord) within(name string) {
 func (r *playRecord) describe(ev domain.Event) {
 	room := maxPlayMetadata
 	for _, k := range slices.Sorted(maps.Keys(r.values)) {
-		b, err := json.Marshal([]string{k, r.values[k]})
-		if err != nil || len(b) > room {
+		size := room + 1
+		if len(k)+len(r.values[k]) <= room {
+			if b, err := json.Marshal([]string{k, r.values[k]}); err == nil {
+				size = len(b)
+			}
+		}
+		if size > room {
 			r.omitted++
 			continue
 		}
-		room -= len(b)
+		room -= size
 		ev.Metadata[k] = r.values[k]
 	}
 	if r.omitted > 0 {
@@ -220,12 +252,7 @@ func playPurchase(ev domain.Event, r *playRecord) (domain.Event, bool) {
 
 func playOrder(ev domain.Event, r *playRecord) (domain.Event, bool) {
 	id, when := r.values["orderId"], r.values["creationTime"]
-	var titles []string
-	for i := range maxPlayValues {
-		if t := r.values[fmt.Sprintf("lineItem.%d.doc.title", i)]; t != "" {
-			titles = append(titles, t)
-		}
-	}
+	titles := r.itemTitles()
 	ev.Type, ev.Category = "google.play.order", domain.CategoryOther
 	switch len(titles) {
 	case 0:
@@ -241,6 +268,27 @@ func playOrder(ev domain.Event, r *playRecord) (domain.Event, bool) {
 	}
 	ev.OccurredAt = r.takeTime("creationTime")
 	return ev, id != "" || when != "" && len(titles) > 0
+}
+
+// itemTitles are the names of what was ordered, in the order of the file.
+func (r *playRecord) itemTitles() (titles []string) {
+	byIndex := map[int]string{}
+	for k, v := range r.values {
+		n, ok := strings.CutPrefix(k, "lineItem.")
+		if !ok {
+			continue
+		}
+		if n, ok = strings.CutSuffix(n, ".doc.title"); !ok {
+			continue
+		}
+		if i, err := strconv.Atoi(n); err == nil {
+			byIndex[i] = v
+		}
+	}
+	for _, i := range slices.Sorted(maps.Keys(byIndex)) {
+		titles = append(titles, byIndex[i])
+	}
+	return titles
 }
 
 func playInstall(ev domain.Event, r *playRecord) (domain.Event, bool) {
@@ -270,7 +318,7 @@ func playSubscription(ev domain.Event, r *playRecord) (domain.Event, bool) {
 	title := r.take("doc.title")
 	parts := []string{r.values["doc.documentType"], title}
 	for _, k := range slices.Sorted(maps.Keys(r.values)) {
-		if strings.HasPrefix(k, "pricing.") {
+		if strings.HasPrefix(k, "pricing.") && strings.Contains(k, ".period.") { // not the price: how it is written changes
 			parts = append(parts, k, r.values[k])
 		}
 	}
