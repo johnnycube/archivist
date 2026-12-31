@@ -72,7 +72,9 @@ fi
 # An S3 data volume from an earlier deployment, but the S3 overlay is off: the
 # app would start on an empty filesystem store and every archive and photo
 # would seem gone. (Earlier builds ran MinIO in docker-compose.yml.)
-if [ "$s3_overlay" = 0 ] && "${compose[0]}" volume ls -q 2>/dev/null | grep -Eq '(^|_)miniodata$'; then
+# Not a pipe: grep -q leaves at the first match, and with pipefail a list cut
+# off that way counted as "no such volume".
+if [ "$s3_overlay" = 0 ] && grep -Eq '(^|_)miniodata$' < <("${compose[0]}" volume ls -q 2>/dev/null); then
   echo "deploy: an S3 data volume (miniodata) exists but the S3 overlay is not enabled." >&2
   echo "        Set ARCHIVIST_COMPOSE_OVERLAYS=deploy/compose.s3.yml in .env to keep using it," >&2
   echo "        or remove the volume if it is no longer needed." >&2
