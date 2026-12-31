@@ -138,10 +138,10 @@ as an ordering, not as precise figures.
    verification note above) — this is worth more than any new platform.
 2. (done) Twitter/X DMs — bookmarks are not in the archive.
 3. Google Takeout: Play Store purchases, Access Log.
-4. Decide how high-volume `consumption` events (`spotify.play`,
-   `google.youtube.watch`, `tiktok.watch`) should appear on the timeline; they
-   can outnumber everything else by orders of magnitude.
-5. Pinterest, Bluesky if wanted.
+4. (done) High-volume `consumption` events (`spotify.play`,
+   `google.youtube.watch`, `tiktok.watch`) are folded on the timeline, not
+   hidden: [ADR 0029](adr/0029-high-volume-events-are-folded.md).
+5. Pinterest, if its export improves.
 
 ## Sources
 
