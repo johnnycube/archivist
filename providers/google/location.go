@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"strconv"
@@ -327,6 +328,7 @@ func splitSegment(el json.RawMessage, emit func(json.RawMessage) error) error {
 		if err != nil {
 			return err
 		}
+		maps.DeleteFunc(fields, func(key string, _ json.RawMessage) bool { return strings.EqualFold(key, "timelinePath") })
 		fields["timelinePath"], fields["pathOffset"] = part, json.RawMessage(strconv.Itoa(n))
 		whole, err := json.Marshal(fields)
 		if err != nil {

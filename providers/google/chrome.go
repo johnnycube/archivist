@@ -89,6 +89,9 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 
 const maxBookmarkLine = 1 << 20
 
+// maxFolderName is how much of the name of a folder each of its bookmarks repeats.
+const maxFolderName = 512
+
 // maxBookmarkFolders is how many levels of folders a bookmark names.
 const maxBookmarkFolders = 100
 
@@ -121,7 +124,7 @@ func (bookmarksEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) 
 		line := sc.Text()
 		if m := bookmarkFolderRe.FindStringSubmatch(line); m != nil {
 			// A copy: the name is kept, not the line it is part of.
-			pending = strings.Clone(domain.TruncateUTF8(html.UnescapeString(strings.TrimSpace(m[1])), domain.MaxTitleBytes))
+			pending = strings.Clone(domain.TruncateUTF8(html.UnescapeString(strings.TrimSpace(m[1])), maxFolderName))
 		}
 		if bookmarkDLOpen.MatchString(line) {
 			if len(folders) < maxBookmarkFolders {

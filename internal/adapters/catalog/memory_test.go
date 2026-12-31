@@ -77,7 +77,7 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		}},
 		"folders of bookmarks":       {source: "google", member: "Takeout/Chrome/Bookmarks.html", doc: repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 60, same("<H3>" + long[1000:] + "</H3><DL>\n")}},
 		"a text outside of a record": {source: "snapchat", member: "json/friends.json", doc: repeated{`{"a":"`, `"}`, 24 << 20, same("<")}, refused: true, maxMB: 150},
-		"a name of an account":       {source: "discord", member: "account/user.json", doc: repeated{`{"a":"`, `"}`, 24 << 20, same("<")}, refused: true, maxMB: 150},
+		"a name of an account":       {source: "discord", member: "account/user.json", doc: repeated{`{"a":"`, `"}`, 24 << 20, same("<")}, maxMB: 150},
 		"files of a Discord message": {source: "discord", member: "messages/c1/messages.json", doc: repeated{
 			`[{"ID":1,"Timestamp":"2024-01-01 00:00:00","Contents":"x","Attachments":"`, `"}]`, 8 << 20, same("a "),
 		}, maxMB: 150},

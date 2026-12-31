@@ -139,7 +139,7 @@ func (o Messages) Normalize(base domain.Event, raw provider.RawRecord) ([]domain
 	for _, group := range attachments {
 		for _, a := range group {
 			if a.URI != "" {
-				ev.Media = append(ev.Media, domain.Media{BlobKey: a.URI})
+				ev.AddMedia(domain.Media{BlobKey: a.URI})
 			}
 		}
 	}

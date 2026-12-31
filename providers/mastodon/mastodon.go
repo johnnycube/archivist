@@ -383,15 +383,19 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 	content, lang, others := statusText(n)
 	author := firstNonEmpty(string(n.AttributedTo), string(a.Actor))
 	vis := visibility(author, to, cc)
+	body, cut := plainText(content)
 	ev := domain.Event{
 		SourceID: sourceID, ExternalID: "status:" + string(n.ID),
 		Type: "mastodon.post", Category: domain.CategoryContent,
 		OccurredAt:       parseTime(published),
 		Actor:            authorHandle(author, string(n.URL)),
 		Title:            "Post",
-		Body:             plain(content),
+		Body:             body,
 		ThreadExternalID: firstNonEmpty(string(n.Conversation), string(n.Context), "status:"+string(n.ID)),
 		Metadata:         map[string]any{"visibility": vis},
+	}
+	if cut {
+		ev.Metadata["text_cut"] = true
 	}
 	if vis == "direct" {
 		ev.Type, ev.Category, ev.Title = "mastodon.direct", domain.CategoryMessage, "Direct message"
@@ -818,9 +822,18 @@ func handle(actorURI string) string {
 // never closes has swallowed the rest of the document, which is text to keep:
 // it is read again as HTML — a few times at most, then kept as it is, so that
 // a document made of unclosed elements costs no more than a few passes.
+//
+// Of a text that is much longer than an event keeps, the rest is not read; it
+// then ends in "…".
 func plain(s string) string {
+	text, _ := plainText(s)
+	return text
+}
+
+// plainText is plain, and tells whether there was more.
+func plainText(s string) (text string, cut bool) {
 	if !strings.ContainsAny(s, "<&") {
-		return strings.TrimSpace(s)
+		return strings.TrimSpace(s), false
 	}
 	var b strings.Builder
 	for pass := 0; s != ""; pass++ {
@@ -831,13 +844,15 @@ func plain(s string) string {
 		}
 		s = rest
 	}
-	return tidy(b.String())
+	if text = tidy(b.String()); b.Len() > maxText {
+		return text + "…", true
+	}
+	return text, false
 }
 
 const maxUnclosedPasses = 4
 
-// maxText is how much text of a status is read: more than an event keeps, so
-// that the event says that it was cut.
+// maxText is how much text of a status is read.
 const maxText = 2 * domain.MaxBodyBytes
 
 // htmlText writes the text of s to b and returns what an unclosed <script>,

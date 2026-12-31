@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // DefaultMaxRecordBytes caps one streamed JSON record (array element, skipped
@@ -54,9 +55,53 @@ type longRecords struct {
 func (l longRecords) MaxRecordBytes() int64 { return l.max }
 
 // EachElement hands on the elements of the array under key in a record, each
-// within the limits of a record.
+// within the limits of a record. Like json.Unmarshal it takes the key in upper
+// and lower case.
 func EachElement(record json.RawMessage, key string, fn func(json.RawMessage) error) error {
-	return StreamJSONArray(bytes.NewReader(record), []string{key}, fn, nil)
+	dec := NewRecordLimitedDecoder(bytes.NewReader(record), 0)
+	if _, err := dec.Token(); err != nil { // of the object
+		return err
+	}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if s, _ := name.(string); !strings.EqualFold(s, key) {
+			err = skipNext(dec)
+		} else {
+			err = eachOf(dec, fn)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func skipNext(dec *RecordDecoder) error {
+	tok, err := dec.SkipToken()
+	if _, opens := tok.(json.Delim); opens && err == nil {
+		_, err = skipRest(dec)
+	}
+	return err
+}
+
+func eachOf(dec *RecordDecoder, fn func(json.RawMessage) error) error {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return err // null, as the ArrayMark says
+	}
+	for dec.More() {
+		var el json.RawMessage
+		if err := dec.Decode(&el); err != nil {
+			return err
+		}
+		if err := fn(el); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token()
+	return err
 }
 
 // DecodeRecord is json.Unmarshal within the limit of MaxRecordValues.
@@ -151,11 +196,18 @@ func (d *RecordDecoder) mark() { d.lr.start = d.Decoder.InputOffset() }
 // Token is json.Decoder.Token, bounded to the record limit, maxTokenBytes and
 // MaxTokenDepth.
 func (d *RecordDecoder) Token() (json.Token, error) {
-	d.mark()
-	tok, err := d.Decoder.Token()
+	tok, err := d.SkipToken()
 	if text, ok := tok.(string); ok && len(text) > maxTokenBytes {
 		return nil, fmt.Errorf("%w (%d bytes for a text outside of a record)", ErrRecordTooLarge, maxTokenBytes)
 	}
+	return tok, err
+}
+
+// SkipToken is Token for what is skipped or shown as a short preview: a text may
+// be as long as a record.
+func (d *RecordDecoder) SkipToken() (json.Token, error) {
+	d.mark()
+	tok, err := d.Decoder.Token()
 	if delim, ok := tok.(json.Delim); ok {
 		switch delim {
 		case '[', '{':

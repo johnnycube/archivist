@@ -52,8 +52,8 @@ func TestLongPathIsTheSameInParts(t *testing.T) {
 	for i := range 2500 {
 		fmt.Fprintf(&points, `,{"point":"50.%04d°, 14.0°","durationMinutesOffsetFromStartTime":"%d"}`, i, i%7)
 	}
-	for _, start := range []string{`"2024-01-02T03:04:05Z"`, `"no time"`} {
-		segment := `{"startTime":` + start + `,"endTime":"2024-01-02T05:04:05Z","visit":{"topCandidate":{"placeLocation":"geo:50.1,14.2"}},"timelinePath":[` + points.String() + `]}`
+	for key, start := range map[string]string{"timelinePath": `"2024-01-02T03:04:05Z"`, "TimelinePath": `"no time"`} {
+		segment := `{"startTime":` + start + `,"endTime":"2024-01-02T05:04:05Z","visit":{"topCandidate":{"placeLocation":"geo:50.1,14.2"}},"` + key + `":[` + points.String() + `]}`
 		read := func(raws ...json.RawMessage) string {
 			var out []domain.Event
 			for _, raw := range raws {

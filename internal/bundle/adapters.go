@@ -56,7 +56,7 @@ func StreamJSONArray(r io.Reader, keys []string, fn func(json.RawMessage) error,
 				return fmt.Errorf("decode json: %w", err)
 			}
 			key, _ := name.(string)
-			open, err := dec.Token()
+			open, err := dec.SkipToken()
 			if err != nil {
 				return fmt.Errorf("decode json: %w", err)
 			}
@@ -147,7 +147,7 @@ func streamObjectArrays(dec *RecordDecoder, keys []string, fn func(key string, e
 			return fmt.Errorf("decode json: %w", err)
 		}
 		key, _ := name.(string)
-		open, err := dec.Token()
+		open, err := dec.SkipToken()
 		if err != nil {
 			return fmt.Errorf("decode json: %w", err)
 		}
@@ -191,7 +191,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 func skipRest(dec *RecordDecoder) (int, error) {
 	n := 0
 	for depth := 1; depth > 0; {
-		tok, err := dec.Token()
+		tok, err := dec.SkipToken()
 		if err != nil {
 			return n, fmt.Errorf("decode json: %w", err)
 		}

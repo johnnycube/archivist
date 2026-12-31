@@ -145,6 +145,10 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 			}
 			return ti.Before(tj)
 		})
+		// Each message repeats these.
+		convID := domain.CompactExternalID(firstNonEmpty(c.UUID, c.Name))
+		c.UUID, c.Name = domain.CompactExternalID(c.UUID), domain.TruncateUTF8(c.Name, domain.MaxTitleBytes)
+		c.Model = domain.TruncateUTF8(c.Model, domain.MaxTitleBytes)
 		prev := ""
 		for i, m := range msgs {
 			text, blockTypes := body(m)
@@ -160,7 +164,7 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 				parent = m.ParentUUID
 			}
 			pl := msgPayload{
-				ConvID:      firstNonEmpty(c.UUID, c.Name),
+				ConvID:      convID,
 				ConvTitle:   c.Name,
 				Model:       c.Model,
 				MsgID:       id,
@@ -259,7 +263,7 @@ func (projectExtractor) Extract(member string, r io.Reader, emit func(provider.R
 			return emit(provider.RawRecord{Kind: "unknown", Payload: el})
 		}
 		docs := pr.Docs
-		pr.Docs = nil
+		pr.Docs, pr.UUID = nil, domain.CompactExternalID(pr.UUID)
 		b, err := json.Marshal(projectPayload{claudeProject: pr, DocCount: len(docs)})
 		if err != nil {
 			return err
@@ -267,8 +271,10 @@ func (projectExtractor) Extract(member string, r io.Reader, emit func(provider.R
 		if err := emit(provider.RawRecord{Kind: "project", Payload: b, OccurredAt: parseTime(pr.CreatedAt)}); err != nil {
 			return err
 		}
+		// Each document repeats these.
+		id, name := firstNonEmpty(pr.UUID, digest(pr.Name)), domain.TruncateUTF8(pr.Name, domain.MaxTitleBytes)
 		for i, d := range docs {
-			b, err := json.Marshal(docPayload{ProjectID: pr.UUID, ProjectName: pr.Name, Index: i, projectDoc: d})
+			b, err := json.Marshal(docPayload{ProjectID: id, ProjectName: name, Index: i, projectDoc: d})
 			if err != nil {
 				return err
 			}
@@ -320,7 +326,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 			for _, raw := range pl.Attachments {
 				var a attachment
 				if json.Unmarshal(raw, &a) == nil && a.FileName != "" {
-					ev.Media = append(ev.Media, domain.Media{URL: a.FileName, MIME: a.FileType})
+					ev.AddMedia(domain.Media{URL: a.FileName, MIME: a.FileType})
 				}
 			}
 		}

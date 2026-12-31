@@ -597,7 +597,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		case "video":
 			m.MIME = "video/*"
 		}
-		ev.Media = append(ev.Media, m)
+		ev.AddMedia(m)
 	}
 	if len(pl.Assets) > 0 {
 		ev.Metadata["assets"] = pl.Assets

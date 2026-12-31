@@ -549,3 +549,13 @@ func TestProfileOfMastodon46AndVoters(t *testing.T) {
 		t.Errorf("voters = %v, want none", v)
 	}
 }
+
+// Of a text with too many lines the end is not read, and the event says so.
+func TestPlainTextSaysThatItWasCut(t *testing.T) {
+	if got, cut := plainText("<p>first</p>" + strings.Repeat("<br>", maxText+1) + "<p>second</p>"); !cut || got != "first…" {
+		t.Errorf("%q, %v", got, cut)
+	}
+	if got, cut := plainText("<p>first</p>" + strings.Repeat("<br>", maxText/2) + "<p>second</p>"); cut || got != "first\n\nsecond" {
+		t.Errorf("%q, %v", got, cut)
+	}
+}

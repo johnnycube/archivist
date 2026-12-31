@@ -532,53 +532,6 @@ func (f serverFault) Unwrap() error { return f.err }
 const serverFaultMessage = "The import failed because of a problem on the server, not with your archive. " +
 	"The details are in the server log. Reprocess the import to try again."
 
-// approxEventBytes estimates the size of an event as the store will encode
-// it — for batching only, so cheap beats exact. Event.Capped bounds every
-// part of it.
-func approxEventBytes(ev domain.Event) int {
-	n := 256 + len(ev.ExternalID) + len(ev.Type) + len(ev.Actor) + len(ev.Title) + len(ev.Body) +
-		len(ev.ThreadExternalID) + len(ev.ParentExternalID)
-	for _, t := range ev.Targets {
-		n += 64 + len(t.TargetSource) + len(t.TargetExternalID) + len(t.TargetURL)
-	}
-	for _, m := range ev.Media {
-		n += 64 + len(m.BlobKey) + len(m.MIME) + len(m.URL)
-	}
-	return n + approxJSONBytes(ev.Metadata, 0)
-}
-
-// approxJSONBytes estimates the encoded size of a metadata value.
-func approxJSONBytes(v any, depth int) int {
-	if depth > 16 {
-		return 64
-	}
-	switch x := v.(type) {
-	case string:
-		return len(x) + 2
-	case []byte:
-		return len(x)*4/3 + 2
-	case map[string]any:
-		n := 2
-		for k, e := range x {
-			n += len(k) + 4 + approxJSONBytes(e, depth+1)
-		}
-		return n
-	case []any:
-		n := 2
-		for _, e := range x {
-			n += 1 + approxJSONBytes(e, depth+1)
-		}
-		return n
-	case []string:
-		n := 2
-		for _, e := range x {
-			n += len(e) + 3
-		}
-		return n
-	}
-	return 24
-}
-
 // progressInterval is the least time between two progress writes of a job.
 const progressInterval = time.Second
 
@@ -970,8 +923,9 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 			if w.Budget.MaxEvents > 0 && saved+len(batch) >= w.Budget.MaxEvents {
 				return ErrImportTooManyEvents
 			}
+			ev, size := ev.Detached()
 			batch = append(batch, ev)
-			batchBytes += approxEventBytes(ev)
+			batchBytes += size
 			if len(batch) >= saveBatchSize || batchBytes >= saveBatchBytes {
 				return flush()
 			}

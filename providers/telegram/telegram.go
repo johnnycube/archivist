@@ -293,13 +293,13 @@ func readChatField(dec *bundle.RecordDecoder, key string, chat *chatCtx) error {
 	case json.Delim:
 		return jsonpreview.SkipOpened(dec, tok)
 	}
-	switch key {
+	switch key { // each message repeats these
 	case "name":
-		chat.Name = v
+		chat.Name = domain.TruncateUTF8(v, domain.MaxTitleBytes)
 	case "type":
-		chat.Type = v
+		chat.Type = domain.TruncateUTF8(v, domain.MaxTitleBytes)
 	case "id":
-		chat.ID = v
+		chat.ID = domain.CompactExternalID(v)
 	}
 	return nil
 }
