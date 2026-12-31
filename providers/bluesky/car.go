@@ -452,7 +452,11 @@ func (c *carReader) place(d digest, kind string, doc json.RawMessage) error {
 	if _, known := room.paths[d]; (!known || c.did == "") && room.hold(d, rec) {
 		return nil
 	}
-	rec.Path = room.takePath(d)
+	if room == c.named { // the path is the id, also of a copy that comes later
+		rec.Path = room.paths[d]
+	} else {
+		rec.Path = room.takePath(d)
+	}
 	return c.emit(rec)
 }
 
@@ -485,6 +489,9 @@ func (c *carReader) takeNode(entries []any) (ok bool, err error) {
 }
 
 func (c *carReader) found(room *waitingRoom, d digest, path string) error {
+	if room == c.named {
+		room.keepPath(d, path)
+	}
 	if c.did != "" {
 		if rec, waited := room.release(d); waited {
 			rec.DID, rec.Path = c.did, path

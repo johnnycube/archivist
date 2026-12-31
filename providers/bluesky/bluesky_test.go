@@ -214,6 +214,8 @@ func TestRepository(t *testing.T) {
 		"records first":          car(r.records, r.nodes, r.commit),
 		"commit last":            car(r.nodes, r.records, r.commit),
 		"each block twice":       car(r.commit, r.records, r.records, r.nodes, r.nodes, r.records),
+		"records again":          car(r.commit, r.nodes, r.records, r.records),
+		"records at both ends":   car(r.commit, r.records, r.nodes, r.records),
 		"index after the record": car(r.commit, r.records, r.nodes),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -522,10 +524,10 @@ func TestRecordsThatWaitOften(t *testing.T) {
 	again(posts, posts)
 	last, _ := post(posts)
 	file = append(file, last)
-	again(posts+1, 20_000)
+	again(posts+1, 40_000)
 	n, start := 0, time.Now()
 	err := carExtractor{}.Extract("repo.car", bytes.NewReader(car(file...)), func(provider.RawRecord) error { n++; return nil })
-	if took := time.Since(start); err != nil || n != posts+posts+1+20_000 || took > 25*time.Second {
+	if took := time.Since(start); err != nil || n != posts+posts+1+40_000 || took > 25*time.Second {
 		t.Errorf("%d records, %v, in %v", n, err, took)
 	}
 }
