@@ -129,6 +129,16 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   `<source>.unknown` automatically — never drop data. Update
   `docs/platforms.md` and `frontend/src/lib/exportGuides.js`. A new provider
   is `experimental` until it has met a real export.
+- **A record is hostile until read**: a ZIP of some KiB can hold a record of
+  64 MiB with a million values. The readers in `internal/bundle` refuse more
+  than that; a provider must not multiply what is left. What each event of a
+  record repeats (the name of a chat, an id) goes through
+  `bundle.RepeatedName` once, not per event; times go through
+  `bundle.ParseTime`; files are added with `Event.AddMedia`, and other lists go
+  into metadata through `domain.AtMost`. Where one record is a whole
+  conversation, read it with `bundle.LongRecords` and `EachElement`, message
+  by message. Add a case for a new format to
+  `TestSmallArchivesTakeLittleMemory` in `internal/adapters/catalog`.
 - **ExternalIDs** are user data identities: deterministic per export record,
   unique within the account. Changing how one is derived is a user-visible
   change; say so in the commit body so the release notes can ask users to
