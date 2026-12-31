@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"hash"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 )
@@ -69,7 +70,7 @@ func Render(dec *bundle.RecordDecoder) (Rendering, error) {
 	w := &writer{h: sha256.New()}
 	scalar := true
 	for {
-		tok, err := dec.Token()
+		tok, err := dec.SkipToken()
 		if err != nil {
 			return Rendering{}, fmt.Errorf("decode json: %w", err)
 		}
@@ -81,7 +82,8 @@ func Render(dec *bundle.RecordDecoder) (Rendering, error) {
 			if stack[top].n > 0 {
 				w.WriteString(",")
 			}
-			w.WriteString(quote(tok) + ":")
+			w.quote(tok)
+			w.WriteString(":")
 			stack[top].wantKey = false
 			continue
 		} else {
@@ -103,7 +105,7 @@ func Render(dec *bundle.RecordDecoder) (Rendering, error) {
 			case nil:
 				w.WriteString("null")
 			default: // string, bool
-				w.WriteString(quote(t))
+				w.quote(t)
 			}
 		}
 		if len(stack) == 0 {
@@ -112,14 +114,32 @@ func Render(dec *bundle.RecordDecoder) (Rendering, error) {
 	}
 }
 
-func quote(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
+// quote writes a text or a bool as json.Marshal does. A long text goes in parts:
+// one of control characters would take six times its length.
+func (w *writer) quote(v any) {
+	s, isText := v.(string)
+	if !isText {
+		b, _ := json.Marshal(v)
+		w.WriteString(string(b))
+		return
+	}
+	const part = 64 << 10
+	w.WriteString(`"`)
+	for s != "" {
+		n := min(part, len(s))
+		for n < len(s) && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		b, _ := json.Marshal(s[:n])
+		w.WriteString(string(b[1 : len(b)-1]))
+		s = s[n:]
+	}
+	w.WriteString(`"`)
 }
 
 // Skip consumes the next JSON value token by token, without buffering it.
 func Skip(dec *bundle.RecordDecoder) error {
-	tok, err := dec.Token()
+	tok, err := dec.SkipToken()
 	if err != nil {
 		return fmt.Errorf("decode json: %w", err)
 	}
@@ -132,7 +152,7 @@ func SkipOpened(dec *bundle.RecordDecoder, first json.Token) error {
 		return nil // scalar
 	}
 	for depth := 1; depth > 0; {
-		tok, err := dec.Token()
+		tok, err := dec.SkipToken()
 		if err != nil {
 			return fmt.Errorf("decode json: %w", err)
 		}

@@ -29,6 +29,8 @@ import (
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
+
+	"github.com/johnnycube/archivist/internal/bundle"
 )
 
 // Gmail exports one mbox file with all messages ("Mail/All mail Including Spam
@@ -632,7 +634,7 @@ func mailDate(s string) (time.Time, error) {
 func arrivalTime(m mailMessage) time.Time {
 	if parts := strings.SplitN(m.Separator, " ", 3); len(parts) == 3 {
 		for _, layout := range []string{"Mon Jan _2 15:04:05 -0700 2006", time.ANSIC} {
-			if t, err := time.Parse(layout, strings.TrimSpace(parts[2])); err == nil {
+			if t, err := bundle.ParseTime(layout, strings.TrimSpace(parts[2])); err == nil {
 				return t.UTC()
 			}
 		}

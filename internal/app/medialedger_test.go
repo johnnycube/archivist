@@ -110,7 +110,7 @@ func TestMembersOfOneNameLeaveNothingUnrecorded(t *testing.T) {
 	blobs := newMemBlobs()
 	got := runMedia(t, newImportApp(t, blobs), blobs, zipInOrder(t,
 		[2]string{"x.jpg", "1"}, [2]string{"x.jpg", "22"}, [2]string{"caf\xe9.jpg", "333"}, [2]string{"caf\xe8.jpg", "4444"},
-		[2]string{strings.Repeat("n", 6000) + ".jpg", "55555"}), 2+3+5, 3)
+		[2]string{strings.Repeat("n", 3000) + ".jpg", "55555"}), 2+3+5, 3)
 	if got.Status != domain.JobDone {
 		t.Errorf("job = %s %q", got.Status, got.Error)
 	}
@@ -267,7 +267,7 @@ func TestReplacedMediaDoesNotWaitForAStoreThatIsDown(t *testing.T) {
 // also one an earlier version recorded as it is.
 func TestMediaWithALongPathIsServed(t *testing.T) {
 	ctx := context.Background()
-	long := strings.Repeat("n", 6000) + ".jpg"
+	long := strings.Repeat("n", 3000) + ".jpg"
 	for name, recorded := range map[string]string{"by LedgerPath": app.LedgerPath("reddit", long), "as it is": "reddit/" + long} {
 		blobs := newMemBlobs()
 		deps := importDeps(t, blobs)

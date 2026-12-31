@@ -193,36 +193,56 @@ type dmRecord struct {
 	Index          int             `json:"index"` // position in the conversation (for events without an id)
 }
 
+// Extract reads a conversation, which is one record, message by message: a long
+// one has more values than a record may have.
 func (e dmExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
-	return bundle.StreamJSVarArray(r, func(raw json.RawMessage) error {
+	return bundle.StreamJSVarArray(bundle.LongRecords(r), func(raw json.RawMessage) error {
 		var conv struct {
-			ConversationID string            `json:"conversationId"`
-			Messages       []json.RawMessage `json:"messages"`
+			ConversationID string           `json:"conversationId"`
+			Messages       bundle.ArrayMark `json:"messages"`
 		}
-		if err := json.Unmarshal(unwrap(raw, "dmConversation"), &conv); err != nil || (conv.ConversationID == "" && conv.Messages == nil) {
+		record := raw
+		if conversation := bundle.Member(raw, "dmConversation"); conversation != nil {
+			record = conversation
+		}
+		if err := json.Unmarshal(record, &conv); err != nil || (conv.ConversationID == "" && !bool(conv.Messages)) {
+			if err := bundle.CheckRecord(raw); err != nil {
+				return err
+			}
 			return emit(provider.RawRecord{Kind: "unknown", Payload: raw})
 		}
-		for i, m := range conv.Messages {
-			var wrap map[string]json.RawMessage
-			if err := json.Unmarshal(m, &wrap); err != nil || len(wrap) != 1 {
-				return emit(provider.RawRecord{Kind: "unknown", Payload: m})
-			}
-			for event, body := range wrap {
-				kind := "dm_event"
-				if event == "messageCreate" {
-					kind = "dm"
-				}
-				payload, err := json.Marshal(dmRecord{ConversationID: conv.ConversationID, Group: e.group, Event: event, Body: body, Index: i})
-				if err != nil {
-					return err
-				}
-				if err := emit(provider.RawRecord{Kind: kind, Payload: payload}); err != nil {
-					return err
-				}
-			}
+		if !conv.Messages {
+			return nil
 		}
-		return nil
+		// Each message repeats the id of the conversation.
+		id, i := domain.CompactExternalID(conv.ConversationID), -1
+		return bundle.EachElement(record, "messages", func(m json.RawMessage) error {
+			i++
+			return e.message(dmRecord{ConversationID: id, Group: e.group, Index: i}, m, emit)
+		})
 	})
+}
+
+func (dmExtractor) message(rec dmRecord, m json.RawMessage, emit func(provider.RawRecord) error) error {
+	var wrap map[string]json.RawMessage
+	if err := json.Unmarshal(m, &wrap); err != nil || len(wrap) != 1 {
+		return emit(provider.RawRecord{Kind: "unknown", Payload: m})
+	}
+	for event, body := range wrap {
+		kind := "dm_event"
+		if event == "messageCreate" {
+			kind = "dm"
+		}
+		rec.Event, rec.Body = event, body
+		payload, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if err := emit(provider.RawRecord{Kind: kind, Payload: payload}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- on-disk shapes ----
@@ -427,6 +447,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 			ev.Metadata["retweeted_text"] = rest
 		}
 		if t.InReplyToStatusID != "" {
+			t.InReplyToStatusID, t.InReplyToScreenName = domain.CompactExternalID(t.InReplyToStatusID), domain.TruncateUTF8(t.InReplyToScreenName, domain.MaxTitleBytes)
 			ev.Title = "Reply"
 			if t.InReplyToScreenName != "" {
 				ev.Title = "Reply to @" + t.InReplyToScreenName
@@ -476,8 +497,9 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		if len(mediaList) == 0 {
 			mediaList = t.Entities.Media
 		}
+		fileID := domain.CompactExternalID(id) // each file repeats it
 		for _, m := range mediaList {
-			ev.Media = append(ev.Media, tweetMedia(raw.Member, id, m))
+			ev.AddMedia(tweetMedia(raw.Member, fileID, m))
 		}
 		return []domain.Event{ev}, nil
 
@@ -641,7 +663,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		set(ev, "header_url", pr.HeaderMediaURL)
 		for _, u := range []string{pr.AvatarMediaURL, pr.HeaderMediaURL} {
 			if u != "" {
-				ev.Media = append(ev.Media, domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), "profile_media", basename(u))})
+				ev.AddMedia(domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), "profile_media", basename(u))})
 			}
 		}
 		return []domain.Event{ev}, nil
@@ -683,11 +705,12 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 			return unknown(raw, "malformed messageCreate: "+err.Error()), nil
 		}
 		ev.Type, ev.Category = "twitter.dm", domain.CategoryMessage
-		id := m.ID
+		id := domain.CompactExternalID(m.ID) // each file repeats it
 		if id == "" {
 			id = digest(r.ConversationID, m.SenderID, m.CreatedAt, m.Text)
 		}
 		ev.ExternalID = "dm:" + id
+		m.SenderID, m.RecipientID = domain.CompactExternalID(m.SenderID), domain.CompactExternalID(m.RecipientID)
 		ev.OccurredAt = parseTwitterTime(m.CreatedAt)
 		ev.Actor = firstNonEmpty(m.SenderID, "self")
 		ev.Title = "Direct message"
@@ -699,14 +722,14 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 		set(ev, "recipient_id", m.RecipientID)
 		if len(m.URLs) > 0 {
 			var urls []map[string]string
-			for _, u := range m.URLs {
+			for _, u := range domain.AtMost(ev, "urls", m.URLs) {
 				urls = append(urls, map[string]string{"url": u.URL, "expanded": u.Expanded, "display": u.Display})
 			}
 			ev.Metadata["urls"] = urls
 		}
 		if len(m.Reactions) > 0 {
 			var reactions []map[string]string
-			for _, re := range m.Reactions {
+			for _, re := range domain.AtMost(ev, "reactions", m.Reactions) {
 				reactions = append(reactions, map[string]string{"sender_id": re.SenderID, "reaction": re.ReactionKey, "event_id": re.EventID, "created_at": re.CreatedAt})
 			}
 			ev.Metadata["reactions"] = reactions
@@ -722,7 +745,7 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 			if u == "" {
 				continue
 			}
-			ev.Media = append(ev.Media, domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), mediaDir, id+"-"+basename(u))})
+			ev.AddMedia(domain.Media{URL: u, BlobKey: path.Join(path.Dir(raw.Member), mediaDir, id+"-"+basename(u))})
 		}
 		return []domain.Event{ev}, nil
 	}
@@ -786,7 +809,7 @@ func unknown(raw provider.RawRecord, reason string) []domain.Event {
 const previewRunes = 240
 
 func preview(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
+	s := strings.ToValidUTF8(string(b[:min(len(b), (previewRunes+1)*utf8.UTFMax)]), "")
 	if utf8.RuneCountInString(s) <= previewRunes {
 		return s
 	}
@@ -964,7 +987,7 @@ func parseTwitterTime(s string) time.Time {
 		return time.Time{}
 	}
 	for _, l := range []string{twitterTimeLayout, time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006.01.02"} {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := bundle.ParseTime(l, s); err == nil {
 			return t.UTC()
 		}
 	}

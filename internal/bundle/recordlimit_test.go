@@ -230,3 +230,112 @@ func TestImporterRecordLimit(t *testing.T) {
 		t.Errorf("events before the oversized record = %d, want 1", len(evs))
 	}
 }
+
+// Many small values take far more memory decoded than as text: they are
+// counted before.
+func TestRecordValuesAreBounded(t *testing.T) {
+	type node struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+		Dict  []node `json:"dict"`
+	}
+	list := func(value string, n int) string { return "[" + strings.Repeat(value+",", n-1) + value + "]" }
+	for name, tc := range map[string]struct {
+		doc  string
+		fail bool
+	}{
+		// The document is one value, its list another.
+		"objects":         {`{"dict":` + list(" {}", MaxRecordValues-1) + `}`, true},
+		"one object less": {`{"dict":` + list(" { }", MaxRecordValues-2) + `}`, false},
+		"numbers":         {`{"other":` + list("1", MaxRecordValues-1) + `}`, true},
+		"one number less": {`{"other":` + list("1", MaxRecordValues-2) + `}`, false},
+		"nested":          {`{"dict":[{"dict":` + list(`{"dict":[]}`, MaxRecordValues/2) + `}]}`, true},
+		"after a string":  {`{"name":"\\\"","other":` + list("1", MaxRecordValues-1) + `}`, true},
+		"text, no values": {`{"name":"` + strings.Repeat(`,[{\"`, MaxRecordValues) + `"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var errs [3]error
+			allocated := allocatedDuring(func() {
+				var v node
+				errs[0] = ReadJSON(strings.NewReader(tc.doc), &v)
+				errs[1] = StreamJSONArray(strings.NewReader("["+tc.doc+"]"), nil, func(json.RawMessage) error { return nil }, nil)
+				errs[2] = StreamJSVarArray(strings.NewReader("x = ["+tc.doc+"]"), func(json.RawMessage) error { return nil })
+			})
+			for i, err := range errs {
+				if errors.Is(err, ErrTooManyValues) != tc.fail || !tc.fail && err != nil {
+					t.Errorf("%d: %v; want it refused: %v", i, err, tc.fail)
+				}
+			}
+			// Three readers, each with a buffer that grows by doubling.
+			if limit := uint64(3*5*len(tc.doc) + 1<<20); tc.fail && allocated > limit {
+				t.Errorf("allocated %d MB for %d MB of JSON", allocated>>20, len(tc.doc)>>20)
+			}
+		})
+	}
+}
+
+func TestRecordDecoderKeepsNumbers(t *testing.T) {
+	dec := NewRecordLimitedDecoder(strings.NewReader(`{"id":12345678901234567890}`), 0)
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil || v["id"] != json.Number("12345678901234567890") {
+		t.Errorf("%v, %v", v, err)
+	}
+}
+
+// A record is at most as long as the limit when it is written as part of a
+// payload, too: encoding/json makes six bytes of a "<".
+func TestEscapedRecordIsBounded(t *testing.T) {
+	const limit = 6000
+	for name, tc := range map[string]struct {
+		text string
+		fail bool
+	}{
+		"as long as allowed": {strings.Repeat("<", limit/6-1), false},
+		"longer":             {strings.Repeat("<>&", limit/18+1), true},
+		"nothing to escape":  {strings.Repeat("y", limit-100), false},
+		"line separators":    {strings.Repeat("\u2028\u2029", limit/12-1), false},
+		"more of them":       {strings.Repeat("\u2028\u2029", limit/12+1), true},
+		"no UTF-8":           {strings.Repeat("\xff", limit/3+1), true},
+	} {
+		var raw json.RawMessage
+		err := NewRecordLimitedDecoder(strings.NewReader(`"`+tc.text+`"`), limit).Decode(&raw)
+		if tc.fail != errors.Is(err, ErrRecordTooLarge) || !tc.fail && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if b, _ := json.Marshal(raw); err == nil && int64(len(b)) != escapedSize(raw) {
+			t.Errorf("%s: written as %d bytes, counted %d", name, len(b), escapedSize(raw))
+		}
+	}
+}
+
+// One text of a record is at most maxRecordText long when it is decoded.
+func TestLongTextIsRefused(t *testing.T) {
+	const third = maxRecordText / 3
+	for name, tc := range map[string]struct {
+		record string
+		long   bool
+	}{
+		"as long as allowed":  {`["a","` + strings.Repeat("x", maxRecordText) + `"]`, false},
+		"longer":              {`["a","` + strings.Repeat("x", maxRecordText+1) + `"]`, true},
+		"a name":              {`{"` + strings.Repeat("x", maxRecordText+1) + `":1}`, true},
+		"no UTF-8":            {`{"a":"` + strings.Repeat("\xff", third) + `"}`, false},
+		"no UTF-8, longer":    {`{"a":"` + strings.Repeat("\xff", third+1) + `"}`, true},
+		"many":                {`["` + strings.Repeat(strings.Repeat("x", 1<<20)+`","`, 30) + `"]`, false},
+		"a number":            {`[1,` + strings.Repeat("1", maxRecordText+1) + `,"a"]`, true},
+		"a number at the end": {`{"a":` + strings.Repeat("1", maxRecordText+1) + `}`, true},
+		"numbers":             {`["a"` + strings.Repeat(","+strings.Repeat("1", 1<<20), 30) + `]`, false},
+		"with quotes":         {`["` + strings.Repeat(`\"`, maxRecordText/2+1) + `"]`, true},
+	} {
+		for _, long := range []bool{false, true} {
+			var r io.Reader = strings.NewReader(tc.record)
+			if long {
+				r = LongRecords(r)
+			}
+			var raw json.RawMessage
+			if err := NewRecordLimitedDecoder(r, 0).Decode(&raw); tc.long != errors.Is(err, ErrRecordTooLarge) || !tc.long && err != nil {
+				t.Errorf("%s, %v: %v", name, long, err)
+			}
+		}
+	}
+}

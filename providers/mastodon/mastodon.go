@@ -383,15 +383,19 @@ func normalizeStatus(raw provider.RawRecord, a activity) []domain.Event {
 	content, lang, others := statusText(n)
 	author := firstNonEmpty(string(n.AttributedTo), string(a.Actor))
 	vis := visibility(author, to, cc)
+	body, cut := plainText(content)
 	ev := domain.Event{
 		SourceID: sourceID, ExternalID: "status:" + string(n.ID),
 		Type: "mastodon.post", Category: domain.CategoryContent,
 		OccurredAt:       parseTime(published),
 		Actor:            authorHandle(author, string(n.URL)),
 		Title:            "Post",
-		Body:             plain(content),
+		Body:             body,
 		ThreadExternalID: firstNonEmpty(string(n.Conversation), string(n.Context), "status:"+string(n.ID)),
 		Metadata:         map[string]any{"visibility": vis},
+	}
+	if cut {
+		ev.Metadata["text_cut"] = true
 	}
 	if vis == "direct" {
 		ev.Type, ev.Category, ev.Title = "mastodon.direct", domain.CategoryMessage, "Direct message"
@@ -539,7 +543,7 @@ func statusAttachments(ev *domain.Event, raw provider.RawRecord, list list, link
 			}
 			continue
 		}
-		ev.Media = append(ev.Media, m)
+		ev.AddMedia(m)
 		alts = append(alts, string(a.Name)) // by position, like the media
 	}
 	setList(ev, "links", links)
@@ -650,7 +654,7 @@ func normalizeProfile(raw provider.RawRecord) []domain.Event {
 	var alts []string // by position, like the media
 	for _, img := range []attachment{a.Icon, a.Image} {
 		if m, ok := media(raw.Member, img.address(), string(img.MediaType)); ok {
-			ev.Media = append(ev.Media, m)
+			ev.AddMedia(m)
 			alts = append(alts, firstNonEmpty(string(img.Summary), string(img.Name)))
 		}
 	}
@@ -686,7 +690,7 @@ func visibility(author string, to, cc refs) string {
 		}
 	}
 	for _, r := range append(append(refs{}, to...), cc...) {
-		if (author != "" && r == author+"/followers") || (author == "" && strings.HasSuffix(r, "/followers")) {
+		if of, ok := strings.CutSuffix(r, "/followers"); ok && (author == "" || of == author) {
 			return "private" // followers only
 		}
 	}
@@ -818,9 +822,18 @@ func handle(actorURI string) string {
 // never closes has swallowed the rest of the document, which is text to keep:
 // it is read again as HTML — a few times at most, then kept as it is, so that
 // a document made of unclosed elements costs no more than a few passes.
+//
+// Of a text that is much longer than an event keeps, the rest is not read; it
+// then ends in "…".
 func plain(s string) string {
+	text, _ := plainText(s)
+	return text
+}
+
+// plainText is plain, and tells whether there was more.
+func plainText(s string) (text string, cut bool) {
 	if !strings.ContainsAny(s, "<&") {
-		return strings.TrimSpace(s)
+		return strings.TrimSpace(s), false
 	}
 	var b strings.Builder
 	for pass := 0; s != ""; pass++ {
@@ -831,10 +844,16 @@ func plain(s string) string {
 		}
 		s = rest
 	}
-	return tidy(b.String())
+	if text = tidy(b.String()); b.Len() > maxText {
+		return text + "…", true
+	}
+	return text, false
 }
 
 const maxUnclosedPasses = 4
+
+// maxText is how much text of a status is read.
+const maxText = 2 * domain.MaxBodyBytes
 
 // htmlText writes the text of s to b and returns what an unclosed <script>,
 // <style> or comment swallowed ("" when none did).
@@ -843,6 +862,9 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 	raw := false             // inside <script> or <style>
 	var held strings.Builder // its content so far
 	for {
+		if b.Len() > maxText {
+			return ""
+		}
 		tt := z.Next()
 		switch tt {
 		case html.ErrorToken:
@@ -1011,27 +1033,29 @@ func notMarkup(b, held *strings.Builder, z *html.Tokenizer, doctype bool) {
 // tidy drops empty lines around the text and leaves at most one between
 // paragraphs. Indentation stays: Mastodon shows it.
 func tidy(s string) string {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	var out []string
-	empty := 0
-	for _, l := range lines {
-		l = strings.TrimRight(l, " \t")
+	var b strings.Builder
+	empty := false
+	for l := range strings.SplitSeq(s, "\n") {
+		l = strings.TrimRight(strings.TrimSuffix(l, "\r"), " \t")
 		if strings.TrimSpace(l) == "" {
-			empty++
+			empty = true
 			continue
 		}
-		if len(out) > 0 && empty > 0 {
-			out = append(out, "")
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+			if empty {
+				b.WriteByte('\n')
+			}
 		}
-		empty = 0
-		out = append(out, l)
+		empty = false
+		b.WriteString(l)
 	}
-	return strings.Join(out, "\n")
+	return b.String()
 }
 
 func parseTime(s string) time.Time {
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05"} {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := bundle.ParseTime(layout, s); err == nil {
 			return t.UTC()
 		}
 	}
@@ -1087,7 +1111,7 @@ func unknown(raw provider.RawRecord, reason string) []domain.Event {
 const previewRunes = 240
 
 func preview(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
+	s := strings.ToValidUTF8(string(b[:min(len(b), (previewRunes+1)*utf8.UTFMax)]), "")
 	if utf8.RuneCountInString(s) <= previewRunes {
 		return s
 	}

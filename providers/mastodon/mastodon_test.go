@@ -549,3 +549,24 @@ func TestProfileOfMastodon46AndVoters(t *testing.T) {
 		t.Errorf("voters = %v, want none", v)
 	}
 }
+
+// Of a text with too many lines the end is not read, and the event says so.
+func TestPlainTextSaysThatItWasCut(t *testing.T) {
+	if got, cut := plainText("<p>first</p>" + strings.Repeat("<br>", maxText+1) + "<p>second</p>"); !cut || got != "first…" {
+		t.Errorf("%q, %v", got, cut)
+	}
+	if got, cut := plainText("<p>first</p>" + strings.Repeat("<br>", maxText/2) + "<p>second</p>"); cut || got != "first\n\nsecond" {
+		t.Errorf("%q, %v", got, cut)
+	}
+}
+
+// A long author costs nothing for each of many recipients.
+func TestVisibilityOfManyRecipients(t *testing.T) {
+	author, to := strings.Repeat("x", 1<<20), make(refs, 1000)
+	if n := testing.AllocsPerRun(1, func() { _ = visibility(author, to, nil) }); n > 10 {
+		t.Errorf("%v allocations", n)
+	}
+	if got := visibility(author, append(to, author+"/followers"), nil); got != "private" {
+		t.Error(got)
+	}
+}

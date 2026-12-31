@@ -3,10 +3,12 @@ package tiktok
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"path"
 	"strings"
 
+	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/provider"
 )
 
@@ -71,6 +73,10 @@ func (textEx) Match(member string) bool {
 
 const chatHeading = "chat history with"
 
+// maxTextRecord is how long a record may be, which ends at an empty line. The
+// longest comment or message is some KiB.
+const maxTextRecord = 8 << 20
+
 func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
 	kind, _ := textSection(member)
 	sc := bufio.NewScanner(r)
@@ -78,7 +84,8 @@ func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) 
 
 	thread := ""
 	var keys []string // insertion order, so the payload is deterministic
-	fields := map[string]string{}
+	fields := map[string]*strings.Builder{}
+	size := 0
 	last := ""
 	flush := func() error {
 		if len(keys) == 0 {
@@ -86,9 +93,9 @@ func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) 
 		}
 		obj := make(map[string]string, len(keys))
 		for _, k := range keys {
-			obj[k] = fields[k]
+			obj[k] = fields[k].String()
 		}
-		keys, fields, last = nil, map[string]string{}, ""
+		keys, fields, size, last = nil, map[string]*strings.Builder{}, 0, ""
 		payload, err := json.Marshal(obj)
 		if err != nil {
 			return err
@@ -116,7 +123,7 @@ func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) 
 			if err := flush(); err != nil {
 				return err
 			}
-			thread = chatPartner(strings.TrimLeft(trimmed, "> "))
+			thread = bundle.RepeatedName(chatPartner(strings.TrimLeft(trimmed, "> ")))
 			continue
 		}
 		k, v, ok := strings.Cut(line, ":")
@@ -134,12 +141,16 @@ func (textEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) 
 			if _, seen := fields[key]; !seen {
 				keys = append(keys, key)
 			}
-			fields[key] = strings.TrimSpace(v)
+			fields[key] = &strings.Builder{}
+			_, _ = fields[key].WriteString(strings.TrimSpace(v))
 			last = key
-			continue
+		} else if last == "" {
+			continue // of no record
+		} else {
+			_, _ = fields[last].WriteString("\n" + line) // continuation of a multi-line value
 		}
-		if last != "" {
-			fields[last] += "\n" + line // continuation of a multi-line value
+		if size += len(line) + 1; size > maxTextRecord {
+			return fmt.Errorf("a record of more than %d bytes", maxTextRecord)
 		}
 	}
 	if err := sc.Err(); err != nil {

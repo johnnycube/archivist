@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/johnnycube/archivist/internal/bundle"
 )
 
 // Day/month orders a transcript can be written in.
@@ -119,7 +121,7 @@ func parseHeader(line string) (header, bool) {
 		if !ok {
 			continue
 		}
-		if t, err := time.Parse(layout+" "+clockLayout, a+"/"+b+"/"+c+" "+clock); err == nil {
+		if t, err := bundle.ParseTime(layout+" "+clockLayout, a+"/"+b+"/"+c+" "+clock); err == nil {
 			h.times[o] = t // time.Parse without a zone yields UTC
 		}
 	}

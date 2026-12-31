@@ -92,7 +92,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -455,8 +454,12 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeKeepNote(base, raw)
 	case "chat_message":
 		return normalizeChatMessage(base, raw)
-	case "hangouts_conversation":
-		return normalizeHangoutsConversation(base, raw)
+	case "hangouts_conversation": // without events, or not readable
+		if _, err := openHangouts(raw.Payload); err != nil {
+			return nil, err
+		}
+	case "hangouts_event":
+		return normalizeHangoutsEvent(base, raw)
 	case "photo_meta":
 		return normalizePhotoMeta(base, raw)
 	case bundle.SkippedArrayKind:
@@ -763,57 +766,56 @@ func unknown(base domain.Event, raw provider.RawRecord, title string, fields map
 
 // ---- helpers ----
 
+var headerSpaces = strings.NewReplacer("-", " ", "_", " ")
+
 // headerKey normalizes a CSV header: no BOM, lower case, "Video-ID" and
 // "video_id" read as "video id".
 func headerKey(h string) string {
 	h = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff")))
-	return strings.NewReplacer("-", " ", "_", " ").Replace(h)
+	return headerSpaces.Replace(h)
 }
 
 // field finds a CSV column tolerantly: a header equal to want wins, else the
 // first header (in sorted order, so the choice is stable) that contains want
 // and none of the not words. Matching ignores case and a leading BOM.
 func field(row map[string]string, want string, not ...string) string {
-	headers := make([]string, 0, len(row))
+	var equal, similar *string // the first header of each
 	for h := range row {
-		headers = append(headers, h)
-	}
-	sort.Strings(headers)
-	for _, h := range headers {
-		if headerKey(h) == want {
-			return strings.TrimSpace(row[h])
-		}
-	}
-next:
-	for _, h := range headers {
 		k := headerKey(h)
-		if !strings.Contains(k, want) {
-			continue
+		switch {
+		case k == want:
+			equal = first(equal, h)
+		case strings.Contains(k, want) && !slices.ContainsFunc(not, func(n string) bool { return strings.Contains(k, n) }):
+			similar = first(similar, h)
 		}
-		for _, n := range not {
-			if strings.Contains(k, n) {
-				continue next
-			}
-		}
-		return strings.TrimSpace(row[h])
 	}
-	return ""
+	if equal == nil {
+		equal = similar
+	}
+	if equal == nil {
+		return ""
+	}
+	return strings.TrimSpace(row[*equal])
+}
+
+// first is the one of two headers that comes first.
+func first(a *string, b string) *string {
+	if a != nil && *a < b {
+		return a
+	}
+	return &b
 }
 
 // sniff returns the first value (in header order) that ok accepts; it stands in
 // for field when the CSV headers are localized.
-func sniff(row map[string]string, ok func(string) bool) string {
-	headers := make([]string, 0, len(row))
-	for h := range row {
-		headers = append(headers, h)
-	}
-	sort.Strings(headers)
-	for _, h := range headers {
-		if v := strings.TrimSpace(row[h]); ok(v) {
-			return v
+func sniff(row map[string]string, ok func(string) bool) (value string) {
+	var header *string
+	for h, v := range row {
+		if v = strings.TrimSpace(v); v != "" && (header == nil || h < *header) && ok(v) {
+			header, value = &h, v
 		}
 	}
-	return ""
+	return value
 }
 
 var timeLayouts = []string{
@@ -827,7 +829,7 @@ var timeLayouts = []string{
 func parseTime(s string) time.Time {
 	s = strings.TrimSpace(s)
 	for _, layout := range timeLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := bundle.ParseTime(layout, s); err == nil {
 			return t.UTC()
 		}
 	}

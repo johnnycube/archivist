@@ -204,6 +204,7 @@ func (playlistEx) Extract(member string, r io.Reader, emit func(provider.RawReco
 		}
 		items := pl.Items
 		pl.Items = nil
+		pl.Name = domain.TruncateUTF8(pl.Name, domain.MaxTitleBytes) // each item repeats it
 		payload, err := json.Marshal(playlistInfo{playlist: pl, ItemCount: len(items)})
 		if err != nil {
 			return err
@@ -595,9 +596,9 @@ func parseTime(s, layout, fallback string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	t, err := time.Parse(layout, s)
+	t, err := bundle.ParseTime(layout, s)
 	if err != nil {
-		if t, err = time.Parse(fallback, s); err != nil {
+		if t, err = bundle.ParseTime(fallback, s); err != nil {
 			return time.Time{}
 		}
 	}

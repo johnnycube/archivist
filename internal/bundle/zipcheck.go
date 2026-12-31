@@ -18,6 +18,10 @@ func (e *LimitError) Error() string {
 	return fmt.Sprintf("archive exceeds %s=%d", e.Limit, e.Max)
 }
 
+// maxNameBytes is the longest path a file in an archive may have, the longest
+// one Linux can unpack. Events repeat it for each of their attachments.
+const maxNameBytes = 4096
+
 // ZIP structure constants (APPNOTE 4.3.12–4.3.16), as in archive/zip/struct.go.
 const (
 	dirHeaderSig = 0x02014b50
@@ -96,9 +100,12 @@ func walkCandidates(r io.ReaderAt, size int64, end directoryEnd, lim Limits) (en
 func walkDirectory(r io.Reader, lim Limits) (entries int, bytes int64, err error) {
 	br := bufio.NewReader(r)
 	for {
-		variable, ok := nextDirectoryHeader(br)
+		name, variable, ok := nextDirectoryHeader(br)
 		if !ok {
 			return entries, bytes, nil // the directory ends where a header does not parse
+		}
+		if name > maxNameBytes {
+			return entries, bytes, &LimitError{Limit: "MaxNameBytes", Max: maxNameBytes}
 		}
 		entries++
 		bytes += dirHeaderLen + int64(variable)
@@ -112,17 +119,18 @@ func walkDirectory(r io.Reader, lim Limits) (entries int, bytes int64, err error
 }
 
 // nextDirectoryHeader consumes one central-directory header and reports the
-// length of its variable part, or ok = false at the first thing that is not a
+// length of the name and of its whole variable part, or ok = false at the first thing that is not a
 // complete header — where Reader.init stops too, so that is not an error.
-func nextDirectoryHeader(br *bufio.Reader) (variable int, ok bool) {
+func nextDirectoryHeader(br *bufio.Reader) (name, variable int, ok bool) {
 	var hdr [dirHeaderLen]byte
 	if _, err := io.ReadFull(br, hdr[:]); err != nil || binary.LittleEndian.Uint32(hdr[:]) != dirHeaderSig {
-		return 0, false
+		return 0, 0, false
 	}
 	// file name, extra field and file comment lengths
-	variable = int(binary.LittleEndian.Uint16(hdr[28:])) + int(binary.LittleEndian.Uint16(hdr[30:])) + int(binary.LittleEndian.Uint16(hdr[32:]))
+	name = int(binary.LittleEndian.Uint16(hdr[28:]))
+	variable = name + int(binary.LittleEndian.Uint16(hdr[30:])) + int(binary.LittleEndian.Uint16(hdr[32:]))
 	n, err := br.Discard(variable)
-	return variable, err == nil && n == variable
+	return name, variable, err == nil && n == variable
 }
 
 // directoryEnd is what the end-of-central-directory record(s) declare.

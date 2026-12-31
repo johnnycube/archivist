@@ -239,7 +239,7 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 	if tok != json.Delim('{') {
 		return fmt.Errorf("decode json: expected an object, got %v", tok)
 	}
-	fields := map[string]any{}
+	fields := accountFields{emit: emit}
 	for dec.More() {
 		name, err := dec.Token()
 		if err != nil {
@@ -277,10 +277,8 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 			return err
 		}
 		if v.Scalar {
-			if whole, ok := v.Complete(); ok {
-				fields[key] = whole
-			} else {
-				fields[key] = v.Preview()
+			if err := fields.add(key, v); err != nil {
+				return err
 			}
 			continue
 		}
@@ -292,14 +290,50 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 			return err
 		}
 	}
-	if len(fields) == 0 {
+	return fields.flush()
+}
+
+// maxFieldBytes is how much of the account's fields goes into one record: they
+// are held until it is complete.
+const maxFieldBytes = 32 << 10
+
+// accountFields collects the scalar fields of the account.
+type accountFields struct {
+	emit    func(provider.RawRecord) error
+	fields  map[string]any
+	size    int
+	records int
+}
+
+func (a *accountFields) add(key string, v jsonpreview.Rendering) error {
+	if a.fields == nil {
+		a.fields = map[string]any{}
+	}
+	text := v.Preview()
+	a.fields[key] = text
+	if whole, ok := v.Complete(); ok {
+		a.fields[key] = whole
+	}
+	if a.size += len(key) + len(text); a.size < maxFieldBytes {
 		return nil
 	}
-	payload, err := json.Marshal(unknownSection{Section: "account fields", Fields: fields})
+	return a.flush()
+}
+
+func (a *accountFields) flush() error {
+	if len(a.fields) == 0 {
+		return nil
+	}
+	section := "account fields"
+	if a.records++; a.records > 1 { // part of the record's id
+		section += " " + strconv.Itoa(a.records)
+	}
+	payload, err := json.Marshal(unknownSection{Section: section, Fields: a.fields})
 	if err != nil {
 		return err
 	}
-	return emit(rec("unknown", payload))
+	a.fields, a.size = nil, 0
+	return a.emit(rec("unknown", payload))
 }
 
 type unknownSection struct {
@@ -361,8 +395,12 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		ev.Title = "Message in channel " + channel
 		ev.Body = string(m.Contents)
 		ev.Metadata["channel_id"] = channel
-		if urls := attachments(m.Attachments); len(urls) > 0 {
+		urls, more := attachments(m.Attachments)
+		if len(urls) > 0 {
 			ev.Metadata["attachments"] = urls // remote CDN links, not archive members
+		}
+		if more > 0 {
+			ev.Metadata["attachments_omitted"] = more
 		}
 		return one(ev), nil
 
@@ -574,7 +612,7 @@ var timeLayouts = []string{
 func parseTime(s string) time.Time {
 	s = strings.TrimSpace(s)
 	for _, layout := range timeLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := bundle.ParseTime(layout, s); err == nil {
 			return t.UTC()
 		}
 	}
@@ -593,15 +631,22 @@ func snowflakeTime(id string) time.Time {
 }
 
 // attachments reads the Attachments field: URLs separated by spaces (an array
-// is accepted too).
-func attachments(raw json.RawMessage) []string {
+// is accepted too), the first ones, and how many more there are.
+func attachments(raw json.RawMessage) (urls []string, more int) {
 	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return strings.Fields(s)
+	if json.Unmarshal(raw, &s) != nil {
+		_ = json.Unmarshal(raw, &urls)
+		more = max(len(urls)-domain.MaxEventMedia, 0)
+		return urls[:len(urls)-more], more
 	}
-	var list []string
-	_ = json.Unmarshal(raw, &list)
-	return list
+	for u := range strings.FieldsSeq(s) {
+		if len(urls) == domain.MaxEventMedia {
+			more++
+			continue
+		}
+		urls = append(urls, u)
+	}
+	return urls, more
 }
 
 func one(ev domain.Event) []domain.Event { return []domain.Event{ev} }

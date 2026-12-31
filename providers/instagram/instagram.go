@@ -239,7 +239,7 @@ func normalizePost(base domain.Event, raw provider.RawRecord) ([]domain.Event, e
 	}
 	for _, m := range po.Media {
 		if m.URI != "" {
-			ev.Media = append(ev.Media, domain.Media{BlobKey: m.URI})
+			ev.AddMedia(domain.Media{BlobKey: m.URI})
 		}
 	}
 	ev.OccurredAt = meta.UnixSec(ts)
