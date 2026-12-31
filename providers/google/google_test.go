@@ -57,7 +57,7 @@ func checkCoverage(t *testing.T, events []domain.Event, cov *domain.Coverage, wa
 		}
 		switch ev.Type {
 		case "google.unknown":
-		case "google.chat.message", "google.hangouts.message":
+		case "google.chat.message", "google.hangouts.message", "google.mail.message":
 			if ev.Actor == "" || ev.ThreadExternalID == "" {
 				t.Errorf("message without actor or thread: %+v", ev)
 			}
@@ -82,12 +82,13 @@ func TestImportTakeoutYouTube(t *testing.T) {
 
 	checkCoverage(t, events, cov, enPerType)
 	// search-history.json and My Activity/YouTube/MyActivity.json each repeat a
-	// watch record verbatim; My Contacts repeats a card of All Contacts.
-	if cov.Duplicates != 3 {
-		t.Errorf("Duplicates = %d, want 3", cov.Duplicates)
+	// watch record verbatim; My Contacts repeats a card of All Contacts,
+	// Sent.mbox a message of the other one.
+	if cov.Duplicates != 4 {
+		t.Errorf("Duplicates = %d, want 4", cov.Duplicates)
 	}
-	if cov.Mapped != 38 || cov.Generic != 6 {
-		t.Errorf("Mapped/Generic members = %d/%d, want 38/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
+	if cov.Mapped != 40 || cov.Generic != 6 {
+		t.Errorf("Mapped/Generic members = %d/%d, want 40/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
 	}
 
 	// Watch history: prefix stripped, channel kept, re-watch is its own event.
@@ -193,6 +194,7 @@ func TestImportLocalizedTakeout(t *testing.T) {
 	checkCoverage(t, events, cov, map[string]int{
 		"google.calendar.event":        1,
 		"google.contacts.contact":      1,
+		"google.mail.message":          1,
 		"google.youtube.watch":         2,
 		"google.youtube.comment":       1,
 		"google.youtube.subscribe":     1,
@@ -285,7 +287,9 @@ func TestMatch(t *testing.T) {
 		"Takeout/Google Photos/Photos from 2024/IMG_0001.jpg.supplemental-metad.json":          true,
 		"Takeout/Google Photos/Photos from 2024/metadata.json":                                 false,
 		"Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                                  false,
-		"Takeout/Mail/All mail Including Spam and Trash.mbox":                                  false,
+		"Takeout/Mail/All mail Including Spam and Trash.mbox":                                  true,
+		"Takeout/Drive/old.mbox":                                                               false,
+		"Takeout/Mail/User Settings/Filters.json":                                              false,
 		"Takeout/Calendar/Personal.ics":                                                        true,
 		"Takeout/Google Play Store/subscriptions/subscriptions.csv":                            false,
 		"Takeout/YouTube und YouTube Music/Verlauf/Irgendwas.json":                             true,

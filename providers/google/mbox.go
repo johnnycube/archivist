@@ -1,0 +1,118 @@
+package google
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"io"
+	"regexp"
+)
+
+// An mbox file is one message after another, each below a separator line that
+// begins with "From " ("From 1789012345678901234@xxx Mon Sep 01 08:12:44 +0000
+// 2026" in Takeout). A line of a message that begins so has a ">" before it.
+//
+// The file is read here, not by emersion/go-mbox: that reader reports a read
+// error once and the end of the file from then on, so a damaged archive could
+// pass for a shorter one; it takes any line beginning with "From " for a
+// separator, and does not tell what the separator says.
+
+var (
+	separatorRe = regexp.MustCompile(`^From \S+ .*\b\d\d:\d\d(:\d\d)?\b.*\b\d{4}\s*$`)
+	// takeoutSeparatorRe is what Takeout writes. A file that begins with it
+	// has no other, so nothing a sender wrote into a message can pass for one.
+	takeoutSeparatorRe = regexp.MustCompile(`^From \d+@xxx .*\b\d\d:\d\d:\d\d\b.*\b\d{4}\s*$`)
+)
+
+const mboxBuffer = 64 << 10
+
+// mailbox hands out the messages of an mbox file one at a time; Read reads the
+// current one.
+type mailbox struct {
+	r *bufio.Reader
+	// separator is the line above the current message, "" for what a file has
+	// before its first.
+	separator string
+	form      *regexp.Regexp
+
+	err     error  // of the file; io.EOF at its end
+	next    string // the separator the current message ended at
+	ended   bool   // the current message
+	pending []byte // of the current message, not read yet
+	blank   []byte // an empty line; it is the message's only if a line follows
+	midLine bool
+	// possible says that the line may be a separator: the first of the file,
+	// or below an empty one.
+	possible bool
+}
+
+func newMailbox(r io.Reader) *mailbox {
+	return &mailbox{r: bufio.NewReaderSize(r, mboxBuffer), form: separatorRe, possible: true}
+}
+
+// advance goes to the next message, past what is left of the current one. It
+// reports false at the end of the file.
+func (m *mailbox) advance() (bool, error) {
+	if _, err := io.Copy(io.Discard, m); err != nil {
+		return false, err
+	}
+	if m.next == "" {
+		return false, nil
+	}
+	m.separator, m.next, m.ended = m.next, "", false
+	return true, nil
+}
+
+func (m *mailbox) Read(p []byte) (int, error) {
+	for len(m.pending) == 0 {
+		if m.ended {
+			return 0, io.EOF
+		}
+		if m.err != nil {
+			return 0, m.err
+		}
+		m.fill()
+	}
+	n := copy(p, m.pending)
+	m.pending = m.pending[n:]
+	return n, nil
+}
+
+// fill reads a line, or a piece of a long one.
+func (m *mailbox) fill() {
+	line, err := m.r.ReadSlice('\n')
+	whole := !errors.Is(err, bufio.ErrBufferFull)
+	if err != nil && whole {
+		m.err = err
+	}
+	start := !m.midLine
+	m.midLine = !whole
+	if start && len(line) > 0 {
+		if m.possible && whole && m.isSeparator(line) {
+			m.next, m.ended, m.blank = string(bytes.TrimSpace(line)), true, nil
+			return
+		}
+		m.possible = len(bytes.TrimRight(line, "\r\n")) == 0
+		if m.possible {
+			m.pending, m.blank = m.blank, bytes.Clone(line)
+			return
+		}
+		if quoted := bytes.TrimLeft(line, ">"); len(quoted) < len(line) && bytes.HasPrefix(quoted, []byte("From ")) {
+			line = line[1:]
+		}
+	}
+	// line is good until the next read, which is when pending is used up.
+	if m.pending = line; len(m.blank) > 0 {
+		m.pending, m.blank = append(m.blank, line...), nil
+	}
+}
+
+func (m *mailbox) isSeparator(line []byte) bool {
+	if !bytes.HasPrefix(line, []byte("From ")) || !m.form.Match(line) {
+		return false
+	}
+	if m.separator == "" && takeoutSeparatorRe.Match(line) {
+		m.form = takeoutSeparatorRe
+	}
+	return true
+}

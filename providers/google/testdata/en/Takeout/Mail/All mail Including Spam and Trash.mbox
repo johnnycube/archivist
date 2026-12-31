@@ -1,0 +1,64 @@
+From 1790000000000000001@xxx Mon Mar 04 09:15:00 +0000 2024
+X-GM-THRID: 1790000000000000001
+X-Gmail-Labels: Inbox,Important,"Trips, 2024"
+Delivered-To: jane@example.com
+Received: by 2002:a05:0:0:0:0:0:0 with SMTP id x1; Mon, 4 Mar 2024 01:15:00 -0800 (PST)
+Message-ID: <trip-1@example.net>
+From: =?UTF-8?Q?J=C3=B6rg_Example?= <joerg@example.net>
+To: Jane Doe <jane@example.com>, "Example, Bob" <bob@example.com>
+Cc: eve@example.com
+Subject: =?UTF-8?B?UGFja2luZyBsaXN0IPCfjpI=?=
+Date: Mon, 4 Mar 2024 10:15:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Tent, stove, and the gr=C3=BCne bag.
+
+>From the hut it is two hours.
+--inner
+Content-Type: text/html; charset="UTF-8"
+
+<p>Tent, stove, and the <b>grüne</b> bag.</p>
+--inner--
+--outer
+Content-Type: application/pdf; name="map.pdf"
+Content-Disposition: attachment; filename="map.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+JVBERi0xLjQK
+--outer--
+
+From 1790000000000000002@xxx Mon Mar 04 10:00:00 +0000 2024
+X-GM-THRID: 1790000000000000001
+X-Gmail-Labels: Sent
+Message-ID: <trip-2@example.com>
+In-Reply-To: <trip-1@example.net>
+From: Jane Doe <jane@example.com>
+To: joerg@example.net
+Subject: Re: Packing list
+Date: Mon, 4 Mar 2024 11:00:00 +0100
+Content-Type: text/plain; charset="UTF-8"
+
+I bring the stove.
+
+From 1790000000000000003@xxx Tue Mar 05 07:30:00 +0000 2024
+X-GM-THRID: 1790000000000000003
+X-Gmail-Labels: Inbox,Category promotions,Unread
+From: Example Shop <news@shop.example>
+To: jane@example.com
+Subject: Spring sale
+Date: not a date
+Content-Type: text/html; charset="ISO-8859-1"
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><title>Mail</title><style>p { color: red }</style></head><body>
+<table><tr><td>Tents</td><td>20 % off</td></tr></table><p>Gr=FC=DFe,<br>your shop</p>
+<script>track()</script></body></html>

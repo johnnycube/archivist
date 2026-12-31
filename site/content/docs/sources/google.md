@@ -5,8 +5,8 @@ description: Request a Google Takeout in the right format, view and search it in
 weight: 5
 ---
 
-Archivist is a self-hosted viewer for a Google Takeout: it puts your searches, watched videos, visited places, notes and
-chats on a searchable timeline. Takeout sends My Activity and the YouTube history as HTML unless you change both to JSON,
+Archivist is a self-hosted viewer for a Google Takeout: it puts your searches, watched videos, visited places, notes,
+mail and chats on a searchable timeline. Takeout sends My Activity and the YouTube history as HTML unless you change both to JSON,
 and Archivist does not read that HTML.
 
 ## Request it
@@ -62,14 +62,19 @@ Choose the source **Google Takeout** and select all files `takeout-…-001.zip`,
 | Keep | `google.keep.note` |
 | Calendar | `google.calendar.event` with place, people and description |
 | Contacts | `google.contacts.contact` with addresses, numbers and notes |
+| Mail | `google.mail.message` with sender, recipients, labels and text, and the attachments by name and size |
 | Google Chat, Hangouts | `google.chat.message`, `google.hangouts.message` |
 | Google Photos | `google.photos.photo` with date, place, people and the picture |
 
 ## What stays unread
 
-Gmail, Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are kept as
-`google.unknown`, one entry per file. So do not request Gmail for Archivist.
+Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are kept as
+`google.unknown`, one entry per file.
 
+- The attachments of a mail stay in the stored ZIP; the timeline shows their names. Of a mail that is only HTML it shows
+  the text. Spam and trash are in the export too, with the labels Spam and Trash: select the labels you want under
+  **All Mail data included** if you do not want them.
+- All mail is one file and is often the largest of a Takeout. Request it on its own if you have many years of it.
 - Archivist keeps your questions to Gemini, as `google.gemini.prompt`. Answers that are in the export are not read and not
   searchable; they are only in the stored ZIP.
 - Takeout writes each Keep note twice. The JSON file becomes the note, the HTML file beside it a `google.unknown`.

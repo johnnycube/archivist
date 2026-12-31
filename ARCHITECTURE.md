@@ -399,7 +399,7 @@ flowchart TB
 > (`bundle.ImportParts`); there is no file-path contract with staging.
 > `bundle.Limits`: 200 000 entries and a 256 MiB central directory (both
 > checked by `zipcheck.go` *before* `archive/zip` opens the part; a refusal is
-> a typed `*bundle.LimitError`), 20 GiB total, 4 GiB per member, 64 MiB per
+> a typed `*bundle.LimitError`), 20 GiB total, also for one member (all mail of an account is one), 64 MiB per
 > JSON record, 5 million dedupe entries (beyond that
 > `Coverage.DedupeTruncated` is set and the store's upsert is the dedupe),
 > JSON object nesting depth 32 (64 in `jsonwalk`). The coverage report lists
@@ -946,7 +946,7 @@ saved on two platforms) — all **[open]**. Nearer-term provider work is ranked
 in [`docs/platforms.md`](./docs/platforms.md): verifying the fixture-only
 providers against real exports (they are reconciled against public parsers and
 docs, fuzz-tested, but still fixture-only), and the remaining Google Takeout
-products (Gmail, Play Store purchases, Access Log).
+products (Play Store purchases, Access Log).
 
 ---
 

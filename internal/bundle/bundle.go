@@ -43,7 +43,7 @@ type Limits struct {
 // DefaultLimits are conservative defaults suitable for personal exports.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxEntries: 200_000, MaxTotalBytes: 20 << 30, MaxMemberBytes: 4 << 30,
+		MaxEntries: 200_000, MaxTotalBytes: 20 << 30, MaxMemberBytes: 20 << 30, // all mail of an account is one file
 		MaxRecordBytes: DefaultMaxRecordBytes, MaxDirectoryBytes: 256 << 20,
 		MaxDedupeEntries: 5_000_000,
 	}

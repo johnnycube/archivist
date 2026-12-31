@@ -269,6 +269,6 @@ There is no mobile app, and no encryption of the stored data: the archive is as 
 on. Read [Security and privacy](/docs/security/) before you put years of
 messages on a machine.
 
-Use something else if you want a photo library (Immich, PhotoPrism), an archive for Gmail
-(Archivist leaves that part of a Takeout unread), or if you want to look at one export once: choose HTML when you
+Use something else if you want a photo library (Immich, PhotoPrism), a mail client
+(Archivist shows the text of your Gmail and lists the attachments), or if you want to look at one export once: choose HTML when you
 request it, and the service sends you pages that open in a browser.

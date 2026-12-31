@@ -309,6 +309,7 @@ export const EXPORT_GUIDES = [
       'chrome.visit',
       'calendar.event',
       'contacts.contact',
+      'mail.message',
       'maps.activity',
       'play.activity',
       'assistant.query',
