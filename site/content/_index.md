@@ -2,7 +2,7 @@
 title: Archivist
 statement: Archivist is a self-hosted archive for the data exports of your accounts.
 lead: >-
-  Google Takeout, WhatsApp, Instagram, Reddit and eleven other services let you export your own data.
+  Google Takeout, WhatsApp, Instagram, Reddit and twelve other services let you export your own data.
   Archivist reads these exports, keeps the originals, and puts every message, post, search, play and trip on one timeline
   that you can search and filter.
 
@@ -261,7 +261,7 @@ ask for your data: several services send HTML unless you pick JSON, and Archivis
 Archivist fetches nothing. It has no connection to your accounts and no API keys; you request every export yourself and
 upload the file, again whenever you want newer data.
 
-Only the Facebook reader was written against a real export. The other 14 were written from the documented formats and
+Only the Facebook reader was written against a real export. The other 15 were written from the documented formats and
 tested with synthetic files, and the import form marks them as experimental. Expect gaps, and keep the ZIP until you
 have looked at the result.
 

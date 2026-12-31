@@ -29,7 +29,8 @@ Nothing goes to the services your exports come from, and nothing to the project:
 interface loads no script, font or picture from elsewhere, and its content security policy forbids it. Links inside
 events open the original service only when you click them, without telling it where you came from.
 
-The server opens connections to its database, to the object store and to the identity providers you configure.
+The server opens connections to its database, and to the object store, the identity providers and the mail server you
+configure.
 
 ## Logins
 
@@ -71,7 +72,7 @@ Archivist is better off in a private network or a VPN than on a public address. 
 2. Leave `ALLOW_SIGNUP` at `0`.
 3. Set `METRICS_TOKEN`, or block `/metrics` at the proxy. The route names and counts in it are nobody's business.
 4. Leave the application's port on `127.0.0.1`. The database has no port outside the Compose network. Its password in
-   `docker-compose.yml` is the word `archivist`, so do not publish one.
+   `docker-compose.yml` is the word `archivist` unless you set `POSTGRES_PASSWORD`, so do not publish one.
 5. Keep up with [releases](/docs/upgrade/).
 
 ## Delete data

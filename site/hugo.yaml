@@ -8,9 +8,10 @@ enableGitInfo: false
 disableKinds: [taxonomy, term, rss]
 
 # versions:begin (written by shared/versions.py, do not edit)
-defaultContentVersion: v0.1 # the latest release, at the root of the site
+defaultContentVersion: v0.2 # the latest release, at the root of the site
 versions:
-  v0.1: { weight: 1 }
+  v0.2: { weight: 1 }
+  v0.1: { weight: 2 }
   next: { weight: 1000 }
 # versions:end
 
@@ -27,8 +28,10 @@ module:
   mounts:
     # version-mounts:begin (written by shared/versions.py, do not edit)
     - { source: content, target: content, files: ["! releases/**", "! versions.md"], sites: { matrix: { versions: [next] } } }
-    - { source: versions/v0.1/content, target: content, sites: { matrix: { versions: [v0.1] } } }
-    - { source: content/versions.md, target: content/versions.md, sites: { matrix: { versions: [v0.1] } } }
+    - { source: versions/v0.2/content, target: content, sites: { matrix: { versions: [v0.2] } } }
+    - { source: content/versions.md, target: content/versions.md, sites: { matrix: { versions: [v0.2] } } }
+    - { source: versions/v0.1/content, target: content, files: ["! _index.md"], sites: { matrix: { versions: [v0.1] } } }
+    - { source: shared/version-home, target: content, sites: { matrix: { versions: [v0.1] } } }
     # version-mounts:end
     # shared/ is what every docs site has (shared/README.md). The site's own files win over it, so the order matters: of
     # two mounts Hugo takes the first for layouts and the last for assets.

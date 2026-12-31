@@ -10,7 +10,7 @@ database schema when it starts, and there is no way to undo that, so the [backup
 
 Archivist {{< version >}} is the newest release these pages know, and 0.1.0 was the first one. The list of changes of each
 release is on [GitHub](https://github.com/johnnycube/archivist/releases). What you have to do for a release beyond the
-steps below is on this page, at present for the way [from 0.1.0](#from-010).
+steps below is on this page: for the way [from 0.1.1](#from-011), and before that [from 0.1.0](#from-010).
 
 ## Steps
 
@@ -32,9 +32,55 @@ second for a timeline index and 1.5 seconds for the search index; long texts tak
 PostgreSQL has its own versions. This release uses PostgreSQL 16, and a database of one major version cannot be opened
 by the next one: if a release changes it, dump the database before and restore it after, as for a backup.
 
+## From 0.1.1
+
+Version 0.2.0 changes the database schema. Once its server has started, the way back is the [backup](/docs/backup/).
+
+**Look for `POSTGRES_PASSWORD` in your `.env`.** 0.1.1 ignored it, and the database was created with the password
+`archivist`. Now the server logs in with the value in that line. If your database has the old password, remove the
+line, or give the database the new one before you start the server:
+
+```sh
+docker compose exec db psql -U archivist -c "ALTER USER archivist PASSWORD '...'"
+```
+
+Only letters and digits work in it. With another character, such as the `/` in many generated passwords, the server may
+not start; choose a new one then.
+
+**Make the backup [by hand](/docs/backup/#back-up-by-hand).** The script `deploy/backup.sh` comes with 0.2.0, so you do
+not have it before step 3.
+
+**Check the space your users take.** Pictures and other files from an export now count against `MAX_USER_ARCHIVE_GB`
+while an import runs, and an import that would go over it stops. If somebody is close to the 50 GiB of the default,
+raise it before you reprocess.
+
+**Check the proxy.** One address may now make 1200 requests to the API in a minute. If
+[`TRUSTED_PROXIES`](/docs/configuration/) is not set behind a proxy, all users share that number. `API_RATE_LIMIT` changes it.
+
+**If people log in through a provider and have no password,** they confirm a first password, changes to their
+logins and the deletion of the account by logging in again. If the provider never says when somebody logged in, they cannot; there is a
+[setting](/docs/oidc/) for such a provider.
+
+**Reprocess what is read better now.** These imports get new events from the ZIP that is already stored:
+
+- Google Takeout: Gmail, Calendar, Contacts and the Play Store, and My Activity and the YouTube history if you
+  exported them as HTML. A mailbox can add a very large number of events.
+- Instagram: the collections of saved posts.
+
+Events of other imports stay as they are. Only what has an extremely long name or id, of more than 512 bytes, can get
+another id and be replaced when it is reprocessed.
+
+**Look at your `compose.local.yml`.** The server's file system is now read-only except for `/data` and `/tmp`, and the
+container has no capabilities. A program of yours in it cannot write elsewhere, and with `user: root` the server may not
+be able to write to `/data`, which belongs to user 10001.
+
+**If a program of yours uses the API:** `POST /api/auth/oidc/{id}/link` now needs a JSON body with the password, and an
+address under `/api/` that does not exist answers 404 instead of the web page. See [the API](/docs/api/).
+
 ## From 0.1.0
 
-Go through these points before you start with the steps.
+Do what is said here first, then what is said [from 0.1.1](#from-011). Go through these points
+before you start with the steps.
 
 **Read your `.env`.** The Compose file of 0.1.0 passed five settings to the server and ignored the rest. Now every line
 counts, also one you tried out and forgot. Remove what you do not want. Look for these:

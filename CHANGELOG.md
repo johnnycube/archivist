@@ -5,6 +5,40 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+Read the [upgrade page](https://archivist.johanneskueber.com/docs/upgrade/#from-011) first: the database schema changes, and a `POSTGRES_PASSWORD` in `.env` now counts.
+
+### Added
+- Two new sources: Mastodon and Bluesky
+- Google Takeout: Gmail, Calendar, Contacts and the Play Store are read, and so are My Activity and the YouTube history as HTML, Takeout's default
+- Instagram: the collections of saved posts
+- Favourites, notes and tags on events, with filters for them
+- The conversation an event is part of, and a filter for connections. A connection can be renamed
+- Download all events, or the filtered ones, as NDJSON
+- Log in with a passkey, or with a second factor from an authenticator app. `SECRETS_KEY` encrypts its secrets in the database
+- Reset a forgotten password by email, when the server has an `SMTP_HOST`
+- See and end your sessions, and read an activity log of your account
+- A Helm chart for Kubernetes, and `deploy/backup.sh`, which backs up the database, the files and the settings and verifies them
+- The HTTP API is described as an OpenAPI document at `/api/openapi.yaml`
+
+### Changed
+- `deploy/deploy.sh` verifies the signature of the image when cosign is installed, and starts exactly what it verified
+- In `docker-compose.yml` the server runs without capabilities and with a read-only file system, and neither container can gain privileges
+- `POST /api/auth/oidc/{id}/link` needs a JSON body with the password, and unknown addresses under `/api/` answer 404
+- `POSTGRES_PASSWORD` in `.env` sets the password of the database. It was ignored before
+
+### Fixed
+- The timeline and the event dialog work with the keyboard and with screen readers
+
+### Security
+- A small, crafted archive can no longer make an import take gigabytes of memory or block it for minutes
+- Every stored file counts against the storage quota, also while an import extracts it
+- Deleting an import or an account leaves no file behind when an import runs at the same time
+- Linking or removing a login has to be confirmed. Linked logins are listed on the account page
+- A new password ends all sessions in the same step
+- The API has an overall rate limit (`API_RATE_LIMIT`), and its answers are not stored by browsers or proxies
+
 ## [0.1.1] - 2026-12-14
 
 ### Fixed

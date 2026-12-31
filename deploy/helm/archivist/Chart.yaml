@@ -6,7 +6,7 @@ type: application
 version: 0.1.0
 # The Archivist release whose image this chart runs unless image.tag says
 # otherwise. Kept equal to frontend/package.json by scripts/check-chart.sh.
-appVersion: "0.1.1"
+appVersion: "0.2.0"
 home: https://github.com/johnnycube/archivist
 sources:
   - https://github.com/johnnycube/archivist

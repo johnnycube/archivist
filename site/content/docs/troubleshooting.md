@@ -82,7 +82,7 @@ not lift it, nor does a restart.
 
 ### too many requests — slow down
 
-More than 10 logins a minute or 30 imports an hour from your address. If it hits several people at once behind a proxy,
+More than 10 logins a minute, 30 imports an hour or 1200 requests of any kind a minute from your address. If it hits several people at once behind a proxy,
 `TRUSTED_PROXIES` is 0 and the server takes them for one client.
 
 ### The login succeeds, but the login form comes back

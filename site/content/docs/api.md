@@ -175,4 +175,5 @@ An error is `{"error": "<text>"}` with one of these codes:
 | `507` | not enough free disk space for the upload |
 
 Each client address, for IPv6 each /64 network, may send 10 requests a minute to the login, sign-up, password and
-OpenID Connect endpoints together, and 30 imports an hour. The counters start again when the server restarts.
+OpenID Connect endpoints together, and 30 imports an hour. All requests to the API together may be 1200 a minute, see
+`API_RATE_LIMIT`. The counters start again when the server restarts.
