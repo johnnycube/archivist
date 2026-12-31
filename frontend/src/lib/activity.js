@@ -5,12 +5,17 @@ import { m } from '#lib/paraglide/messages.js';
 const ACTIONS = {
   signed_up: () => m.activity_signed_up(),
   logged_in: () => m.activity_logged_in(),
-  logged_in_provider: (provider) => m.activity_logged_in_provider({ provider }),
+  logged_in_provider: (provider) =>
+    provider
+      ? m.activity_logged_in_provider({ provider })
+      : m.activity_logged_in_provider_unnamed(),
   password_changed: () => m.activity_password_changed(),
   password_reset: () => m.activity_password_reset(),
   password_reset_email: () => m.activity_password_reset_email(),
-  login_linked: (provider) => m.activity_login_linked({ provider }),
-  login_unlinked: (provider) => m.activity_login_unlinked({ provider }),
+  login_linked: (provider) =>
+    provider ? m.activity_login_linked({ provider }) : m.activity_login_linked_unnamed(),
+  login_unlinked: (provider) =>
+    provider ? m.activity_login_unlinked({ provider }) : m.activity_login_unlinked_unnamed(),
   logins_unlinked: () => m.activity_logins_unlinked(),
   session_revoked: () => m.activity_session_revoked(),
   other_sessions_revoked: () => m.activity_other_sessions_revoked(),
@@ -41,5 +46,5 @@ export function describeActivity(entry, providers = []) {
   // A passkey's detail is the name its owner gave it, never a provider.
   if (action.includes('passkey')) return label(detail);
   const provider = providers.find((p) => p.id === detail);
-  return label(provider ? provider.name : detail || m.activity_a_provider());
+  return label(provider ? provider.name : detail);
 }

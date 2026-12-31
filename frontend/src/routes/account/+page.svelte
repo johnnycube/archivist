@@ -77,7 +77,7 @@
     if (user) await Promise.all([loadLogins(), loadSessions(), loadActivity()]);
     if (linked) {
       const p = providers.find((x) => x.id === linked);
-      linkMsg = m.logins_linked({ provider: p ? p.name : linked });
+      linkMsg = p ? m.logins_linked({ provider: p.name }) : m.logins_linked_unnamed();
     } else if (failed) {
       linkErr = (Object.hasOwn(LINK_ERRORS, failed) ? LINK_ERRORS[failed] : LINK_ERRORS.failed)();
     }
