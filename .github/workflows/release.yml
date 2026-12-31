@@ -101,6 +101,7 @@ jobs:
             echo "registry=$registry"
             echo "image=$image"
             echo "version=$version"
+            echo "commit_date=$(git log -1 --format=%cI)"
             echo "tags<<END"
             for n in $names; do echo "$image:$n"; done
             echo "END"
@@ -129,7 +130,10 @@ jobs:
           # Cross-compiled (see the Dockerfile): no emulation needed.
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
-          build-args: VERSION=${{ steps.meta.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ github.sha }}
+            COMMIT_DATE=${{ steps.meta.outputs.commit_date }}
           sbom: true
           provenance: mode=max
           # No build cache: a release build starts clean (cache poisoning), and

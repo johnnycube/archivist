@@ -1,5 +1,13 @@
 // Thin API client. Same-origin in production (served by Go); proxied in dev.
 import { m } from '#lib/paraglide/messages.js';
+
+const ME = '/api/auth/me';
+
+const signedOut = [];
+// Calls fn whenever this page learns that nobody is logged in any more: what a
+// module remembers of the server for a user has to go then.
+export const onSignedOut = (fn) => signedOut.push(fn);
+
 async function req(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts });
   const data = await r.json().catch(() => ({}));
@@ -8,6 +16,7 @@ async function req(path, opts = {}) {
     if (r.status === 401 && !path.startsWith('/api/auth/')) {
       window.location.reload();
     }
+    if (r.status === 401 && path === ME) signedOut.forEach((fn) => fn());
     const err = new Error(data.error || `HTTP ${r.status}`);
     // A machine-readable reason, where the server gives one ("reauth_required").
     err.code = data.code || '';
@@ -33,7 +42,7 @@ export const api = {
   // every real one, so this admits every undated event. Used to list the
   // members of an undated cluster, which no from/to bound can reach.
   undatedCursor: b64url('U|ffffffff-ffff-ffff-ffff-ffffffffffff'),
-  me: () => req('/api/auth/me'),
+  me: () => req(ME),
   // Identity providers to log in through: [{id, name}]; the login starts with a
   // full navigation to /api/auth/oidc/<id>/start.
   oidcProviders: () => req('/api/auth/oidc'),
@@ -105,7 +114,14 @@ export const api = {
   // Replaces the recovery codes: {recovery_codes: [...]}.
   twoFactorRecoveryCodes: (password) =>
     jsonPost('/api/auth/two-factor/recovery-codes', { password }),
-  logout: () => req('/api/auth/logout', { method: 'POST' }),
+  // Which build this is: {version, commit?, commit_date?, modified?,
+  // go_version?, platform?}.
+  about: () => req('/api/about'),
+  logout: async () => {
+    const answer = await req('/api/auth/logout', { method: 'POST' });
+    signedOut.forEach((fn) => fn());
+    return answer;
+  },
   changePassword: (current, newPassword) =>
     jsonPost('/api/auth/password', { current, new: newPassword }),
   deleteAccount: (password) => jsonPost('/api/auth/delete', { password }),

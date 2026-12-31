@@ -131,7 +131,7 @@ the database and blob-store settings stay in one place; `ARCHIVIST_IMAGE`,
 `REGISTRY`, `IMAGE_NAME`, `ARCHIVIST_COMPOSE_OVERLAYS` (e.g.
 `deploy/compose.s3.yml`), `APP_URL` and `COMPOSE` (`podman compose`,
 `docker-compose`) can also live in `.env`. The script prints the previous image
-before switching and the `/healthz` version after.
+before switching and whether the new one is ready after.
 
 ## What works
 
@@ -272,6 +272,7 @@ GET    /api/events/histogram?<same filters>[&by=source|category]                
 GET    /api/events/{id}                                                              (auth)
 POST   /api/events/{id}/annotation             {favourite?, note?, tags?}: star, note, tags (auth)
 GET    /api/tags                               your tags with event counts            (auth)
+GET    /api/about                              version, commit and build of this server   (auth)
 GET    /api/openapi.yaml                       this API as an OpenAPI 3.1 document
 GET    /api/events/{id}/media/{idx}            stream an attachment                  (auth)
 

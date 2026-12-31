@@ -1,1 +1,0 @@
-import{n as e}from"./BbwCnte9.js";var t=((t={},n={})=>(n.locale??e(),`Export guides per service`)),n=((t={},n={})=>(n.locale??e(),`How to get your data`));export{t as n,n as t};

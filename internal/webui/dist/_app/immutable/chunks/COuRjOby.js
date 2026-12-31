@@ -1,0 +1,1 @@
+import{c as e,l as t,r as n}from"./CrsbAquX.js";function r(e){let t=/^#token=([A-Z2-7]{16,64})$/.exec(String(e||``));return t?t[1]:``}function i(r,i){return r?r.length<8?n({min:8}):r===i?``:t():e()}export{r as n,i as t};

@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Archivist version
-      description: The image tag, or what /healthz answers.
+      description: The one in the footer or on the About page when you are logged in, or the image tag.
       placeholder: "0.1.0"
     validations:
       required: true

@@ -8,8 +8,8 @@
 # What it does: docker login (when REGISTRY_USER/_TOKEN are set), verifies
 # the image's signature with cosign and pins the deployment to the digest that
 # was verified, compose pull + up with deploy/compose.registry.yml layered
-# over docker-compose.yml, then waits for /readyz and prints the running
-# version.
+# over docker-compose.yml, then waits for /readyz and says when it is
+# ready.
 # Settings (environment or the .env file next to docker-compose.yml):
 #   ARCHIVIST_IMAGE    full image reference; overrides REGISTRY/IMAGE_NAME/tag
 #   REGISTRY           default ghcr.io

@@ -115,7 +115,9 @@ jobs:
           driver: ${{ env.BUILDKIT_HOST && 'remote' || 'docker-container' }}
           endpoint: ${{ env.BUILDKIT_HOST }}
       - name: Build image
-        run: docker buildx build --build-arg VERSION="$GITHUB_SHA" -t "archivist:$GITHUB_SHA" .
+        run: |
+          docker buildx build --build-arg VERSION="$GITHUB_SHA" --build-arg COMMIT="$GITHUB_SHA" \
+            --build-arg COMMIT_DATE="$(git log -1 --format=%cI)" -t "archivist:$GITHUB_SHA" .
 
   # Browser tests: Playwright drives the built server (in-memory store, demo
   # data) in Chromium, with an axe audit of every view. Their own job because

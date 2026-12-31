@@ -158,6 +158,9 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
   registered route (`Server.Routes()`) is missing from it or the other way round, when a `$ref`
   dangles, an `operationId` is missing or repeated, or its `session` security disagrees with what
   the server answers without a cookie. A new or changed endpoint is edited there too.
+- **Version**: `cmd/server/buildinfo.go` is stamped by the Dockerfile (`VERSION`, `COMMIT`, `COMMIT_DATE`;
+  a plain `go build` takes the commit from the checkout). `GET /api/about` tells it to users who are
+  logged in only; UI: `lib/about.js`, the footer and `routes/about`.
 - **REST**: never serialize a domain struct — map to a DTO in `rest/dto.go`
   (golden JSON in `rest/testdata/dto`; no `user_id`/`account_id` on the wire).
   Malformed query parameters are a 400, not ignored.

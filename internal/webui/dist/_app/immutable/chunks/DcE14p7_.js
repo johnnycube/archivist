@@ -1,1 +1,0 @@
-import{a as e,d as t,u as n}from"./Z7gCQmuX.js";function r(e){let t=/^#token=([A-Z2-7]{16,64})$/.exec(String(e||``));return t?t[1]:``}function i(r,i){return r?r.length<8?e({min:8}):r===i?``:t():n()}export{r as n,i as t};

@@ -4,7 +4,8 @@ about: Something does not work as documented
 labels: bug
 ---
 
-**Version**: output of `/healthz` or the image tag, and how you run it
+**Version**: the one in the footer or on the About page when you are
+logged in, or the image tag, and how you run it
 (docker compose, `make run`, ...).
 
 **Source and export**: which provider (`reddit`, `facebook`, ...) and, for an
