@@ -6,8 +6,8 @@ weight: 5
 ---
 
 Archivist is a self-hosted viewer for a Google Takeout: it puts your searches, watched videos, visited places, notes,
-mail and chats on a searchable timeline. Takeout sends My Activity and the YouTube history as HTML unless you change both to JSON,
-and Archivist does not read that HTML.
+mail and chats on a searchable timeline. Takeout sends My Activity and the YouTube history as HTML unless you change both to JSON.
+Archivist reads both, but the JSON has the more exact times.
 
 ## Request it
 
@@ -75,8 +75,11 @@ Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are 
   the text. Spam and trash are in the export too, with the labels Spam and Trash: select the labels you want under
   **All Mail data included** if you do not want them.
 - All mail is one file and is often the largest of a Takeout. Request it on its own if you have many years of it.
-- Archivist keeps your questions to Gemini, as `google.gemini.prompt`. Answers that are in the export are not read and not
-  searchable; they are only in the stored ZIP.
+- My Activity and the YouTube history as HTML have times in whole seconds, with a time zone like "CET" and in the language
+  of the account. An entry whose time Archivist cannot read has no date and comes at the end of the timeline. If you import
+  HTML first and JSON later, each entry is there twice: delete the first import.
+- Archivist keeps your questions to Gemini, as `google.gemini.prompt`. An answer that is in the HTML is in the details of the
+  question; one in the JSON is only in the stored ZIP.
 - Takeout writes each Keep note twice. The JSON file becomes the note, the HTML file beside it a `google.unknown`.
 - Your YouTube subscriptions and the places in your saved lists have no date and come at the end of the timeline.
 - A recurring appointment is one event at its first date, with the rule in its details. An occurrence you moved or changed

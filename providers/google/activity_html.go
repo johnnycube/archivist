@@ -1,0 +1,481 @@
+package google
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"golang.org/x/net/html"
+
+	"github.com/johnnycube/archivist/internal/provider"
+)
+
+// My Activity and the YouTube history as HTML, Takeout's default. The page is
+// a list of cells, one for each record:
+//
+//	<div class="outer-cell …">
+//	  <div class="header-cell …"><p>YouTube</p></div>
+//	  <div class="content-cell …body-1">Watched <a href="…">title</a><br>
+//	    <a href="…">channel</a><br>Jan 2, 2024, 3:04:05 PM CET</div>
+//	  <div class="content-cell …text-right"></div>
+//	  <div class="content-cell …caption"><b>Products:</b><br> YouTube<br>…</div>
+//	</div>
+//
+// Each becomes the record it is in the JSON flavour. That one is better: here
+// the time has no fraction, so the ids differ from those of the JSON, and both
+// time and labels are in the language of the account.
+
+const (
+	maxCellBytes  = 256 << 10 // of the text of a cell, an answer of Gemini at most
+	maxCellLines  = 2000
+	maxHTMLToken  = 2 << 20
+	maxAnswerText = 64 << 10 // of what follows the time, which is metadata
+)
+
+type activityHTMLEx struct{}
+
+func (activityHTMLEx) Match(member string) bool { return isActivity(member, ".html") }
+
+func (activityHTMLEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
+	z := html.NewTokenizer(r)
+	z.SetMaxBuf(maxHTMLToken)
+	p := &activityPage{member: member, emit: emit}
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return p.end(z.Err())
+		case html.TextToken:
+			p.text(z.Text())
+		case html.StartTagToken, html.SelfClosingTagToken:
+			if err := p.open(z); err != nil {
+				return err
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			p.shut(string(name))
+		case html.CommentToken, html.DoctypeToken: // nothing of the records
+		}
+	}
+}
+
+// activityPage collects the cell the tokenizer is in.
+type activityPage struct {
+	member string
+	emit   func(provider.RawRecord) error
+	cells  int
+	cell   *activityCell
+	part   *[]cellLine // where text goes; nil outside of what is read
+}
+
+// activityCell is a record: the lines of its three parts.
+type activityCell struct {
+	header, content, caption []cellLine
+	size                     int
+	cut                      bool
+}
+
+type cellLine struct {
+	words []byte
+	link  string // the first one
+	bold  bool
+}
+
+func (l cellLine) String() string { return strings.Join(strings.Fields(string(l.words)), " ") }
+
+// end is the end of the page, or what ended it.
+func (p *activityPage) end(err error) error {
+	if ferr := p.finish(); ferr != nil {
+		return ferr
+	}
+	switch {
+	case errors.Is(err, html.ErrBufferExceeded):
+		return p.unread(fmt.Sprintf("the page after %d records", p.cells))
+	case !errors.Is(err, io.EOF):
+		return err
+	case p.cells == 0:
+		return p.unread("a page without records")
+	}
+	return nil
+}
+
+func (p *activityPage) unread(what string) error {
+	b, err := json.Marshal(p.member + ": " + what)
+	if err != nil {
+		return err
+	}
+	return p.emit(rec("activity_unread", b))
+}
+
+func (p *activityPage) open(z *html.Tokenizer) error {
+	name, more := z.TagName()
+	tag := string(name)
+	var class, href string
+	for more {
+		var k, v []byte
+		switch k, v, more = z.TagAttr(); string(k) {
+		case "class":
+			class = string(v)
+		case "href":
+			href = string(v)
+		}
+	}
+	if tag == "div" && strings.Contains(class, "-cell") {
+		return p.div(strings.Fields(class))
+	}
+	switch tag {
+	case "a":
+		if l := p.line(); l != nil && l.link == "" && isWebURL(href) {
+			l.link = p.keep(href)
+		}
+	case "b":
+		if p.inCaption() { // a label
+			p.newLine()
+			p.line().bold = true
+		}
+	default:
+		p.breakAt(tag)
+	}
+	return nil
+}
+
+func isWebURL(s string) bool {
+	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+}
+
+// div begins a cell or a part of one.
+func (p *activityPage) div(class []string) error {
+	has := func(c string) bool { return slices.Contains(class, c) }
+	switch {
+	case has("outer-cell"):
+		if err := p.finish(); err != nil {
+			return err
+		}
+		p.cells++
+		p.cell, p.part = &activityCell{}, nil
+	case p.cell == nil:
+	case has("header-cell"):
+		p.part = &p.cell.header
+	case has("content-cell") && has("mdl-typography--caption"):
+		p.part = &p.cell.caption
+	case has("content-cell") && has("mdl-typography--text-right"): // pictures
+		p.part = nil
+	case has("content-cell"):
+		p.part = &p.cell.content
+	}
+	return nil
+}
+
+func (p *activityPage) shut(tag string) {
+	if tag == "b" && p.inCaption() {
+		p.newLine()
+		return
+	}
+	p.breakAt(tag)
+}
+
+func (p *activityPage) inCaption() bool { return p.part != nil && p.part == &p.cell.caption }
+
+// breakAt begins a new line at the elements that do.
+func (p *activityPage) breakAt(tag string) {
+	switch tag {
+	case "br", "p", "div", "li", "ul", "ol", "tr", "pre", "h1", "h2", "h3", "h4", "h5", "h6":
+		p.newLine()
+	}
+}
+
+// line is the line text goes to; nil if it is not kept.
+func (p *activityPage) line() *cellLine {
+	if p.part == nil {
+		return nil
+	}
+	if len(*p.part) == 0 {
+		*p.part = append(*p.part, cellLine{})
+	}
+	return &(*p.part)[len(*p.part)-1]
+}
+
+func (p *activityPage) newLine() {
+	l := p.line()
+	switch {
+	case l == nil:
+	case len(l.words) == 0 && l.link == "":
+		l.bold = false
+	case len(*p.part) == maxCellLines:
+		p.cell.cut = true
+		l.words = append(l.words, ' ')
+	default:
+		*p.part = append(*p.part, cellLine{})
+	}
+}
+
+func (p *activityPage) text(b []byte) {
+	if l := p.line(); l != nil {
+		l.words = append(l.words, p.keep(strings.ToValidUTF8(string(b), "\uFFFD"))...)
+	}
+}
+
+// keep is s, or as much of it as the cell has room for.
+func (p *activityPage) keep(s string) string {
+	if room := maxCellBytes - p.cell.size; len(s) > room {
+		p.cell.cut = true
+		s = strings.ToValidUTF8(s[:room], "")
+	}
+	p.cell.size += len(s)
+	return s
+}
+
+// finish hands on the cell as the record the JSON flavour has.
+func (p *activityPage) finish() error {
+	c := p.cell
+	p.cell, p.part = nil, nil
+	if c == nil {
+		return nil
+	}
+	a := activity{Cut: c.cut}
+	for _, l := range c.header {
+		a.Header = strings.TrimSpace(a.Header + " " + l.String())
+	}
+	a.content(written(c.content))
+	a.caption(written(c.caption))
+	payload, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return p.emit(rec("activity", payload))
+}
+
+// written leaves out the empty lines.
+func written(lines []cellLine) []cellLine {
+	return slices.DeleteFunc(lines, func(l cellLine) bool { return l.String() == "" })
+}
+
+// content reads the main part: the sentence, what belongs to it, the time, and
+// after it, of Gemini, the answer.
+func (a *activity) content(lines []cellLine) {
+	at := slices.IndexFunc(lines, func(l cellLine) bool { _, _, ok := localTime(l.String()); return ok })
+	after := at + 1
+	if at < 0 {
+		at, after = len(lines), len(lines)
+		if last := len(lines) - 1; last > 0 && clockRe.MatchString(lines[last].String()) {
+			at, a.Time = last, lines[last].String() // in a form that is not known
+		}
+	} else {
+		t, note, _ := localTime(lines[at].String())
+		a.Time, a.ZoneNote = t.Format(time.RFC3339), note
+	}
+	for i, l := range lines[:at] {
+		if i == 0 {
+			a.Title, a.TitleURL = l.String(), l.link
+			continue
+		}
+		a.Subtitles = append(a.Subtitles, activitySubtitle{Name: l.String(), URL: l.link})
+	}
+	var answer []string
+	for _, l := range lines[after:] {
+		answer = append(answer, l.String())
+	}
+	text := strings.Join(answer, "\n")
+	a.Description = clip(text, maxAnswerText)
+	a.Cut = a.Cut || a.Description != text
+}
+
+// The labels of the last part. A label in another language is told by where it
+// is: the products are first, and the reason why Google keeps the record last.
+var captionLabels = map[string]string{
+	"products": "products", "produkte": "products", "produits": "products", "productos": "products", "prodotti": "products",
+	"details": "details", "détails": "details", "detalles": "details", "dettagli": "details",
+	"locations": "locations", "standorte": "locations", "orte": "locations", "lieux": "locations", "ubicaciones": "locations", "località": "locations",
+	"why is this here?": "why", "warum steht das hier?": "why", "warum ist das hier?": "why",
+}
+
+func (a *activity) caption(lines []cellLine) {
+	var starts []int
+	for i, l := range lines {
+		if l.bold {
+			starts = append(starts, i)
+		}
+	}
+	for n, start := range starts {
+		end := len(lines)
+		if n+1 < len(starts) {
+			end = starts[n+1]
+		}
+		kind := captionLabels[strings.TrimRight(strings.ToLower(lines[start].String()), " :")]
+		if kind == "" {
+			switch {
+			case n == 0:
+				kind = "products"
+			case n == len(starts)-1:
+				kind = "why"
+			default:
+				kind = "details"
+			}
+		}
+		a.section(kind, lines[start+1:end])
+	}
+}
+
+func (a *activity) section(kind string, lines []cellLine) {
+	for _, l := range lines {
+		switch kind {
+		case "products":
+			a.Products = append(a.Products, l.String())
+		case "details":
+			a.Details = append(a.Details, activityDetail{Name: l.String()})
+		case "locations":
+			a.LocationInfos = append(a.LocationInfos, activityLocation{Name: l.String(), URL: l.link})
+		}
+	}
+}
+
+// ---- the time, as the languages write it ----
+
+var (
+	clockRe = regexp.MustCompile(`\d{1,2}[:.]\d{2}`)
+	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
+	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
+	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
+	offsetRe    = regexp.MustCompile(`^(?:GMT|UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$`)
+)
+
+// monthStems are the beginnings of the names of the months in English, German,
+// French, Spanish, Italian, Dutch and Portuguese. No two months share one; of
+// two that fit, the longer decides.
+var monthStems = map[string]time.Month{
+	"jan": 1, "ene": 1, "gen": 1, "feb": 2, "fév": 2, "fev": 2, "mar": 3, "mär": 3, "mrt": 3, "apr": 4, "avr": 4, "abr": 4,
+	"may": 5, "mai": 5, "mei": 5, "mag": 5, "jun": 6, "juin": 6, "giu": 6, "jul": 7, "juil": 7, "lug": 7,
+	"aug": 8, "aoû": 8, "ago": 8, "sep": 9, "set": 9, "oct": 10, "okt": 10, "out": 10, "ott": 10, "nov": 11,
+	"dec": 12, "dez": 12, "déc": 12, "dic": 12,
+}
+
+// zoneOffsets are the abbreviations Takeout writes, in minutes east of UTC.
+// Some mean more than one zone (CST, IST): the one with more accounts is taken.
+var zoneOffsets = map[string]int{
+	"UTC": 0, "GMT": 0, "WET": 0, "Z": 0, "WEZ": 0, "BST": 60, "WEST": 60, "WESZ": 60, "CET": 60, "MEZ": 60, "CEST": 120, "MESZ": 120,
+	"EET": 120, "OEZ": 120, "EEST": 180, "OESZ": 180, "SAST": 120, "MSK": 180, "IST": 330, "SGT": 480, "HKT": 480, "AWST": 480,
+	"JST": 540, "KST": 540, "ACST": 570, "AEST": 600, "ACDT": 630, "AEDT": 660, "NZST": 720, "NZDT": 780,
+	"NST": -210, "NDT": -150, "AST": -240, "ADT": -180, "EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360,
+	"PST": -480, "PDT": -420, "AKST": -540, "AKDT": -480, "HST": -600, "BRT": -180, "ART": -180,
+}
+
+// localTime reads a line that is nothing but a time. zoneNote says why it is
+// taken for UTC, if its zone does not say so.
+func localTime(s string) (t time.Time, zoneNote string, ok bool) {
+	m := localTimeRe.FindStringSubmatch(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s))
+	if m == nil {
+		return t, "", false
+	}
+	year, month, day, ok := localDate(m[1])
+	if !ok {
+		return t, "", false
+	}
+	hour, minute, second := number(m[2]), number(m[3]), number(m[4])
+	switch strings.ToLower(m[5]) {
+	case "a":
+		hour %= 12
+	case "p":
+		hour = hour%12 + 12
+	}
+	if hour > 23 || minute > 59 || second > 59 {
+		return t, "", false
+	}
+	offset, known := zoneOffset(m[6])
+	switch {
+	case m[6] == "":
+		zoneNote = "not given, treated as UTC"
+	case !known:
+		zoneNote = m[6] + ": not known, treated as UTC"
+	}
+	t = time.Date(year, month, day, hour, minute-offset, second, 0, time.UTC)
+	return t, zoneNote, true
+}
+
+func number(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// localDate reads a date of three parts: with the name of the month, or the
+// year first, or the day first.
+func localDate(s string) (year int, month time.Month, day int, ok bool) {
+	var numbers []string
+	for _, f := range strings.FieldsFunc(s, betweenDateParts) {
+		switch {
+		case number(f) >= 0:
+			numbers = append(numbers, f)
+		case strings.EqualFold(f, "de"): // 2 de mar. de 2024
+		case month != 0 || monthNamed(f) == 0:
+			return 0, 0, 0, false
+		default:
+			month = monthNamed(f)
+		}
+	}
+	if month == 0 && len(numbers) == 3 {
+		month = time.Month(number(numbers[1]))
+		numbers = slices.Delete(numbers, 1, 2)
+	}
+	if month < 1 || month > 12 || len(numbers) != 2 {
+		return 0, 0, 0, false
+	}
+	if len(numbers[0]) == 4 {
+		slices.Reverse(numbers)
+	}
+	day, year = number(numbers[0]), number(numbers[1])
+	if len(numbers[1]) != 4 || time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Day() != day {
+		return 0, 0, 0, false
+	}
+	return year, month, day, true
+}
+
+func betweenDateParts(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) || strings.ContainsRune("年月日", r)
+}
+
+func monthNamed(s string) time.Month {
+	r := []rune(strings.ToLower(s))
+	for _, n := range []int{4, 3} {
+		if len(r) >= n {
+			if m, ok := monthStems[string(r[:n])]; ok {
+				return m
+			}
+		}
+	}
+	return 0
+}
+
+func zoneOffset(s string) (minutes int, ok bool) {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "\u2212", "-")
+	if minutes, ok = zoneOffsets[strings.ToUpper(s)]; ok {
+		return minutes, true
+	}
+	m := offsetRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	minutes = number(m[2]) * 60
+	if m[3] != "" {
+		minutes += number(m[3])
+	}
+	if m[1] == "-" {
+		minutes = -minutes
+	}
+	if minutes < -14*60 || minutes > 14*60 {
+		return 0, false
+	}
+	return minutes, true
+}

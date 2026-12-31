@@ -27,7 +27,7 @@ from the import form).
 | [Twitter / X](#twitter) | Settings → Your account → Download an archive of your data | ZIP (no choice) | 24 hours or more |
 | [Instagram](#instagram) | Accounts Center → Your information and permissions → Export your information | JSON (default is HTML), date range "All time" | hours to 2 days |
 | [Facebook](#facebook) | Settings & privacy → Accounts Center → Export your information | JSON (default is HTML), date range "All time" | minutes to a few days |
-| [Google Takeout (YouTube, Search, Maps, Chrome, Keep, Chat, Photos…)](#google) | takeout.google.com | ZIP (multi-part); "My Activity" and YouTube "History" as JSON (default is HTML) | minutes to a few days |
+| [Google Takeout (YouTube, Search, Maps, Chrome, Keep, Chat, Photos…)](#google) | takeout.google.com | ZIP (multi-part); "My Activity" and YouTube "History" better as JSON (default is HTML) | minutes to a few days |
 | [WhatsApp](#whatsapp) | In the phone app, per chat: Export chat | one ZIP per chat, with or without media | immediate |
 | [TikTok](#tiktok) | Settings and privacy → Account → Download your data | JSON (default is TXT), all data | 1–4 days |
 | [Telegram](#telegram) | Telegram DESKTOP → Settings → Advanced → Export Telegram data | "Machine-readable JSON"; zip the folder yourself | minutes to hours (24 h wait on a new login) |
@@ -241,7 +241,7 @@ Source id: `google` · Request page: <https://takeout.google.com> · [Official h
 
 ### Choose these options
 
-- My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. With the HTML default these arrive as `MyActivity.html` / `watch-history.html` and import as one `google.unknown` event each — you would have to request the export again.
+- My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. The HTML default (`MyActivity.html`, `watch-history.html`) is read too, but its times have no fraction of a second, an abbreviated time zone and the language of the account. Do not import both: each entry would appear twice.
 - File type: .zip. Archivist does not read .tgz.
 - Account language: folder and file names are localized. English and German are recognized (some French/Spanish/Italian); if a product does not show up, switch the Google account language to English and export again.
 - "Location History (Timeline)" → Records.json holds every raw location fix — often millions of events. Leave it out if you only want places and trips.

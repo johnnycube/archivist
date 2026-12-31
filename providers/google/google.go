@@ -32,9 +32,11 @@
 // # Choose JSON in Takeout
 //
 // Takeout writes My Activity and the YouTube history as HTML BY DEFAULT
-// (MyActivity.html, history/watch-history.html). This provider does not parse
-// HTML: such members become a single google.unknown event each. When creating
-// the export choose "My Activity → Multiple formats → Activity records: JSON"
+// (MyActivity.html, history/watch-history.html). Both are read (see
+// activity_html.go), but the HTML has times without a fraction, zones as
+// abbreviations and labels in the language of the account. The ids of the two
+// flavours differ, so importing both gives every record twice. When creating
+// the export better choose "My Activity → Multiple formats → Activity records: JSON"
 // and "YouTube and YouTube Music → Multiple formats → History: JSON".
 //
 // # Volume
@@ -194,6 +196,7 @@ var (
 func (p *Provider) Extractors() []provider.Extractor {
 	return []provider.Extractor{
 		activityEx{},
+		activityHTMLEx{},
 		chromeHistoryEx{},
 		bookmarksEx{},
 		semanticLocationEx{},
@@ -302,14 +305,18 @@ var (
 // MyActivity.json". Records are told apart during normalization.
 type activityEx struct{}
 
-func (activityEx) Match(member string) bool {
-	if stem(member, ".json") == "" {
+func (activityEx) Match(member string) bool { return isActivity(member, ".json") }
+
+// isActivity tells the files of My Activity and the YouTube history by their
+// names, in the flavour with the extension ext.
+func isActivity(member, ext string) bool {
+	if stem(member, ext) == "" {
 		return false
 	}
 	if inYouTube(member) && (parentIs(member, historyDirs) || historyHint(member) != "") {
 		return true
 	}
-	return anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ".json", myActivityStems)
+	return anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ext, myActivityStems)
 }
 
 func (activityEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
@@ -322,9 +329,9 @@ func (activityEx) Extract(member string, r io.Reader, emit func(provider.RawReco
 // carry no URL to classify them by.
 func historyHint(member string) string {
 	switch {
-	case stemHasPrefix(member, ".json", watchHistoryStem):
+	case stemHasPrefix(member, ".json", watchHistoryStem), stemHasPrefix(member, ".html", watchHistoryStem):
 		return "watch"
-	case stemHasPrefix(member, ".json", searchHistory):
+	case stemHasPrefix(member, ".json", searchHistory), stemHasPrefix(member, ".html", searchHistory):
 		return "search"
 	}
 	return ""
@@ -406,6 +413,8 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 
 func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
 	switch raw.Kind {
+	case "activity_unread":
+		return one(unknown(base, raw, "", map[string]string{"content": string(raw.Payload)})), nil
 	case "activity":
 		return normalizeActivity(base, raw)
 	case "comment":
@@ -490,9 +499,12 @@ func normalizeYouTubeActivity(base domain.Event, raw provider.RawRecord, a activ
 	ev := base
 	ev.OccurredAt = parseTime(a.Time)
 	meta(ev, "product", a.Header)
+	a.asHTML(ev)
 	when := a.Time
 	if !ev.OccurredAt.IsZero() {
 		when = ev.OccurredAt.Format(time.RFC3339Nano)
+	} else {
+		meta(ev, "time", a.Time)
 	}
 
 	switch kind {

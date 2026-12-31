@@ -187,7 +187,7 @@ func TestImportTakeoutYouTube(t *testing.T) {
 }
 
 // A German export: localized folders, file names, CSV headers and sentences, and
-// the search history in Takeout's default HTML format.
+// the YouTube search history in Takeout's default HTML format.
 func TestImportLocalizedTakeout(t *testing.T) {
 	events, cov := importFixture(t, "de")
 
@@ -204,10 +204,13 @@ func TestImportLocalizedTakeout(t *testing.T) {
 		"google.location.point":        1, // Standortverlauf (Zeitachse)/Records.json
 		"google.keep.note":             1,
 		"google.maps.saved":            1, // Maps (Meine Orte)/Gespeicherte Orte.json
-		"google.unknown":               1, // Suchverlauf.html is not parsed
+		"google.youtube.search":        1, // Suchverlauf.html
 	})
-	if len(cov.GenericMembers) != 1 || filepath.Base(cov.GenericMembers[0]) != "Suchverlauf.html" {
-		t.Errorf("GenericMembers = %v, want only the HTML history", cov.GenericMembers)
+	if len(cov.GenericMembers) != 0 {
+		t.Errorf("GenericMembers = %v, want none", cov.GenericMembers)
+	}
+	if s := byBody(events, "google.youtube.search", "kettenpflege"); s == nil || !s.OccurredAt.Equal(time.Date(2016, 7, 14, 17, 4, 34, 0, time.UTC)) {
+		t.Errorf("HTML search not mapped: %+v", s)
 	}
 
 	w := byTitle(events, "google.youtube.watch", "Fahrrad richtig putzen")
@@ -250,14 +253,14 @@ func TestMatch(t *testing.T) {
 	cases := map[string]bool{
 		"Takeout/YouTube and YouTube Music/history/watch-history.json":                         true,
 		"Takeout/YouTube/history/search-history.json":                                          true,
-		"Takeout/YouTube and YouTube Music/history/watch-history.html":                         false,
+		"Takeout/YouTube and YouTube Music/history/watch-history.html":                         true,
 		"Takeout/YouTube and YouTube Music/playlists/playlists.csv":                            false,
 		"Takeout/YouTube and YouTube Music/playlists/Favs-videos.csv":                          true,
 		"Takeout/YouTube and YouTube Music/comments/comments(1).csv":                           true,
 		"Takeout/YouTube and YouTube Music/channels/channel.csv":                               false,
 		"Takeout/My Activity/YouTube/MyActivity.json":                                          true,
 		"Takeout/My Activity/Search/MyActivity.json":                                           true,
-		"Takeout/My Activity/Search/MyActivity.html":                                           false,
+		"Takeout/My Activity/Search/MyActivity.html":                                           true,
 		"Takeout/Meine Aktivitäten/Google Suche/MeineAktivitäten.json":                         true,
 		"Takeout/My Activity/Assistant/2024-01-01_recording.mp3":                               false,
 		"Takeout/Chrome/History.json":                                                          true,

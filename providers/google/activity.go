@@ -14,26 +14,44 @@ import (
 // product ("My Activity/<Product>/MyActivity.json" and the YouTube history
 // files); what differs is the product and the sentence in title.
 type activity struct {
-	Header    string `json:"header"`
-	Title     string `json:"title"`
-	TitleURL  string `json:"titleUrl"`
-	Subtitles []struct {
-		Name string `json:"name"`
-		URL  string `json:"url"`
-	} `json:"subtitles"`
-	Time     string   `json:"time"`
-	Products []string `json:"products"`
-	Details  []struct {
-		Name string `json:"name"`
-	} `json:"details"`
-	LocationInfos []struct {
-		Name      string `json:"name"`
-		URL       string `json:"url"`
-		Source    string `json:"source"`
-		SourceURL string `json:"sourceUrl"`
-	} `json:"locationInfos"`
-	ActivityControls []string `json:"activityControls"`
-	Description      string   `json:"description"`
+	Header           string             `json:"header"`
+	Title            string             `json:"title"`
+	TitleURL         string             `json:"titleUrl"`
+	Subtitles        []activitySubtitle `json:"subtitles"`
+	Time             string             `json:"time"`
+	Products         []string           `json:"products"`
+	Details          []activityDetail   `json:"details"`
+	LocationInfos    []activityLocation `json:"locationInfos"`
+	ActivityControls []string           `json:"activityControls"`
+	Description      string             `json:"description"`
+
+	// Only of the HTML flavour (see activity_html.go).
+	ZoneNote string `json:"zone_note,omitempty"`
+	Cut      bool   `json:"cut,omitempty"`
+}
+
+type activitySubtitle struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+type activityDetail struct {
+	Name string `json:"name"`
+}
+
+type activityLocation struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Source    string `json:"source"`
+	SourceURL string `json:"sourceUrl"`
+}
+
+// asHTML notes what the HTML flavour leaves open.
+func (a activity) asHTML(ev domain.Event) {
+	meta(ev, "time_zone", a.ZoneNote)
+	if a.Cut {
+		ev.Metadata["text_cut"] = true
+	}
 }
 
 // productAliases maps a lower-cased header/products[]/folder name to a
@@ -315,6 +333,7 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 	if ev.OccurredAt.IsZero() {
 		meta(ev, "time", a.Time)
 	}
+	a.asHTML(ev)
 	meta(ev, "product", firstNonEmpty(a.Header, strings.Join(a.Products, ", ")))
 	meta(ev, "action", action)
 	meta(ev, "url", a.TitleURL)

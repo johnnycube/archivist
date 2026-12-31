@@ -1,0 +1,202 @@
+package google
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/johnnycube/archivist/internal/domain"
+	"github.com/johnnycube/archivist/internal/provider"
+)
+
+func htmlCell(header, content, caption string) string {
+	return `<div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">` + header +
+		`<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">` + content +
+		`</div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1 mdl-typography--text-right"><img src="x.png">picture</div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">` + caption + `</div></div></div>`
+}
+
+func htmlPage(cells ...string) string {
+	return `<html><head><title>My Activity History</title><style>.a{b:c}</style></head><body><div class="mdl-grid">` + strings.Join(cells, "") + `</div></body></html>`
+}
+
+func readActivity(t *testing.T, ex provider.Extractor, member string, doc io.Reader) []domain.Event {
+	t.Helper()
+	var out []domain.Event
+	err := ex.Extract(member, doc, func(r provider.RawRecord) error {
+		r.Member = member
+		evs, err := New().Normalize(context.Background(), r)
+		out = append(out, evs...)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The two flavours give the same events, but for the fraction of the time and
+// the id made of it.
+func TestActivityFlavoursAreTheSame(t *testing.T) {
+	const why = `<b>Why is this here?</b><br>&emsp;This activity was saved to your Google Account.<br>`
+	for name, tc := range map[string]struct{ member, html, json string }{
+		"watch": {
+			"Takeout/YouTube and YouTube Music/history/watch-history",
+			htmlCell("YouTube", `Watched&nbsp;<a href="https://www.youtube.com/watch?v&#61;abc">Tom &amp; Jerry  &lt;3</a><br><a href="https://www.youtube.com/channel/UC1">Films</a><br>Jan 2, 2024, 3:04:05&#8239;PM CET<br>`,
+				`<b>Products:</b><br>&emsp;YouTube<br><b>Details:</b><br>&emsp;From Google Ads<br>`+why),
+			`{"header":"YouTube","title":"Watched Tom & Jerry <3","titleUrl":"https://www.youtube.com/watch?v=abc","subtitles":[{"name":"Films","url":"https://www.youtube.com/channel/UC1"}],"time":"2024-01-02T14:04:05Z","products":["YouTube"],"details":[{"name":"From Google Ads"}]}`,
+		},
+		"removed video": {
+			"Takeout/YouTube and YouTube Music/history/watch-history",
+			htmlCell("YouTube", `Watched a video that has been removed<br>2 Jan 2024, 14:04:05 GMT<br>`, `<b>Products:</b><br>&emsp;YouTube<br>`+why),
+			`{"header":"YouTube","title":"Watched a video that has been removed","time":"2024-01-02T14:04:05Z","products":["YouTube"]}`,
+		},
+		"search with a place": {
+			"Takeout/My Activity/Search/MyActivity",
+			htmlCell("Search", `Searched for&nbsp;<a href="https://www.google.com/search?q&#61;bike">bike</a><br>Jan 2, 2024, 9:04:05 AM EST<br>`,
+				`<b>Products:</b><br>&emsp;Search<br><b>Locations:</b><br>&emsp;At <a href="https://www.google.com/maps/@?q=1">this general area</a><br>`+why),
+			`{"header":"Search","title":"Searched for bike","titleUrl":"https://www.google.com/search?q=bike","time":"2024-01-02T14:04:05Z","products":["Search"],"locationInfos":[{"name":"At this general area","url":"https://www.google.com/maps/@?q=1"}]}`,
+		},
+		"app": {
+			"Takeout/My Activity/Android/MyActivity",
+			htmlCell("Android", `Used Clock<br>Jan 2, 2024, 2:04:05 PM UTC<br>`, `<b>Products:</b><br>&emsp;Android<br>`+why),
+			`{"header":"Android","title":"Used Clock","time":"2024-01-02T14:04:05Z","products":["Android"]}`,
+		},
+		"answer": {
+			"Takeout/My Activity/Gemini Apps/MyActivity",
+			htmlCell("Gemini Apps", `Prompted why?<br>Jan 2, 2024, 2:04:05 PM UTC<br><p>Because of <b>this</b>.</p><ul><li>one</li><li>two</li></ul>`, `<b>Products:</b><br>&emsp;Gemini Apps<br>`+why),
+			`{"header":"Gemini Apps","title":"Prompted why?","time":"2024-01-02T14:04:05Z","products":["Gemini Apps"],"description":"Because of this.\none\ntwo"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := readActivity(t, activityHTMLEx{}, tc.member+".html", strings.NewReader(htmlPage(tc.html)))
+			want := readActivity(t, activityEx{}, tc.member+".json", strings.NewReader("["+tc.json+"]"))
+			if len(got) != 1 || len(want) != 1 {
+				t.Fatalf("%d and %d events", len(got), len(want))
+			}
+			g, _ := json.Marshal(got[0])
+			w, _ := json.Marshal(want[0])
+			if string(g) != string(w) {
+				t.Errorf("HTML gives\n%s\nJSON\n%s", g, w)
+			}
+		})
+	}
+}
+
+func TestLocalTime(t *testing.T) {
+	const want = "2024-03-02T14:04:05Z"
+	for in, out := range map[string]string{
+		"Mar 2, 2024, 3:04:05 PM CET":        want,
+		"Mar 2, 2024, 3:04:05\u202fPM CET":   want,
+		"2 Mar 2024, 14:04:05 GMT":           want,
+		"02.03.2024, 15:04:05 MEZ":           want,
+		"2 mars 2024, 15:04:05 CET":          want,
+		"2 mar 2024, 15:04:05 CET":           want,
+		"2 mrt 2024, 15:04:05 CET":           want,
+		"2 de mar. de 2024, 11:04:05 BRT":    want,
+		"02/03/2024, 15:04:05 UTC+1":         want,
+		"2024/03/02 23:04:05 JST":            want,
+		"2024年3月2日 23:04:05 JST":             want,
+		"2 mars 2024 à 15:04:05 CET":         "",
+		"Mar 2, 2024, 7:34:05 PM GMT+05:30":  want,
+		"Mar 2, 2024, 10:34:05 AM GMT-3:30":  want,
+		"Mar 2, 2024, 12:04:05 AM UTC":       "2024-03-02T00:04:05Z",
+		"Mar 2, 2024, 12:04:05 PM UTC":       "2024-03-02T12:04:05Z",
+		"1 juin 2024, 00:00:00 CEST":         "2024-05-31T22:00:00Z",
+		"1 juil. 2024, 00:00:00 CEST":        "2024-06-30T22:00:00Z",
+		"1 août 2024, 00:00:00 UTC":          "2024-08-01T00:00:00Z",
+		"Mar 2, 2024, 2:04:05 PM":            want + " not given",
+		"Mar 2, 2024, 2:04:05 PM XYZ":        want + " XYZ: not known",
+		"Mar 2, 2024, 2:04:05 PM GMT+99":     want + " GMT+99: not known",
+		"Feb 30, 2024, 2:04:05 PM UTC":       "",
+		"13/13/2024, 14:04:05 UTC":           "",
+		"Mar 2, 24, 2:04:05 PM UTC":          "",
+		"Mar 2, 2024, 25:04:05 UTC":          "",
+		"The film of Mar 2, 2024, 2:04:05":   "",
+		"Mar 2, 2024":                        "",
+		"99999999999999999999/1/1, 01:01:01": "",
+	} {
+		got := ""
+		if at, note, ok := localTime(in); ok {
+			zone, _, _ := strings.Cut(note, ", treated as UTC")
+			got = strings.TrimSpace(at.Format(time.RFC3339) + " " + zone)
+		}
+		if got != out {
+			t.Errorf("%q = %q, want %q", in, got, out)
+		}
+	}
+}
+
+func TestActivityHTMLKeepsWhatItCannotRead(t *testing.T) {
+	const member = "Takeout/My Activity/Android/MyActivity.html"
+	cell := func(content string) string { return htmlCell("Android", content, "") }
+	for name, tc := range map[string]struct {
+		doc  string
+		want map[string]any // the metadata that matters, and "title" and "at"
+	}{
+		"no page":        {"", map[string]any{"content": `"` + member + `: a page without records"`}},
+		"another page":   {"<html><body><p>Hello", map[string]any{"content": `"` + member + `: a page without records"`}},
+		"unknown date":   {cell("Used Clock<br>den 2. Dings 2024, 14:04:05 CET"), map[string]any{"title": "Used Clock", "time": "den 2. Dings 2024, 14:04:05 CET"}},
+		"no date":        {cell("Used Clock<br>often"), map[string]any{"title": "Used Clock", "subtitles": "often"}},
+		"unknown zone":   {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM XYZ"), map[string]any{"title": "Used Clock", "at": "2024-01-02T14:04:05Z", "time_zone": "XYZ: not known, treated as UTC"}},
+		"open end":       {`<div class="outer-cell"><div class="content-cell">Used Clock`, map[string]any{"title": "Used Clock"}},
+		"no safe link":   {cell(`Visited <a href="javascript:alert(1)">a</a>`), map[string]any{"title": "Visited a", "url": nil}},
+		"long text":      {cell(strings.Repeat("x", maxCellBytes+1)), map[string]any{"text_cut": true}},
+		"long answer":    {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM UTC<br>" + strings.Repeat("x", maxAnswerText+1)), map[string]any{"text_cut": true}},
+		"many lines":     {cell(strings.Repeat("x<br>", maxCellLines+1)), map[string]any{"text_cut": true}},
+		"empty record":   {cell(""), map[string]any{"title": "Google activity"}},
+		"broken letters": {cell("Used \xff"), map[string]any{"title": "Used \uFFFD"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			evs := readActivity(t, activityHTMLEx{}, member, strings.NewReader(tc.doc))
+			if len(evs) != 1 {
+				t.Fatalf("%d events", len(evs))
+			}
+			got := maps.Clone(evs[0].Metadata)
+			got["title"] = evs[0].Title
+			if !evs[0].OccurredAt.IsZero() {
+				got["at"] = evs[0].OccurredAt.Format(time.RFC3339)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %.200v, want %v", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+// A page as long as a person's life is read as a stream, and nothing in it
+// takes long or much memory.
+func TestHostileActivityHTML(t *testing.T) {
+	const mb = 1 << 20
+	for name, tc := range map[string]struct {
+		doc    string
+		events int // at least
+	}{
+		"open angles":     {strings.Repeat("<", 8*mb), 1},
+		"open tag":        {"<div " + strings.Repeat("a=b ", 2*mb), 1},
+		"many attributes": {strings.Repeat("<div "+strings.Repeat("a=b ", 1000)+">", 1000), 1},
+		"a long comment":  {htmlCell("a", "b", "c") + "<!--" + strings.Repeat("x", 8*mb), 2},
+		"tags in a cell":  {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b><a href=https://a>", mb/2), 1},
+		"many cells":      {strings.Repeat(`<div class="outer-cell">`, 200_000), 200_000},
+		"links":           {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<br><a href=https://a>", mb/2), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start, n := time.Now(), 0
+			err := activityHTMLEx{}.Extract("MyActivity.html", strings.NewReader(tc.doc), func(r provider.RawRecord) error {
+				if n++; len(r.Payload) > 2*maxCellBytes {
+					t.Errorf("a record of %d bytes", len(r.Payload))
+				}
+				return nil
+			})
+			if took := time.Since(start); err != nil || n < tc.events || took > 20*time.Second {
+				t.Errorf("%d events, %v, in %v", n, err, took)
+			}
+			t.Logf("%d events in %v", n, time.Since(start))
+		})
+	}
+}
