@@ -9,7 +9,7 @@ import (
 	"github.com/johnnycube/archivist/internal/domain"
 )
 
-// google: the Takeout — thirty event types from a dozen products. Two of
+// google: the Takeout — some forty event types from a dozen products. Two of
 // them are the demo's high-volume consumption sources (YouTube watch history
 // in evening bursts, Chrome history in browsing bursts); the rest is
 // moderate: searches, Maps, location history, Keep, Chat, Photos. Shapes
@@ -387,6 +387,7 @@ func google(g *gen) {
 		g.add(ev)
 	}
 
+	googlePlayStore(g, base)
 	googleCalendar(g, base)
 
 	// ---- Chat and Hangouts ----

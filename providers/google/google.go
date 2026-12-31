@@ -145,6 +145,13 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			{Type: "google.maps.review", Category: domain.CategoryContent, HasBody: true},
 			// Keep
 			{Type: "google.keep.note", Category: domain.CategoryContent, HasBody: true},
+			// Play Store
+			{Type: "google.play.purchase", Category: domain.CategoryOther},
+			{Type: "google.play.order", Category: domain.CategoryOther},
+			{Type: "google.play.install", Category: domain.CategoryOther},
+			{Type: "google.play.library", Category: domain.CategorySave},
+			{Type: "google.play.subscription", Category: domain.CategoryOther},
+			{Type: "google.play.review", Category: domain.CategoryContent, HasBody: true},
 			// Chat / Hangouts
 			{Type: "google.chat.message", Category: domain.CategoryMessage, HasBody: true},
 			{Type: "google.hangouts.message", Category: domain.CategoryMessage, HasBody: true},
@@ -205,6 +212,7 @@ func (p *Provider) Extractors() []provider.Extractor {
 		mapsFeaturesEx{},
 		savedListEx{},
 		keepEx{},
+		playEx{},
 		chatEx{},
 		hangoutsEx{},
 		photoMetaEx{},
@@ -452,6 +460,8 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeContact(base, raw)
 	case "keep_note":
 		return normalizeKeepNote(base, raw)
+	case "play_record":
+		return normalizePlay(base, raw)
 	case "chat_message":
 		return normalizeChatMessage(base, raw)
 	case "hangouts_conversation": // without events, or not readable

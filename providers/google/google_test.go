@@ -87,8 +87,8 @@ func TestImportTakeoutYouTube(t *testing.T) {
 	if cov.Duplicates != 4 {
 		t.Errorf("Duplicates = %d, want 4", cov.Duplicates)
 	}
-	if cov.Mapped != 40 || cov.Generic != 6 {
-		t.Errorf("Mapped/Generic members = %d/%d, want 40/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
+	if cov.Mapped != 48 || cov.Generic != 6 {
+		t.Errorf("Mapped/Generic members = %d/%d, want 48/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
 	}
 
 	// Watch history: prefix stripped, channel kept, re-watch is its own event.
@@ -295,6 +295,11 @@ func TestMatch(t *testing.T) {
 		"Takeout/Mail/User Settings/Filters.json":                                              false,
 		"Takeout/Calendar/Personal.ics":                                                        true,
 		"Takeout/Google Play Store/subscriptions/subscriptions.csv":                            false,
+		"Takeout/Google Play Store/Purchase History.json":                                      true,
+		"Takeout/Google Play 스토어/Order History.json":                                           true,
+		"Takeout/Google Play/Installs.json":                                                    true,
+		"Takeout/Google Play Books/Some Book/Some Book.json":                                   false,
+		"Takeout/Google Play Store/icon.png":                                                   false,
 		"Takeout/YouTube und YouTube Music/Verlauf/Irgendwas.json":                             true,
 		"Takeout/YouTube and YouTube Music/video metadata/comments.json":                       false,
 	}
