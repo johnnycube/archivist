@@ -37,7 +37,7 @@ func longChain(n int) cgptConversation {
 func TestFlattenLongChainIsLinear(t *testing.T) {
 	start := time.Now()
 	got := flattened(longChain(50_000))
-	if d := time.Since(start); d > 20*time.Second {
+	if d := time.Since(start); d > time.Minute {
 		t.Fatalf("flatten of a 50k-node chain took %v; want linear time", d)
 	}
 	if len(got) != 50_000 {

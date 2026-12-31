@@ -316,13 +316,16 @@ func TestLongTextIsRefused(t *testing.T) {
 		record string
 		long   bool
 	}{
-		"as long as allowed": {`["a","` + strings.Repeat("x", maxRecordText) + `"]`, false},
-		"longer":             {`["a","` + strings.Repeat("x", maxRecordText+1) + `"]`, true},
-		"a name":             {`{"` + strings.Repeat("x", maxRecordText+1) + `":1}`, true},
-		"no UTF-8":           {`{"a":"` + strings.Repeat("\xff", third) + `"}`, false},
-		"no UTF-8, longer":   {`{"a":"` + strings.Repeat("\xff", third+1) + `"}`, true},
-		"many":               {`["` + strings.Repeat(strings.Repeat("x", 1<<20)+`","`, 30) + `"]`, false},
-		"with quotes":        {`["` + strings.Repeat(`\"`, maxRecordText/2+1) + `"]`, true},
+		"as long as allowed":  {`["a","` + strings.Repeat("x", maxRecordText) + `"]`, false},
+		"longer":              {`["a","` + strings.Repeat("x", maxRecordText+1) + `"]`, true},
+		"a name":              {`{"` + strings.Repeat("x", maxRecordText+1) + `":1}`, true},
+		"no UTF-8":            {`{"a":"` + strings.Repeat("\xff", third) + `"}`, false},
+		"no UTF-8, longer":    {`{"a":"` + strings.Repeat("\xff", third+1) + `"}`, true},
+		"many":                {`["` + strings.Repeat(strings.Repeat("x", 1<<20)+`","`, 30) + `"]`, false},
+		"a number":            {`[1,` + strings.Repeat("1", maxRecordText+1) + `,"a"]`, true},
+		"a number at the end": {`{"a":` + strings.Repeat("1", maxRecordText+1) + `}`, true},
+		"numbers":             {`["a"` + strings.Repeat(","+strings.Repeat("1", 1<<20), 30) + `]`, false},
+		"with quotes":         {`["` + strings.Repeat(`\"`, maxRecordText/2+1) + `"]`, true},
 	} {
 		for _, long := range []bool{false, true} {
 			var r io.Reader = strings.NewReader(tc.record)

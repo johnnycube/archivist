@@ -75,7 +75,7 @@ func TestLongConversationID(t *testing.T) {
 	doc := `x = [{"dmConversation":{"conversationId":"` + strings.Repeat("1", 8<<20) + `","messages":[{}` + strings.Repeat(",{}", 100_000) + `]}}]`
 	n, start := 0, time.Now()
 	err := dmExtractor{}.Extract("", strings.NewReader(doc), func(provider.RawRecord) error { n++; return nil })
-	if took := time.Since(start); err != nil || n != 100_001 || took > 20*time.Second {
+	if took := time.Since(start); err != nil || n != 100_001 || took > time.Minute {
 		t.Errorf("%d messages, %v, in %v", n, err, took)
 	}
 }

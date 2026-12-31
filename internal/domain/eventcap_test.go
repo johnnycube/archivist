@@ -85,3 +85,20 @@ func TestAddMediaCountsWhatItLeavesOut(t *testing.T) {
 		t.Errorf("%d media, %v", len(ev.Media), ev.Metadata)
 	}
 }
+
+// What an event says of what it has no room for outlives metadata that is too
+// large itself.
+func TestOmissionsAreCounted(t *testing.T) {
+	ev := Event{Metadata: map[string]any{"a": strings.Repeat("x", MaxMetadataBytes), "big_omitted": strings.Repeat("x", 9)}}
+	list := make([]int, MaxEventMedia+3)
+	if n := len(AtMost(ev, "list", list)); n != MaxEventMedia {
+		t.Errorf("%d kept", n)
+	}
+	if n := len(AtMost(ev, "short", list[3:])); n != MaxEventMedia || ev.Metadata["short_omitted"] != nil {
+		t.Errorf("%d of a short list kept, %v", n, ev.Metadata["short_omitted"])
+	}
+	got, cut := ev.Capped()
+	if !cut || got.Metadata["list_omitted"] != 3 || len(got.Metadata) != 2 {
+		t.Errorf("%v, %v", cut, got.Metadata)
+	}
+}

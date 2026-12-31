@@ -103,6 +103,17 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"the tweet replied to": {source: "twitter", member: "data/tweets.js", doc: repeated{
 			`window.YTD.tweets.part0 = [{"tweet":{"id_str":"1","full_text":"x","in_reply_to_status_id_str":"`, `"}}]`, 16 << 10, same(long[:1<<10]),
 		}, maxMB: 160},
+		"reactions to a direct message": {source: "twitter", member: "data/direct-messages.js", doc: repeated{
+			`window.YTD.direct_messages.part0 = [{"dmConversation":{"conversationId":"1","messages":[{"messageCreate":{"id":"1","text":"x","reactions":[{}` + strings.Repeat(",{}", 985_000) + `],"editHistory":["`, `"]}}]}}]`, 48, func(i int) string {
+				if i%16 == 15 {
+					return `","`
+				}
+				return long
+			},
+		}, maxMB: 600},
+		"reactions to a message": {source: "instagram", member: "your_instagram_activity/messages/inbox/a_1/message_1.json", doc: repeated{
+			`{"participants":[],"messages":[{"sender_name":"a","timestamp_ms":1,"content":"x","reactions":[{}`, `]}]}`, 985_000, same(",{}"),
+		}, maxMB: 300},
 		"small messages of Claude": {source: "claude", member: "conversations.json", doc: repeated{
 			`[{"chat_messages":[{"text":"x"}`, `]}]`, 990_000, same(",{" + strings.Repeat(" ", 60) + "}"),
 		}, maxMB: 450},
@@ -135,9 +146,12 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			// What is alive at any time, with a tenth of garbage.
 			defer debug.SetGCPercent(debug.SetGCPercent(10))
 			runtime.GC()
+			sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+			metrics.Read(sample)
+			before := sample[0].Value.Uint64() // the cases themselves
 			stop, peaks := make(chan struct{}), make(chan uint64)
 			go func() {
-				sample, peak := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}, uint64(0)
+				peak := uint64(0)
 				for {
 					select {
 					case <-stop:
@@ -155,6 +169,7 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			}}, func(domain.Event) error { events++; return nil })
 			close(stop)
 			peak := <-peaks
+			peak -= min(before, peak)
 			limit := uint64(maxHeap)
 			if tc.maxMB > 0 {
 				limit = tc.maxMB << 20

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -50,9 +51,21 @@ func (ev *Event) AddMedia(m Media) {
 	if ev.Metadata == nil {
 		ev.Metadata = map[string]any{}
 	}
-	n, _ := ev.Metadata["media_omitted"].(int)
-	ev.Metadata["media_omitted"] = n + 1
+	n, _ := ev.Metadata["media"+omitted].(int)
+	ev.Metadata["media"+omitted] = n + 1
 }
+
+// AtMost is what an event keeps of a list in its metadata: as many as of media,
+// the rest counted in Metadata[key+"_omitted"].
+func AtMost[T any](ev Event, key string, list []T) []T {
+	if len(list) <= MaxEventMedia {
+		return list
+	}
+	ev.Metadata[key+omitted] = len(list) - MaxEventMedia
+	return list[:MaxEventMedia]
+}
+
+const omitted = "_omitted" // the end of a key that counts what an event has no room for
 
 // TruncatedKey is the Metadata key Capped records what it cut under:
 // field name → original size in bytes.
@@ -63,7 +76,7 @@ const TruncatedKey = "truncated"
 // recorded in Metadata[TruncatedKey], and the original stays in the preserved
 // archive, from which a reprocess re-derives the event. Text is cut at a rune
 // boundary and ends in "…"; Metadata over its bound is replaced by the record
-// of its size (its parts cannot be cut meaningfully).
+// of its size (its parts cannot be cut meaningfully) and what counts omissions.
 func (ev Event) Capped() (Event, bool) {
 	cut := map[string]any{}
 	ev.compactIDs(cut)
@@ -78,7 +91,13 @@ func (ev Event) Capped() (Event, bool) {
 	if len(ev.Metadata) > 0 {
 		if b, err := json.Marshal(ev.Metadata); err == nil && len(b) > MaxMetadataBytes {
 			cut["metadata"] = len(b)
-			ev.Metadata = map[string]any{}
+			counts := map[string]any{}
+			for k, v := range ev.Metadata {
+				if n, ok := v.(int); ok && strings.HasSuffix(k, omitted) {
+					counts[k] = n
+				}
+			}
+			ev.Metadata = counts
 		}
 	}
 	if len(cut) == 0 {

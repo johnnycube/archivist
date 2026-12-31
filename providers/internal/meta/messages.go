@@ -155,8 +155,9 @@ func (o Messages) Normalize(base domain.Event, raw provider.RawRecord) ([]domain
 	if o.Extras {
 		Set(ev, "share_owner", bundle.FixMetaMojibake(m.Share.Owner))
 		if len(m.Reactions) > 0 {
-			reactions := make([]map[string]string, 0, len(m.Reactions))
-			for _, r := range m.Reactions {
+			some := domain.AtMost(ev, "reactions", m.Reactions)
+			reactions := make([]map[string]string, 0, len(some))
+			for _, r := range some {
 				reactions = append(reactions, map[string]string{
 					"reaction": bundle.FixMetaMojibake(r.Reaction),
 					"actor":    bundle.FixMetaMojibake(r.Actor),

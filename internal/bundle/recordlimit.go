@@ -329,27 +329,43 @@ func invalidBytes(b []byte) (n int64) {
 	return n
 }
 
-// maxRecordText caps one text of a record, as it is written in the file, bytes
+// maxRecordText caps one text or number of a record, as it is written in the file, bytes
 // that are no UTF-8 as the three each is decoded to. Events repeat ids, names and
 // addresses in several places, each of them a copy; and of the longest text, the
 // body, an event keeps 1 MiB.
 const maxRecordText = 16 << 20
 
-// longText tells whether a text or a name in a valid JSON value is longer.
+// longText tells whether a text, a name or a number in a valid JSON value is longer.
 func longText(b []byte) bool {
 	if len(b) <= maxRecordText/3 { // of bytes that are no UTF-8 three are made
 		return false
 	}
+	from := 0 // of what is no text
 	for i := bytes.IndexByte(b, '"'); i >= 0 && i < len(b); {
+		if longNumber(b[from:i]) {
+			return true
+		}
 		end := min(stringEnd(b, i+1), len(b))
 		if text := b[i+1 : end]; len(text) > maxRecordText/3 && int64(len(text))+2*invalidBytes(text) > maxRecordText {
 			return true
 		}
-		next := bytes.IndexByte(b[min(end+1, len(b)):], '"')
+		from = min(end+1, len(b))
+		next := bytes.IndexByte(b[from:], '"')
 		if next < 0 {
-			return false
+			break
 		}
-		i = end + 1 + next
+		i = from + next
+	}
+	return longNumber(b[from:])
+}
+
+func longNumber(b []byte) bool {
+	for len(b) > maxRecordText {
+		end := bytes.IndexAny(b, " \t\r\n,:[]{}")
+		if end < 0 || end > maxRecordText {
+			return true
+		}
+		b = b[end+1:]
 	}
 	return false
 }

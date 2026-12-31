@@ -710,6 +710,7 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 			id = digest(r.ConversationID, m.SenderID, m.CreatedAt, m.Text)
 		}
 		ev.ExternalID = "dm:" + id
+		m.SenderID, m.RecipientID = domain.CompactExternalID(m.SenderID), domain.CompactExternalID(m.RecipientID)
 		ev.OccurredAt = parseTwitterTime(m.CreatedAt)
 		ev.Actor = firstNonEmpty(m.SenderID, "self")
 		ev.Title = "Direct message"
@@ -721,14 +722,14 @@ func normalizeDM(base domain.Event, raw provider.RawRecord) ([]domain.Event, err
 		set(ev, "recipient_id", m.RecipientID)
 		if len(m.URLs) > 0 {
 			var urls []map[string]string
-			for _, u := range m.URLs {
+			for _, u := range domain.AtMost(ev, "urls", m.URLs) {
 				urls = append(urls, map[string]string{"url": u.URL, "expanded": u.Expanded, "display": u.Display})
 			}
 			ev.Metadata["urls"] = urls
 		}
 		if len(m.Reactions) > 0 {
 			var reactions []map[string]string
-			for _, re := range m.Reactions {
+			for _, re := range domain.AtMost(ev, "reactions", m.Reactions) {
 				reactions = append(reactions, map[string]string{"sender_id": re.SenderID, "reaction": re.ReactionKey, "event_id": re.EventID, "created_at": re.CreatedAt})
 			}
 			ev.Metadata["reactions"] = reactions

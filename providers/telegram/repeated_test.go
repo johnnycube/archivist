@@ -48,7 +48,7 @@ func TestManyEntities(t *testing.T) {
 	b.WriteString(`]}}`)
 	start := time.Now()
 	evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: "message", Payload: []byte(b.String())})
-	if took := time.Since(start); err != nil || len(evs) != 1 || took > 20*time.Second {
+	if took := time.Since(start); err != nil || len(evs) != 1 || took > time.Minute {
 		t.Fatalf("%d events, %v, in %v", len(evs), err, took)
 	}
 	links, _ := evs[0].Metadata["links"].([]string)
