@@ -193,6 +193,9 @@ build is reproducible, so an unchanged UI gives no diff (CI checks it).
 - **Time zones**: instants are stored in UTC, but a *day* is the viewer's.
   `app.Query.Loc` carries the zone inward (`?tz=`); `app.LocalDay` is the one
   definition of "which day". `Loc` must be an IANA location.
+- **Texts of the interface** go into `frontend/messages/en.json`, numbers and dates
+  through `frontend/src/lib/i18n.js`: [i18n.md](i18n.md). ESLint refuses new
+  text in the markup.
 - **Lint ratchets**: golangci-lint reports only lines changed since
   `issues.new-from-rev` in `.golangci.yml`; ESLint's older violations are frozen
   in `frontend/eslint-suppressions.json`. A line you touch must pass; do not

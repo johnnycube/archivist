@@ -1,4 +1,5 @@
 <script>
+  import { formatDate, formatDateTime } from '#lib/i18n.js';
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { describeClient } from '#lib/client.js';
@@ -115,7 +116,7 @@
 
   const when = (iso) => {
     const d = new Date(iso);
-    return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return isNaN(d) ? '' : formatDateTime(d, { dateStyle: 'medium', timeStyle: 'short' });
   };
 
   async function revokeSession(s) {
@@ -127,7 +128,7 @@
       sessMsg = 'Signed out ' + describeClient(s.client) + '.';
     } catch (e) {
       // Already gone is what was wanted; the reloaded list shows it.
-      if (!/no such session/.test(e.message)) sessErr = e.message;
+      if (e.status !== 404) sessErr = e.message;
     } finally {
       sessBusy = '';
       await Promise.all([loadSessions(), loadActivity()]);
@@ -167,7 +168,7 @@
 
   const linkedDate = (iso) => {
     const d = new Date(iso);
-    return isNaN(d) ? '' : d.toLocaleDateString();
+    return isNaN(d) ? '' : formatDate(d);
   };
 
   async function link(id) {

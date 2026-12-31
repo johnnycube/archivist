@@ -1,4 +1,5 @@
 <script>
+  import { formatTime } from '#lib/i18n.js';
   import { isImage, mediaUrl, externalUrl, attachmentName } from '#lib/media.js';
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
@@ -12,9 +13,7 @@
   $: p = platform(event.source_id);
   $: cat = event.category || 'other';
   $: time =
-    event.occurred_at && !event.occurred_at.startsWith('0001')
-      ? new Date(event.occurred_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : '';
+    event.occurred_at && !event.occurred_at.startsWith('0001') ? formatTime(event.occurred_at) : '';
   $: tgt = event.targets && event.targets.length ? event.targets[0] : null;
   // Stored media streams from the server; an export's own URL is never
   // loaded, only offered as an external link (see media.js).

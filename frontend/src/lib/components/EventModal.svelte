@@ -1,4 +1,5 @@
 <script>
+  import { formatDateTime } from '#lib/i18n.js';
   import { isImage, mediaUrl, externalUrl, attachmentName } from '#lib/media.js';
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
@@ -153,7 +154,7 @@
     : {};
   $: when =
     event?.occurred_at && !event.occurred_at.startsWith('0001')
-      ? new Date(event.occurred_at).toLocaleString()
+      ? formatDateTime(event.occurred_at)
       : 'undated';
 </script>
 

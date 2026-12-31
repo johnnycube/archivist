@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { platform } from '#lib/platform.js';
   import { connectionChoices, connectionName } from '#lib/connections.js';
@@ -150,7 +151,7 @@
                 {#if key === 'sources'}<i class="dot" style="background:{platform(f.value).color}"
                   ></i>{/if}{f.value}
               </span><span class="c" class:cons={isConsumption(key, f.value) || hv}>
-                {f.count.toLocaleString()}{#if hv}<span
+                {formatNumber(f.count)}{#if hv}<span
                     class="hvmark"
                     aria-label="high-volume {HV_NOUN[key]}"
                   >
@@ -181,7 +182,7 @@
           >
             <span class="v">
               <i class="dot" style="background:{platform(c.source).color}"></i>{connectionName(c)}
-            </span><span class="c">{c.unknown ? '' : (c.events || 0).toLocaleString()}</span>
+            </span><span class="c">{c.unknown ? '' : formatNumber(c.events || 0)}</span>
           </button>
         {/each}
       </div>
@@ -204,7 +205,7 @@
             title={t.tag}
             on:click={() => toggle('tags', t.tag)}
           >
-            <span class="v">{t.tag}</span><span class="c">{(t.events || 0).toLocaleString()}</span>
+            <span class="v">{t.tag}</span><span class="c">{formatNumber(t.events || 0)}</span>
           </button>
         {/each}
       </div>

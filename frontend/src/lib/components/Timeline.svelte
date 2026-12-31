@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher, onMount, afterUpdate, tick } from 'svelte';
   import EventCard from './EventCard.svelte';
   import Cluster from './Cluster.svelte';
@@ -433,7 +434,7 @@
 
   {#if flat.length}
     <div class="keys muted mono">
-      {#if nClustered}{nClustered.toLocaleString()} repetitive events grouped ·
+      {#if nClustered}{formatNumber(nClustered)} repetitive events grouped ·
       {/if}drag dates to filter · j / k navigate · enter opens / toggles a group
     </div>
   {/if}

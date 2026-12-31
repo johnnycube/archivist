@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber, formatTime } from '#lib/i18n.js';
   // One collapsed run of repetitive events (same source, type and category,
   // consecutive in time), as the server returns it on a collapsed page:
   // "▶ 37 tracks played · Spotify · 14:02–15:10" plus up to three sample
@@ -43,8 +44,7 @@
     return `${tail} ${n === 1 ? 'event' : 'events'}`;
   }
 
-  const fmtT = (iso) =>
-    new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtT = (iso) => formatTime(iso);
   const isUndated = (iso) => !iso || iso.startsWith('0001');
 
   $: p = platform(cluster.source_id);
@@ -133,7 +133,7 @@
   <button class="hd" type="button" aria-expanded={expanded} on:click={toggle}>
     <span class="caret" aria-hidden="true">{expanded ? '▼' : '▶'}</span>
     <span class="glyph" aria-hidden="true">{p.glyph}</span>
-    <span class="count">{n.toLocaleString()} {noun(cluster.type, n)}</span>
+    <span class="count">{formatNumber(n)} {noun(cluster.type, n)}</span>
     <span class="sep">·</span>
     <span class="src">{p.label}</span>
     {#if span}<span class="sep">·</span><span class="mono">{span}</span>{/if}
@@ -155,8 +155,8 @@
       {#if loading}
         <div class="state mono" role="status">
           loading {evs.length
-            ? `${remaining.toLocaleString()} more`
-            : `${n.toLocaleString()} ${noun(cluster.type, n)}`}…
+            ? `${formatNumber(remaining)} more`
+            : `${formatNumber(n)} ${noun(cluster.type, n)}`}…
         </div>
       {:else if error}
         <div class="state mono err" role="alert">
@@ -165,13 +165,13 @@
         </div>
       {:else if next && remaining > 0}
         <button class="fold" on:click={() => load(false)}>
-          ▼ show {Math.min(PAGE, remaining).toLocaleString()} more · {remaining.toLocaleString()} remaining
+          ▼ show {formatNumber(Math.min(PAGE, remaining))} more · {formatNumber(remaining)} remaining
         </button>
       {:else if !evs.length}
         <div class="state mono">no members match the current filters</div>
       {/if}
       <button class="fold" on:click={toggle}>
-        ▲ collapse {n.toLocaleString()}
+        ▲ collapse {formatNumber(n)}
         {noun(cluster.type, n)}
       </button>
     </div>

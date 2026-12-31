@@ -2,6 +2,11 @@
 // /reset-password#token=<token>. The token is in the fragment so that the
 // browser sends it to no server until the form is submitted.
 
+import { m } from '#lib/paraglide/messages.js';
+
+// What the server asks of a password at least (app.CheckPassword).
+export const MIN_PASSWORD = 8;
+
 // resetToken(hash) is the token in a location.hash, '' when there is none
 // or it is not one: tokens are base32 text (A–Z, 2–7).
 export function resetToken(hash) {
@@ -12,8 +17,8 @@ export function resetToken(hash) {
 // passwordProblem(password, repeat) is what keeps the form from being sent,
 // '' when nothing does. The server has the last word on the password itself.
 export function passwordProblem(password, repeat) {
-  if (!password) return 'Enter a new password.';
-  if (password.length < 8) return 'A password has at least 8 characters.';
-  if (password !== repeat) return 'The two passwords are not the same.';
+  if (!password) return m.password_missing();
+  if (password.length < MIN_PASSWORD) return m.password_too_short({ min: MIN_PASSWORD });
+  if (password !== repeat) return m.password_different();
   return '';
 }

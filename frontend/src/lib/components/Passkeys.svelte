@@ -1,4 +1,5 @@
 <script>
+  import { formatDate } from '#lib/i18n.js';
   // The passkeys card of the account page: the list, adding one (confirmed
   // with the password, or a recent login for an account without one) and
   // removing one.
@@ -33,7 +34,7 @@
 
   const day = (iso) => {
     const d = new Date(iso);
-    return isNaN(d) ? '' : d.toLocaleDateString();
+    return isNaN(d) ? '' : formatDate(d);
   };
 
   // run(fn) is one change of the card: busy flag, messages, and afterwards

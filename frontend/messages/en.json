@@ -1,0 +1,21 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "action_back_to_login": "Back to the login",
+  "action_log_in": "Log in",
+  "action_log_out": "Log out",
+  "footer_guides": "Export guides per service",
+  "footer_how_to": "How to get your data",
+  "nav_account": "Account",
+  "nav_help": "Help",
+  "nav_import": "Import",
+  "nav_timeline": "Timeline",
+  "password_different": "The two passwords are not the same.",
+  "password_missing": "Enter a new password.",
+  "password_new": "New password",
+  "password_new_hint": "(min {min} chars)",
+  "password_repeat": "The same again",
+  "password_set": "Set the password",
+  "password_too_short": "A password has at least {min} characters.",
+  "reset_done": "Your password is changed, and the account is logged out everywhere.",
+  "reset_expired": "This link does not work any more. A link works once, for 30 minutes, and only until the password is changed."
+}

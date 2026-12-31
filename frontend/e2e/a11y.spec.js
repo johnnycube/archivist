@@ -16,6 +16,20 @@ test.describe('without a session', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expectAccessible(page);
   });
+
+  test('says which language it is in, also to a browser with one there is not', async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ locale: 'tlh' });
+    const page = await context.newPage();
+    await page.goto('/reset-password');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('New password');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+    // Nobody chose it, so a language added later still reaches this browser.
+    expect(await page.evaluate(() => localStorage.getItem('archivist.locale'))).toBeNull();
+    await context.close();
+  });
 });
 
 test('timeline, grouped, with a cluster open', async ({ page }) => {

@@ -1,6 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["scripts/*.mjs", "e2e/*.setup.js"],
-  "ignoreDependencies": ["license-checker-rseidelsohn"],
+  "ignoreDependencies": ["license-checker-rseidelsohn", "@inlang/plugin-message-format"],
+  "ignoreUnresolved": ["#lib/paraglide/.+"],
   "ignoreBinaries": ["resvg"]
 }

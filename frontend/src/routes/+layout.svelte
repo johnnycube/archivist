@@ -1,5 +1,6 @@
 <script>
   import '../app.css';
+  import { m } from '#lib/paraglide/messages.js';
   import { EXPORT_GUIDES } from '#lib/exportGuides.js';
 </script>
 
@@ -11,8 +12,8 @@
   <div class="page"><slot /></div>
 
   <footer class="foot">
-    <a class="how" href="/help/exports">How to get your data</a>
-    <nav aria-label="Export guides per service">
+    <a class="how" href="/help/exports">{m.footer_how_to()}</a>
+    <nav aria-label={m.footer_guides()}>
       {#each EXPORT_GUIDES as g}<a href="/help/exports#{g.id}">{g.name}</a>{/each}
     </nav>
   </footer>

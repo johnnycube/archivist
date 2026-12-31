@@ -1,4 +1,5 @@
 <script>
+  import { formatDate } from '#lib/i18n.js';
   // The two-factor card of the account page: switch the second factor of the
   // password login on (password → scan → first code → recovery codes), off,
   // or get new recovery codes.
@@ -36,7 +37,7 @@
 
   const since = (iso) => {
     const d = new Date(iso);
-    return isNaN(d) ? '' : ' since ' + d.toLocaleDateString();
+    return isNaN(d) ? '' : ' since ' + formatDate(d);
   };
 
   // run(fn) is one request of the card: busy flag, messages, and afterwards
@@ -49,8 +50,9 @@
       await fn();
     } catch (e) {
       err = e.message;
-      // The setup is gone on the server (it took too long): back to the start.
-      if (setup && /no setup in progress/.test(e.message)) setup = null;
+      // 409: the setup is gone on the server (it took too long), or was completed
+      // elsewhere. Back to the start.
+      if (setup && e.status === 409) setup = null;
     } finally {
       busy = false;
       await load();

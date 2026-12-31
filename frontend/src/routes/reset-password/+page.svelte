@@ -4,7 +4,8 @@
   // new password logs in, with the second factor if the account has one.
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
-  import { passwordProblem, resetToken } from '#lib/passwordreset.js';
+  import { m } from '#lib/paraglide/messages.js';
+  import { MIN_PASSWORD, passwordProblem, resetToken } from '#lib/passwordreset.js';
 
   let token = '';
   let ready = false;
@@ -52,26 +53,27 @@
 
 <svelte:window on:hashchange={read} />
 
-<svelte:head><title>New password · Archivist</title></svelte:head>
+<svelte:head><title>{m.password_new()} · Archivist</title></svelte:head>
 
 <main class="wrap">
   <img class="logo" src="/favicon.svg" alt="" width="56" height="56" />
   <div class="kicker" style="text-align:center">Archivist</div>
-  <h1>New password</h1>
+  <h1>{m.password_new()}</h1>
   <div class="card">
     {#if !ready}
       <p class="muted">…</p>
     {:else if step === 'done'}
-      <p>Your password is changed, and the account is logged out everywhere.</p>
-      <a class="btn primary go" href="/">Log in</a>
+      <p>{m.reset_done()}</p>
+      <a class="btn primary go" href="/">{m.action_log_in()}</a>
     {:else if step === 'expired'}
       <p>
-        This link does not work any more. A link works once, for 30 minutes, and only until the
-        password is changed.
+        {m.reset_expired()}
       </p>
-      <a class="btn go" href="/">Back to the login</a>
+      <a class="btn go" href="/">{m.action_back_to_login()}</a>
     {:else}
-      <label for="reset-password">New password <span class="muted">(min 8 chars)</span></label>
+      <label for="reset-password">
+        {m.password_new()} <span class="muted">{m.password_new_hint({ min: MIN_PASSWORD })}</span>
+      </label>
       <input
         id="reset-password"
         type="password"
@@ -79,7 +81,7 @@
         bind:value={password}
         on:keydown={(e) => e.key === 'Enter' && submit()}
       />
-      <label for="reset-repeat">The same again</label>
+      <label for="reset-repeat">{m.password_repeat()}</label>
       <input
         id="reset-repeat"
         type="password"
@@ -88,7 +90,7 @@
         on:keydown={(e) => e.key === 'Enter' && submit()}
       />
       <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={submit}>
-        Set the password
+        {m.password_set()}
       </button>
       {#if error}<div class="err">{error}</div>{/if}
     {/if}

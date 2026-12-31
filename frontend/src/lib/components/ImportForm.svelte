@@ -1,4 +1,5 @@
 <script>
+  import { formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { api } from '#lib/api.js';
   import { exportGuide } from '#lib/exportGuides.js';
@@ -47,7 +48,7 @@
       while (j.status === 'queued' || j.status === 'running') {
         if (j.status === 'running' && j.bytes_total) {
           pct = (j.bytes_done / j.bytes_total) * 100;
-          impMsg = `Importing… ${Math.floor(pct)}% · ${j.saved.toLocaleString()} events`;
+          impMsg = `Importing… ${Math.floor(pct)}% · ${formatNumber(j.saved)} events`;
         } else {
           pct = null;
           impMsg = j.status === 'running' ? 'Importing…' : 'Queued…';
