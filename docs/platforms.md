@@ -18,7 +18,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 | `twitter` | `data/*.js` (`window.YTD…`; split parts `*-partN.js` read) | tweet (incl. deleted/community/circle, replies, RT-prefixed retweets, media), note_tweet, moment, dm, dm_event, like, follow, follower, block, mute, list, saved_search, account |
 | `instagram` | Meta JSON (choose JSON, not HTML) | post (feed, reels `via: reels`, IGTV, archived), thread_post (Threads), comment, story, message (DMs incl. reactions, shares, attachments, calls), like, save, follow (following, close friends), follower, follow_request, unfollow (unfollowed, blocked), search, login |
 | `facebook` | Meta JSON | post, comment, app_post, message (Messenger), reaction, friend, friend_request, follow, unfollow, group_join, event, app, search, photo, profile_update, login |
-| `google` | Google Takeout ZIP (multi-part OK). Choose **JSON** for "My Activity" and for YouTube "History" — the HTML default stays `google.unknown`. Optional: the on-device Maps Timeline export (`Timeline.json`) can be added to the ZIP. | youtube.watch, youtube.search, youtube.comment, youtube.subscribe, youtube.playlist_item, youtube.like; search, visit, chrome.search, chrome.visit, chrome.bookmark, maps.activity, maps.saved, maps.review, play.activity, assistant.query, gemini.prompt, discover.view, ads.view, shopping.activity, books.activity, activity (any other product); location.visit, location.trip, location.point (Records.json is millions of events); keep.note; calendar.event, contacts.contact; mail.message (Gmail mbox; attachments listed, not extracted); chat.message, hangouts.message; photos.photo |
+| `google` | Google Takeout ZIP (multi-part OK). **JSON** for "My Activity" and for YouTube "History" is better; the HTML default is read too. Optional: the on-device Maps Timeline export (`Timeline.json`) can be added to the ZIP. | youtube.watch, youtube.search, youtube.comment, youtube.subscribe, youtube.playlist_item, youtube.like; search, visit, chrome.search, chrome.visit, chrome.bookmark, maps.activity, maps.saved, maps.review, play.activity, assistant.query, gemini.prompt, discover.view, ads.view, shopping.activity, books.activity, activity (any other product); location.visit, location.trip, location.point (Records.json is millions of events); keep.note; calendar.event, contacts.contact; mail.message (Gmail mbox; attachments listed, not extracted); chat.message, hangouts.message; photos.photo |
 | `whatsapp` | one "Export chat" ZIP per chat (`_chat.txt` / `WhatsApp Chat with ….txt` + media); any phone language/date format — d/m/y, m/d/y, y/m/d, 2- or 4-digit years, 12h/24h, with/without seconds, bracketed or dashed headers | message, system |
 | `tiktok` | `user_data_tiktok.json` (JSON) or the TXT flavour (one `Key: Value` file per section) | watch, search, like, save, follow, follower, block, share, comment, post, message, login |
 | `telegram` | Telegram Desktop export folder, zipped (`result.json` + media) | message (text, media, polls, locations, contacts, reactions, replies incl. cross-chat), service (all actions), contact |
@@ -66,13 +66,20 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   "From " (`>From `), as the format asks for, is not verified against a real
   export; without it a sender could make up further messages. Drive, Fit,
   Play Store purchases/installs, Pay, Tasks, Voice, Blogger, Home, Access Log
-  and the other small products stay `google.unknown`; the HTML flavour of My
-  Activity is not parsed (choose JSON). Google Chat's `created_date` and the
+  and the other small products stay `google.unknown`; the HTML flavour
+  of My Activity and the YouTube history is read from a layout known from
+  public descriptions, not from a real export: its times are in whole seconds
+  with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning, `metadata.date_order` when 2/3/2024 was read as the 2nd of March), and
+  its ids are not those of the JSON flavour. Spaces that follow each other become one, and the blank lines of a
+  question to Gemini and its answer are lost, and a question with a line that is a whole time
+  with a zone gets that one. So does a line of the answer when Google writes its own time in a
+  form that is not taken for one. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
-  exported (different timestamp precision). Gemini responses are not in Takeout.
+  exported (different timestamp precision). Responses of
+  Gemini are read from the HTML of My Activity, not from the JSON.
 - **Bluesky**: the file names accounts by their DID and has no pictures,
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
   messages only) is not read. Thread and post gates, starter packs, links of the
@@ -103,7 +110,7 @@ as an ordering, not as precise figures.
 
 | # | Platform | Users (MAU) | Export | What it would add | Effort |
 |---|---|---|---|---|---|
-| 1 | **Google Takeout** (YouTube, Search, Maps, Chrome, Gemini) | YouTube 2.5–2.85 B | ZIP, split into 2–50 GB parts; JSON/CSV/HTML selectable per product | `youtube.watch`, `.search`, `.comment`, `.subscribe`, `.like`, playlists; later `google.search`, Maps timeline, `gemini.message`. First big `consumption` source | Medium. Multi-part import already exists. Must require JSON for My Activity (the default is HTML) |
+| 1 | **Google Takeout** (YouTube, Search, Maps, Chrome, Gemini) | YouTube 2.5–2.85 B | ZIP, split into 2–50 GB parts; JSON/CSV/HTML selectable per product | `youtube.watch`, `.search`, `.comment`, `.subscribe`, `.like`, playlists; later `google.search`, Maps timeline, `gemini.message`. First big `consumption` source | Medium. Multi-part import already exists. JSON is better for My Activity; the default, HTML, is read too |
 | 2 | **WhatsApp** | 2.8–3 B | Per-chat "Export chat" → ZIP with `_chat.txt` + media. No whole-account export (the "account info" report has no messages) | `whatsapp.message` — for most people the most valuable history there is | Medium. Plain-text parser; the line/date format depends on phone locale and OS, so it needs a tolerant parser and fixtures per variant. One upload per chat |
 | 3 | **TikTok** | ~2 B | ZIP with one large `user_data_tiktok.json` (JSON must be chosen; default is TXT) | watch history, likes, favourites, comments, DMs, searches, own posts (as links), follows | Low–medium. Deeply nested arrays in a single file — what `bundle.StreamJSONArrays` is for |
 | 4 | **Telegram** | ~1 B | Telegram Desktop → "Export Telegram data" → `result.json` + media folders (a folder; the user zips it) | `telegram.message` across private chats, groups and channels, contacts | Low–medium. One big JSON; message `text` is a string *or* an array of entities |

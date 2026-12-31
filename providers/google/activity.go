@@ -14,26 +14,50 @@ import (
 // product ("My Activity/<Product>/MyActivity.json" and the YouTube history
 // files); what differs is the product and the sentence in title.
 type activity struct {
-	Header    string `json:"header"`
-	Title     string `json:"title"`
-	TitleURL  string `json:"titleUrl"`
-	Subtitles []struct {
-		Name string `json:"name"`
-		URL  string `json:"url"`
-	} `json:"subtitles"`
-	Time     string   `json:"time"`
-	Products []string `json:"products"`
-	Details  []struct {
-		Name string `json:"name"`
-	} `json:"details"`
-	LocationInfos []struct {
-		Name      string `json:"name"`
-		URL       string `json:"url"`
-		Source    string `json:"source"`
-		SourceURL string `json:"sourceUrl"`
-	} `json:"locationInfos"`
-	ActivityControls []string `json:"activityControls"`
-	Description      string   `json:"description"`
+	Header           string             `json:"header"`
+	Title            string             `json:"title"`
+	TitleURL         string             `json:"titleUrl"`
+	Subtitles        []activitySubtitle `json:"subtitles"`
+	Time             string             `json:"time"`
+	Products         []string           `json:"products"`
+	Details          []activityDetail   `json:"details"`
+	LocationInfos    []activityLocation `json:"locationInfos"`
+	ActivityControls []string           `json:"activityControls"`
+	Description      string             `json:"description"`
+
+	// Only of the HTML flavour (see activity_html.go).
+	Page     bool   `json:"html_page,omitempty"`
+	ZoneNote string `json:"html_zone_note,omitempty"`
+	Cut      bool   `json:"html_cut,omitempty"`
+	DateNote string `json:"html_date_note,omitempty"`
+	// Links are those besides those of the title, the subtitles and the
+	// locations.
+	Links []string `json:"html_links,omitempty"`
+}
+
+type activitySubtitle struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+type activityDetail struct {
+	Name string `json:"name"`
+}
+
+type activityLocation struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Source    string `json:"source"`
+	SourceURL string `json:"sourceUrl"`
+}
+
+// asHTML notes what the HTML flavour leaves open.
+func (a activity) asHTML(ev domain.Event) {
+	meta(ev, "time_zone", a.ZoneNote)
+	meta(ev, "date_order", a.DateNote)
+	if a.Cut {
+		ev.Metadata["text_cut"] = true
+	}
 }
 
 // productAliases maps a lower-cased header/products[]/folder name to a
@@ -172,12 +196,52 @@ func normalizeActivity(base domain.Event, raw provider.RawRecord) ([]domain.Even
 	if err := json.Unmarshal(raw.Payload, &a); err != nil {
 		return nil, err
 	}
-	product := productOf(a, raw.Member)
-	if product == "youtube" {
-		return normalizeYouTubeActivity(base, raw, a)
+	var ev domain.Event
+	if product := productOf(a, raw.Member); product == "youtube" {
+		ev = youTubeActivity(base, raw, a)
+	} else {
+		ev = mapActivity(base, raw, a, product)
 	}
-	return one(mapActivity(base, raw, a, product)), nil
+	a.otherLinks(ev)
+	return one(ev), nil
 }
+
+// otherLinks notes the links of a record that are nowhere else in its event.
+func (a activity) otherLinks(ev domain.Event) {
+	links := a.Links
+	for _, s := range a.Subtitles {
+		links = append(links, s.URL)
+	}
+	for _, l := range a.LocationInfos {
+		links = append(links, l.URL, l.SourceURL)
+	}
+	seen := map[string]bool{}
+	for _, key := range []string{"url", "channel_url", "location_url"} {
+		if s, ok := ev.Metadata[key].(string); ok {
+			seen[s] = true
+		}
+	}
+	var others []string
+	room := maxLinksText
+	for _, l := range links {
+		if seen[l] || !isWebURL(l) {
+			continue
+		}
+		seen[l] = true
+		if len(l) > room {
+			ev.Metadata["text_cut"] = true
+			continue
+		}
+		room -= len(l)
+		others = append(others, l)
+	}
+	if len(others) > 0 {
+		ev.Metadata["links"] = others
+	}
+}
+
+// maxLinksText bounds the links of an event, which are metadata.
+const maxLinksText = 32 << 10
 
 // mapActivity maps a non-YouTube My Activity record by product and verb.
 func mapActivity(base domain.Event, raw provider.RawRecord, a activity, product string) domain.Event {
@@ -315,10 +379,24 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 	if ev.OccurredAt.IsZero() {
 		meta(ev, "time", a.Time)
 	}
+	a.asHTML(ev)
 	meta(ev, "product", firstNonEmpty(a.Header, strings.Join(a.Products, ", ")))
 	meta(ev, "action", action)
 	meta(ev, "url", a.TitleURL)
 	meta(ev, "description", a.Description)
+	a.details(ev)
+	var subs []string
+	for _, s := range a.Subtitles {
+		if s.Name != "" {
+			subs = append(subs, s.Name)
+		}
+	}
+	meta(ev, "subtitles", strings.Join(subs, ", "))
+	a.locations(ev)
+	return ev
+}
+
+func (a activity) details(ev domain.Event) {
 	var details []string
 	for _, d := range a.Details {
 		if contains(adMarkers, strings.ToLower(d.Name)) {
@@ -328,22 +406,21 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 		}
 	}
 	meta(ev, "details", strings.Join(details, ", "))
-	var subs []string
-	for _, s := range a.Subtitles {
-		if s.Name != "" {
-			subs = append(subs, s.Name)
-		}
-	}
-	meta(ev, "subtitles", strings.Join(subs, ", "))
-	var locs []string
+}
+
+func (a activity) locations(ev domain.Event) {
+	var locs, sources []string
 	for _, l := range a.LocationInfos {
 		if l.Name != "" {
 			locs = append(locs, l.Name)
+		}
+		if l.Source != "" {
+			sources = append(sources, l.Source)
 		}
 		if l.URL != "" {
 			meta(ev, "location_url", l.URL)
 		}
 	}
 	meta(ev, "location", strings.Join(locs, "; "))
-	return ev
+	meta(ev, "location_source", strings.Join(sources, "; "))
 }

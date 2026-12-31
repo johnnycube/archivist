@@ -254,7 +254,7 @@ Chat, Photos, Calendar and Contacts, [WhatsApp](/docs/sources/whatsapp/), [Teleg
 [Claude](/docs/sources/claude/).
 
 Each page says where to request the export, which format to choose and what Archivist makes of it. Read it before you
-ask for your data: several services send HTML unless you pick JSON, and Archivist cannot read the HTML.
+ask for your data: several services send HTML unless you pick JSON, and Archivist reads HTML only from Google.
 
 ## What it does not do
 

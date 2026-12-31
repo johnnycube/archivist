@@ -268,9 +268,10 @@ export const EXPORT_GUIDES = [
     requestUrl: 'https://takeout.google.com',
     helpUrl: 'https://support.google.com/accounts/answer/3024190',
     where: 'takeout.google.com',
-    format: 'ZIP (multi-part); "My Activity" and YouTube "History" as JSON (default is HTML)',
+    format:
+      'ZIP (multi-part); "My Activity" and YouTube "History" better as JSON (default is HTML)',
     wait: 'minutes to a few days',
-    hint: 'Set "My Activity" and YouTube "History" to JSON under "Multiple formats" — the HTML default cannot be imported.',
+    hint: 'Set "My Activity" and YouTube "History" to JSON under "Multiple formats". The HTML default works too, but its times are less exact.',
     steps: [
       {
         items: [
@@ -285,7 +286,7 @@ export const EXPORT_GUIDES = [
       }
     ],
     choose: [
-      'My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. With the HTML default these arrive as `MyActivity.html` / `watch-history.html` and import as one `google.unknown` event each — you would have to request the export again.',
+      'My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. The HTML default (`MyActivity.html`, `watch-history.html`) is read too, but its times have no fraction of a second, an abbreviated time zone and the language of the account. Do not import both: each entry would appear twice.',
       'File type: .zip. Archivist does not read .tgz.',
       'Account language: folder and file names are localized. English and German are recognized (some French/Spanish/Italian); if a product does not show up, switch the Google account language to English and export again.',
       '"Location History (Timeline)" → Records.json holds every raw location fix — often millions of events. Leave it out if you only want places and trips.'
