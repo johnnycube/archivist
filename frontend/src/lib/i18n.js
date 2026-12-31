@@ -1,5 +1,5 @@
-// Numbers and dates as the reader writes them. Everything shown goes through
-// here, so that they follow the language of the interface (docs/i18n.md).
+// The language of the interface, and numbers and dates to go with it. What does
+// not go through here yet is listed in docs/i18n.md.
 import {
   baseLocale,
   extractLocaleFromNavigator,
@@ -22,15 +22,14 @@ export function readLocale() {
   return toLocale(chosen) ?? extractLocaleFromNavigator() ?? baseLocale;
 }
 
-// regionFor(locale, languages) is the locale to format with: the browser's own
-// variant of the interface language (en-GB writes dates otherwise than en-US),
-// else the language itself. While the interface falls back to English for a
-// reader whose first language is another one, undefined: their browser's own
-// format, since 12/31 would be read wrong.
+// regionFor(locale, languages) is the locale to format with. English is also
+// what readers of other languages get as long as theirs is missing, and 12/31
+// would be read wrong: undefined, the browser's own format. Another language is
+// formatted as the browser's variant of it (de-AT), else as the language itself.
 export function regionFor(locale, languages = []) {
-  const fits = (l) => l.toLowerCase().split('-')[0] === locale.split('-')[0] && isTag(l);
-  if (locale === baseLocale) return languages.slice(0, 1).find(fits);
-  return languages.find(fits) ?? locale;
+  if (locale === baseLocale) return undefined;
+  const base = locale.split('-')[0];
+  return languages.find((l) => l.toLowerCase().split('-')[0] === base && isTag(l)) ?? locale;
 }
 
 // Some systems give a browser a language that is no tag (en-US@posix), at which

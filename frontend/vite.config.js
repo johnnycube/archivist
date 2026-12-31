@@ -33,11 +33,21 @@ function sourceVersion() {
   return h.digest('hex').slice(0, 12);
 }
 
+// A text that does not exist, or all of them when the message plugin cannot be
+// loaded, is only a warning to the bundler; the page would break when shown.
+const missingTextsFail = {
+  name: 'archivist:missing-texts-fail',
+  onLog(level, log) {
+    if (log.code === 'IMPORT_IS_UNDEFINED') this.error(log.message);
+  }
+};
+
 // SvelteKit 3: the project configuration is passed to the plugin (there is no
 // svelte.config.js any more); options SvelteKit does not know go to
 // vite-plugin-svelte.
 export default defineConfig({
   plugins: [
+    missingTextsFail,
     // Interface texts (docs/i18n.md): messages/<locale>.json become functions in
     // #lib/paraglide. A choice made in the app wins over the browser's language.
     paraglideVitePlugin({

@@ -10,65 +10,92 @@ import {
   regionFor
 } from './i18n.js';
 
-describe('readLocale', () => {
-  afterEach(() => vi.unstubAllGlobals());
-  const browser = (getItem, languages = ['tlh']) => {
-    const setItem = vi.fn();
-    vi.stubGlobal('localStorage', { getItem, setItem });
-    vi.stubGlobal('navigator', { languages });
-    return setItem;
+// The runtime as it would be with a second language; the real one knows only
+// English, and every choice would come out the same.
+let shown = 'en';
+vi.mock('#lib/paraglide/runtime.js', () => {
+  const toLocale = (v) => ['en', 'de'].find((l) => l === String(v).toLowerCase());
+  return {
+    baseLocale: 'en',
+    localStorageKey: 'archivist.locale',
+    getLocale: () => shown,
+    toLocale,
+    extractLocaleFromNavigator: () =>
+      navigator.languages.map((l) => toLocale(l.split('-')[0])).find(Boolean)
   };
+});
 
-  it('falls back to English and does not store that as a choice', () => {
-    const setItem = browser(() => null);
+const setItem = vi.fn();
+function browser(chosen, languages) {
+  vi.stubGlobal('localStorage', { getItem: () => chosen, setItem });
+  vi.stubGlobal('navigator', { languages });
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  shown = 'en';
+});
+
+describe('readLocale', () => {
+  it('takes the choice before the language of the browser', () => {
+    browser('en', ['de-DE']);
     expect(readLocale()).toBe('en');
+    browser('de', ['en-US']);
+    expect(readLocale()).toBe('de');
+  });
+  it('takes the language of the browser before English, and does not store it', () => {
+    browser(null, ['fr-FR', 'de-AT', 'en-US']);
+    expect(readLocale()).toBe('de');
     expect(setItem).not.toHaveBeenCalled();
   });
-  it('takes a choice only when it is a language there is', () => {
-    browser(() => 'EN');
-    expect(readLocale()).toBe('en');
-    browser(() => '<b>', []);
+  it('passes over a choice that is no language there is', () => {
+    browser('<b>', ['de-DE']);
+    expect(readLocale()).toBe('de');
+  });
+  it('is English when nothing fits', () => {
+    browser(null, ['fr-FR']);
     expect(readLocale()).toBe('en');
   });
   it('works where storage is blocked', () => {
-    browser(() => {
-      throw new Error('blocked');
+    browser(null, ['de-DE']);
+    vi.stubGlobal('localStorage', {
+      getItem() {
+        throw new Error('blocked');
+      }
     });
-    expect(readLocale()).toBe('en');
+    expect(readLocale()).toBe('de');
   });
 });
 
 describe('regionFor', () => {
-  it('takes the variant of the language that the browser prefers', () => {
-    expect(regionFor('en', ['en-GB', 'en-US', 'de-DE'])).toBe('en-GB');
-    expect(regionFor('de', ['en-US', 'de-AT'])).toBe('de-AT');
+  it('leaves the format of English to the browser', () => {
+    expect(regionFor('en', ['en-US', 'en'])).toBeUndefined();
+    expect(regionFor('en', ['de-DE', 'en-US'])).toBeUndefined();
   });
-  it('leaves the format to the browser when English is only the fallback', () => {
-    expect(regionFor('en', ['de-DE', 'de', 'en-US', 'en'])).toBeUndefined();
-    expect(regionFor('en')).toBeUndefined();
-  });
-  it('formats in the language that was chosen when the browser has no variant', () => {
+  it("takes the browser's variant of another language, else the language", () => {
+    expect(regionFor('de', ['en-US', 'de-AT', 'de-DE'])).toBe('de-AT');
     expect(regionFor('de', ['en-US'])).toBe('de');
+    expect(regionFor('de')).toBe('de');
   });
-});
-
-describe('regionFor with a tag that is none', () => {
-  it('does not hand it to Intl', () => {
-    expect(regionFor('en', ['en-US@posix'])).toBeUndefined();
-    expect(regionFor('de', ['de_DE', 'de-CH'])).toBe('de-CH');
-    expect(regionFor('de', ['de-DE@euro'])).toBe('de');
+  it('passes over a tag that Intl would throw at', () => {
+    expect(regionFor('de', ['de_DE', 'de-DE@euro', 'de-CH'])).toBe('de-CH');
   });
 });
 
 describe('formats', () => {
-  const at = new Date(2026, 11, 31, 9, 5);
-  it('writes what Intl writes', () => {
-    expect(formatNumber(1234)).toBe(
-      (1234).toLocaleString(regionFor('en', globalThis.navigator?.languages))
-    );
-    expect(formatDate(at)).toContain('2026');
-    expect(formatTime(at)).toMatch(/9.05/);
-    expect(formatDateTime(at.toISOString(), { year: 'numeric' })).toBe('2026');
+  const at = new Date(2026, 11, 31, 21, 5);
+  it('follow the region of the language shown', () => {
+    shown = 'de';
+    browser(null, ['de-DE']);
+    expect(formatNumber(1234567)).toBe('1.234.567');
+    expect(formatDate(at)).toBe('31.12.2026');
+    expect(formatTime(at.toISOString())).toBe('21:05');
+    expect(formatDateTime(at)).toBe('31.12.2026, 21:05:00');
+    expect(formatDateTime(at, { month: 'long' })).toBe('Dezember');
+  });
+  it('are those of the browser in English', () => {
+    browser(null, ['de-DE']);
+    expect(formatNumber(1234567)).toBe((1234567).toLocaleString());
+    expect(formatDate(at)).toBe(at.toLocaleDateString());
   });
 });
 

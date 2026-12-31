@@ -27,8 +27,8 @@ English stays the only language for now, but texts live in
   then English. `readLocale` replaces Paraglide's own lookup, which stores what
   it finds on the first visit as if it had been chosen.
 - **Formats follow the region, not only the language.** `lib/i18n.js` uses the
-  browser's variant of the interface language. A reader whose first language is
-  another one keeps the format of their browser.
+  browser's variant of the interface language. In English it leaves the format to
+  the browser, as before: many who see English have another language.
 - **A ratchet moves the old texts.** A lint rule refuses new text in the markup;
   what was there is frozen in `eslint-suppressions.json`.
 
@@ -42,7 +42,8 @@ English stays the only language for now, but texts live in
 
 ## Consequences
 
-- About 60 packages more for the build, none in what is shipped but the compiled texts.
+- About 60 packages more for the build. What is shipped is the compiled texts and
+  a small runtime.
 - The hash that makes the build reproducible covers `messages/` and the settings.
 - Changing the language loads the page again.
 - What the server and the importers write stays English (`docs/i18n.md`).

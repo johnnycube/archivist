@@ -17,8 +17,10 @@ test.describe('without a session', () => {
     await expectAccessible(page);
   });
 
-  test('says which language it is in, also to a browser with another one', async ({ browser }) => {
-    const context = await browser.newContext({ locale: 'de-DE' });
+  test('says which language it is in, also to a browser with one there is not', async ({
+    browser
+  }) => {
+    const context = await browser.newContext({ locale: 'tlh' });
     const page = await context.newPage();
     await page.goto('/reset-password');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('New password');
