@@ -636,7 +636,8 @@ func attachments(raw json.RawMessage) (urls []string, more int) {
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
 		_ = json.Unmarshal(raw, &urls)
-		return urls, 0
+		more = max(len(urls)-domain.MaxEventMedia, 0)
+		return urls[:len(urls)-more], more
 	}
 	for u := range strings.FieldsSeq(s) {
 		if len(urls) == domain.MaxEventMedia {

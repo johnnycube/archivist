@@ -214,11 +214,11 @@ func (e dmExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord
 		if !conv.Messages {
 			return nil
 		}
-		i := -1
+		// Each message repeats the id of the conversation.
+		id, i := domain.CompactExternalID(conv.ConversationID), -1
 		return bundle.EachElement(record, "messages", func(m json.RawMessage) error {
 			i++
-			// Each message repeats the id of the conversation.
-			return e.message(dmRecord{ConversationID: domain.CompactExternalID(conv.ConversationID), Group: e.group, Index: i}, m, emit)
+			return e.message(dmRecord{ConversationID: id, Group: e.group, Index: i}, m, emit)
 		})
 	})
 }
@@ -447,6 +447,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 			ev.Metadata["retweeted_text"] = rest
 		}
 		if t.InReplyToStatusID != "" {
+			t.InReplyToStatusID, t.InReplyToScreenName = domain.CompactExternalID(t.InReplyToStatusID), domain.TruncateUTF8(t.InReplyToScreenName, domain.MaxTitleBytes)
 			ev.Title = "Reply"
 			if t.InReplyToScreenName != "" {
 				ev.Title = "Reply to @" + t.InReplyToScreenName

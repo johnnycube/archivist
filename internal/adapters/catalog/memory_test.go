@@ -82,7 +82,7 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			`[{"ID":1,"Timestamp":"2024-01-01 00:00:00","Contents":"x","Attachments":"`, `"}]`, 8 << 20, same("a "),
 		}, maxMB: 150},
 		"lines of a status": {source: "mastodon", member: "outbox.json", doc: repeated{
-			`{"orderedItems":[{"id":"https://a.example/1","type":"Create","object":{"id":"https://a.example/1","type":"Note","content":"&`, `"}}]}`, 4 << 20, same(`\nb\n\n`),
+			`{"orderedItems":[{"id":"https://a.example/1","type":"Create","object":{"id":"https://a.example/1","type":"Note","content":"&`, `"}}]}`, 1_800_000, same(`\nb\n\n`),
 		}, maxMB: 320},
 		"a long path": {source: "google", member: "Takeout/Location History/Timeline.json", doc: repeated{
 			`{"semanticSegments":[{"startTime":"` + strings.Repeat("x", 500) + `","timelinePath":[{}`, `]}]}`, 400_000, same(`,{"point":"1,1"}`),
@@ -91,6 +91,18 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			`window.YTD.direct_messages.part0 = [{"dmConversation":{"conversationId":"1","messages":[{"messageCreate":{"id":"1","text":"x","createdAt":"`, `"}}]}}]`, 16 << 10, same(long[:1<<10]),
 		}, maxMB: 180},
 		"lines of a comment": {source: "tiktok", member: "Activity/Comments.txt", doc: repeated{"Comment: x\n", "", 200, same(long[1:] + "\n")}, refused: true},
+		"no UTF-8 in a review": {source: "google", member: "Takeout/Maps (your places)/Reviews.json", doc: repeated{
+			`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"date":"2024-01-01T00:00:00Z","location":{"name":"`, `"}}}]}`, 5 << 10, same(strings.Repeat("\xff", 1<<10)),
+		}, maxMB: 160},
+		"no UTF-8 in a message": {source: "chatgpt", member: "conversations.json", doc: repeated{
+			`[{"conversation_id":"c","mapping":{"a":{"message":{"id":"a","author":{"role":"user"},"content":{"content_type":"text","parts":["`, `"]}}}}}]`, 5 << 10, same(strings.Repeat("\xff", 1<<10)),
+		}, maxMB: 160},
+		"no UTF-8, too long": {source: "chatgpt", member: "conversations.json", doc: repeated{
+			`[{"conversation_id":"c","title":"`, `"}]`, 6 << 10, same(strings.Repeat("\xff", 1<<10)),
+		}, refused: true},
+		"the tweet replied to": {source: "twitter", member: "data/tweets.js", doc: repeated{
+			`window.YTD.tweets.part0 = [{"tweet":{"id_str":"1","full_text":"x","in_reply_to_status_id_str":"`, `"}}]`, 16 << 10, same(long[:1<<10]),
+		}, maxMB: 160},
 		"small nodes of ChatGPT": {source: "chatgpt", member: "conversations.json", doc: repeated{
 			`[{"conversation_id":"` + strings.Repeat("x", 500) + `","mapping":{"a":{}`, `}}]`, 100_000, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
 		}, maxMB: 120},

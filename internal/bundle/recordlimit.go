@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultMaxRecordBytes caps one streamed JSON record (array element, skipped
@@ -276,6 +277,9 @@ func (d *RecordDecoder) Decode(v any) error {
 	if escapedSize(*raw) > d.lr.max {
 		return fmt.Errorf("%w (%d bytes, with <, > and & escaped)", ErrRecordTooLarge, d.lr.max)
 	}
+	if longText(*raw) {
+		return fmt.Errorf("%w (%d bytes for one text)", ErrRecordTooLarge, maxRecordText)
+	}
 	if !d.long {
 		if err := CheckRecord(*raw); err != nil {
 			return err
@@ -298,13 +302,55 @@ func (d *RecordDecoder) UseNumber() {
 }
 
 // escapedSize is how long b is when json.Marshal writes it as part of a payload:
-// it makes six bytes of each <, > and &.
+// it makes six bytes of each <, > and & and of two line separators, and three of
+// a byte that is no UTF-8.
 func escapedSize(b []byte) int64 {
-	n := int64(len(b))
+	n := int64(len(b)) + 2*invalidBytes(b)
 	for _, c := range []string{"<", ">", "&"} {
 		n += 5 * int64(bytes.Count(b, []byte(c)))
 	}
+	for _, c := range []string{"\u2028", "\u2029"} {
+		n += 3 * int64(bytes.Count(b, []byte(c)))
+	}
 	return n
+}
+
+func invalidBytes(b []byte) (n int64) {
+	if utf8.Valid(b) {
+		return 0
+	}
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		if r == utf8.RuneError && size == 1 {
+			n++
+		}
+		b = b[size:]
+	}
+	return n
+}
+
+// maxRecordText caps one text of a record, decoded. Events repeat ids, names and
+// addresses in several places, each of them a copy; and of the longest text, the
+// body, an event keeps 1 MiB.
+const maxRecordText = 16 << 20
+
+// longText tells whether a text or a name in a valid JSON value is longer.
+func longText(b []byte) bool {
+	if len(b) <= maxRecordText/3 { // of bytes that are no UTF-8 three are made
+		return false
+	}
+	for i := bytes.IndexByte(b, '"'); i >= 0 && i < len(b); {
+		end := min(stringEnd(b, i+1), len(b))
+		if text := b[i+1 : end]; len(text) > maxRecordText/3 && int64(len(text))+2*invalidBytes(text) > maxRecordText {
+			return true
+		}
+		next := bytes.IndexByte(b[min(end+1, len(b)):], '"')
+		if next < 0 {
+			return false
+		}
+		i = end + 1 + next
+	}
+	return false
 }
 
 // tooManyValues counts the values of a valid JSON value, itself included: one

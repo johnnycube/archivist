@@ -294,6 +294,9 @@ func TestEscapedRecordIsBounded(t *testing.T) {
 		"as long as allowed": {strings.Repeat("<", limit/6-1), false},
 		"longer":             {strings.Repeat("<>&", limit/18+1), true},
 		"nothing to escape":  {strings.Repeat("y", limit-100), false},
+		"line separators":    {strings.Repeat("\u2028\u2029", limit/12-1), false},
+		"more of them":       {strings.Repeat("\u2028\u2029", limit/12+1), true},
+		"no UTF-8":           {strings.Repeat("\xff", limit/3+1), true},
 	} {
 		var raw json.RawMessage
 		err := NewRecordLimitedDecoder(strings.NewReader(`"`+tc.text+`"`), limit).Decode(&raw)
@@ -302,6 +305,34 @@ func TestEscapedRecordIsBounded(t *testing.T) {
 		}
 		if b, _ := json.Marshal(raw); err == nil && int64(len(b)) != escapedSize(raw) {
 			t.Errorf("%s: written as %d bytes, counted %d", name, len(b), escapedSize(raw))
+		}
+	}
+}
+
+// One text of a record is at most maxRecordText long when it is decoded.
+func TestLongTextIsRefused(t *testing.T) {
+	const third = maxRecordText / 3
+	for name, tc := range map[string]struct {
+		record string
+		long   bool
+	}{
+		"as long as allowed": {`["a","` + strings.Repeat("x", maxRecordText) + `"]`, false},
+		"longer":             {`["a","` + strings.Repeat("x", maxRecordText+1) + `"]`, true},
+		"a name":             {`{"` + strings.Repeat("x", maxRecordText+1) + `":1}`, true},
+		"no UTF-8":           {`{"a":"` + strings.Repeat("\xff", third) + `"}`, false},
+		"no UTF-8, longer":   {`{"a":"` + strings.Repeat("\xff", third+1) + `"}`, true},
+		"many":               {`["` + strings.Repeat(strings.Repeat("x", 1<<20)+`","`, 30) + `"]`, false},
+		"with quotes":        {`["` + strings.Repeat(`\"`, maxRecordText/2+1) + `"]`, true},
+	} {
+		for _, long := range []bool{false, true} {
+			var r io.Reader = strings.NewReader(tc.record)
+			if long {
+				r = LongRecords(r)
+			}
+			var raw json.RawMessage
+			if err := NewRecordLimitedDecoder(r, 0).Decode(&raw); tc.long != errors.Is(err, ErrRecordTooLarge) || !tc.long && err != nil {
+				t.Errorf("%s, %v: %v", name, long, err)
+			}
 		}
 	}
 }

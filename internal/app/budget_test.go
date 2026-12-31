@@ -340,7 +340,8 @@ func (e *pinningEngine) Import(_ context.Context, _ string, in app.ArchiveInput)
 			return nil, err
 		}
 	}
-	e.held = heap() - min(before, heap())
+	after := heap()
+	e.held = after - min(before, after)
 	return &domain.Coverage{Events: 60}, nil
 }
 
