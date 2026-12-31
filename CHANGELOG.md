@@ -5,6 +5,9 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- `deploy/deploy.sh` could miss the S3 data volume of an earlier deployment and start Archivist on an empty store. With `COMPOSE=docker-compose` it never found one, and its registry login failed
+
 ## [0.2.1] - 2026-12-31
 
 Nothing to do when you come from 0.2.0: no change to the database or the settings.

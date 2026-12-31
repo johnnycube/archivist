@@ -52,6 +52,24 @@ export ARCHIVIST_IMAGE="${ARCHIVIST_IMAGE:-${registry}/${image_name}:${tag}}"
 app_url="${APP_URL:-http://127.0.0.1:8080}"
 wait_seconds="${WAIT_SECONDS:-120}"
 read -r -a compose <<<"${COMPOSE:-docker compose}"
+# The engine behind it, for what compose has no command for (login, volume ls):
+# "docker compose" and "docker-compose" -> docker, "sudo podman compose" ->
+# sudo podman. A stand-alone compose need not have the engine beside it: then
+# the one in PATH. Options of the engine go before the word compose.
+engine=()
+for word in "${compose[@]}"; do
+  case "$word" in
+    compose) break ;;
+    *-compose)
+      word="${word%-compose}"
+      command -v "$word" >/dev/null || word="${word##*/}"
+      engine+=("$word")
+      break
+      ;;
+    *) engine+=("$word") ;;
+  esac
+done
+[ -n "${engine[*]}" ] || { echo "deploy: COMPOSE=${COMPOSE:-}: want for example \"docker compose\" or \"docker-compose\"" >&2; exit 1; }
 compose+=(-f docker-compose.yml -f deploy/compose.registry.yml)
 read -r -a overlays <<<"${ARCHIVIST_COMPOSE_OVERLAYS:-}"
 s3_overlay=0
@@ -66,7 +84,7 @@ log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 if [ -n "$registry_token" ]; then
   log "logging in to ${ARCHIVIST_IMAGE%%/*} as ${registry_user:?REGISTRY_USER is required with REGISTRY_TOKEN}"
-  printf '%s' "$registry_token" | "${compose[0]}" login "${ARCHIVIST_IMAGE%%/*}" -u "$registry_user" --password-stdin
+  printf '%s' "$registry_token" | "${engine[@]}" login "${ARCHIVIST_IMAGE%%/*}" -u "$registry_user" --password-stdin
 fi
 
 # An S3 data volume from an earlier deployment, but the S3 overlay is off: the
@@ -74,7 +92,11 @@ fi
 # would seem gone. (Earlier builds ran MinIO in docker-compose.yml.)
 # Not a pipe: grep -q leaves at the first match, and with pipefail a list cut
 # off that way counted as "no such volume".
-if [ "$s3_overlay" = 0 ] && grep -Eq '(^|_)miniodata$' < <("${compose[0]}" volume ls -q 2>/dev/null); then
+volumes=""
+if [ "$s3_overlay" = 0 ] && ! volumes="$("${engine[@]}" volume ls -q)"; then
+  echo "deploy: \"${engine[*]} volume ls\" failed: not checked whether an S3 data volume (miniodata) of an earlier deployment exists." >&2
+fi
+if grep -Eq '(^|_)miniodata$' <<<"$volumes"; then
   echo "deploy: an S3 data volume (miniodata) exists but the S3 overlay is not enabled." >&2
   echo "        Set ARCHIVIST_COMPOSE_OVERLAYS=deploy/compose.s3.yml in .env to keep using it," >&2
   echo "        or remove the volume if it is no longer needed." >&2
