@@ -56,52 +56,87 @@ func (l longRecords) MaxRecordBytes() int64 { return l.max }
 
 // EachElement hands on the elements of the array under key in a record, each
 // within the limits of a record. Like json.Unmarshal it takes the key in upper
-// and lower case.
+// and lower case. The elements are parts of the record, not copies.
 func EachElement(record json.RawMessage, key string, fn func(json.RawMessage) error) error {
-	dec := NewRecordLimitedDecoder(bytes.NewReader(record), 0)
-	if _, err := dec.Token(); err != nil { // of the object
-		return err
+	list := Member(record, key)
+	if len(list) == 0 || list[0] != '[' {
+		return nil // null, as the ArrayMark says
 	}
-	for dec.More() {
-		name, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if s, _ := name.(string); !strings.EqualFold(s, key) {
-			err = skipNext(dec)
-		} else {
-			err = eachOf(dec, fn)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func skipNext(dec *RecordDecoder) error {
-	tok, err := dec.SkipToken()
-	if _, opens := tok.(json.Delim); opens && err == nil {
-		_, err = skipRest(dec)
-	}
-	return err
-}
-
-func eachOf(dec *RecordDecoder, fn func(json.RawMessage) error) error {
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-		return err // null, as the ArrayMark says
-	}
-	for dec.More() {
-		var el json.RawMessage
-		if err := dec.Decode(&el); err != nil {
+	for i := skipSpace(list, 1); i < len(list) && list[i] != ']'; i = skipSpace(list, i) {
+		end := valueEnd(list, i)
+		el := list[i:end:end]
+		if err := CheckRecord(el); err != nil {
 			return err
 		}
 		if err := fn(el); err != nil {
 			return err
 		}
+		if i = skipSpace(list, end); i < len(list) && list[i] == ',' {
+			i++
+		}
 	}
-	_, err := dec.Token()
-	return err
+	return nil
+}
+
+// Member is the part of a record that is under key, the last if there are more,
+// or nil. The record must be valid, as one a decoder has read is.
+func Member(record json.RawMessage, key string) (value json.RawMessage) {
+	i := skipSpace(record, 0)
+	if i >= len(record) || record[i] != '{' {
+		return nil
+	}
+	for i = skipSpace(record, i+1); i < len(record) && record[i] == '"'; i = skipSpace(record, i) {
+		end := valueEnd(record, i)
+		name := record[i:end]
+		i = skipSpace(record, skipSpace(record, end)+1) // the colon
+		end = valueEnd(record, i)
+		if isName(name, key) {
+			value = record[min(i, end):end:end]
+		}
+		if i = skipSpace(record, end); i < len(record) && record[i] == ',' {
+			i++
+		}
+	}
+	return value
+}
+
+// isName tells whether the JSON text is key. One that is much longer is not.
+func isName(text []byte, key string) bool {
+	var s string
+	return len(text) <= 6*len(key)+2 && json.Unmarshal(text, &s) == nil && strings.EqualFold(s, key)
+}
+
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\n' || b[i] == '\r' || b[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+// valueEnd is the end of the value that begins at i.
+func valueEnd(b []byte, i int) int {
+	depth := 0
+	for ; i < len(b); i++ {
+		switch b[i] {
+		case '"':
+			i = stringEnd(b, i+1)
+		case '[', '{':
+			depth++
+			continue
+		case ']', '}':
+			depth--
+		case ' ', '\n', '\r', '\t', ',', ':':
+			continue
+		default:
+			for i+1 < len(b) && !bytes.ContainsRune([]byte(" \n\r\t,]}"), rune(b[i+1])) {
+				i++
+			}
+		}
+		if depth <= 0 {
+			return min(i+1, len(b))
+		}
+	}
+	return len(b)
 }
 
 // DecodeRecord is json.Unmarshal within the limit of MaxRecordValues.

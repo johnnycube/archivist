@@ -98,7 +98,7 @@ const chatDateLayout = "Monday, January 2, 2006 at 3:04:05 PM MST"
 
 func parseChatDate(s string) time.Time {
 	s = strings.TrimSpace(s)
-	if t, err := time.Parse(chatDateLayout, s); err == nil {
+	if t, err := bundle.ParseTime(chatDateLayout, s); err == nil {
 		return t.UTC()
 	}
 	return parseTime(s)

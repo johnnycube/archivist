@@ -831,7 +831,7 @@ var timeLayouts = []string{
 func parseTime(s string) time.Time {
 	s = strings.TrimSpace(s)
 	for _, layout := range timeLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := bundle.ParseTime(layout, s); err == nil {
 			return t.UTC()
 		}
 	}

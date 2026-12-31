@@ -87,6 +87,10 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"a long path": {source: "google", member: "Takeout/Location History/Timeline.json", doc: repeated{
 			`{"semanticSegments":[{"startTime":"` + strings.Repeat("x", 500) + `","timelinePath":[{}`, `]}]}`, 400_000, same(`,{"point":"1,1"}`),
 		}, maxMB: 150},
+		"a time that is none": {source: "twitter", member: "data/direct-messages.js", doc: repeated{
+			`window.YTD.direct_messages.part0 = [{"dmConversation":{"conversationId":"1","messages":[{"messageCreate":{"id":"1","text":"x","createdAt":"`, `"}}]}}]`, 16 << 10, same(long[:1<<10]),
+		}, maxMB: 180},
+		"lines of a comment": {source: "tiktok", member: "Activity/Comments.txt", doc: repeated{"Comment: x\n", "", 200, same(long[1:] + "\n")}, refused: true},
 		"small nodes of ChatGPT": {source: "chatgpt", member: "conversations.json", doc: repeated{
 			`[{"conversation_id":"` + strings.Repeat("x", 500) + `","mapping":{"a":{}`, `}}]`, 100_000, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
 		}, maxMB: 120},

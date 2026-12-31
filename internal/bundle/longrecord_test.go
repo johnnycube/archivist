@@ -87,3 +87,48 @@ func TestArrayMark(t *testing.T) {
 		}
 	}
 }
+
+// EachElement and Member find what json.Unmarshal finds.
+func FuzzMember(f *testing.F) {
+	for _, doc := range []string{
+		`{"a":[1,"]",{"a":[2]},[],null,-1.5e3 , true]}`, ` { "b" : "\\\"" , "A" : [ [ 1 , 2 ] , "x" ] } `, `{"a":[1],"a":[2]}`, `{"\u0061":[1]}`, `{}`, `[]`, `1`, `"a"`,
+		`{"a":{"a":1}}`, `{"":{},"a":[]}`,
+	} {
+		f.Add([]byte(doc))
+	}
+	f.Fuzz(func(t *testing.T, doc []byte) {
+		var got []json.RawMessage
+		err := EachElement(doc, "a", func(el json.RawMessage) error { got = append(got, el); return nil })
+		if !json.Valid(doc) || err != nil {
+			return // it must only not crash
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(doc, &fields) != nil {
+			return
+		}
+		value, names := json.RawMessage(nil), 0
+		for name, v := range fields {
+			if strings.EqualFold(name, "a") {
+				value, names = v, names+1
+			}
+		}
+		if names > 1 {
+			return // the last one counts, which the map does not know
+		}
+		if string(Member(doc, "a")) != string(value) {
+			t.Fatalf("%s: %q, want %q", doc, Member(doc, "a"), value)
+		}
+		var want []json.RawMessage
+		if len(value) == 0 || value[0] != '[' {
+			value = json.RawMessage("[]")
+		}
+		if err := json.Unmarshal(value, &want); err != nil || len(want) != len(got) {
+			t.Fatalf("%s: %q, want %q", doc, got, want)
+		}
+		for i := range want {
+			if string(got[i]) != string(want[i]) {
+				t.Fatalf("%s: %q, want %q", doc, got, want)
+			}
+		}
+	})
+}

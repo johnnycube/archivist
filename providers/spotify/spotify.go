@@ -596,9 +596,9 @@ func parseTime(s, layout, fallback string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	t, err := time.Parse(layout, s)
+	t, err := bundle.ParseTime(layout, s)
 	if err != nil {
-		if t, err = time.Parse(fallback, s); err != nil {
+		if t, err = bundle.ParseTime(fallback, s); err != nil {
 			return time.Time{}
 		}
 	}

@@ -442,7 +442,7 @@ func parseTime(s string) time.Time {
 		return time.Time{}
 	}
 	for _, l := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.000000Z", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := bundle.ParseTime(l, s); err == nil {
 			return t.UTC()
 		}
 	}

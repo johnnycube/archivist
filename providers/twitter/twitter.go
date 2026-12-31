@@ -197,16 +197,13 @@ type dmRecord struct {
 // one has more values than a record may have.
 func (e dmExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
 	return bundle.StreamJSVarArray(bundle.LongRecords(r), func(raw json.RawMessage) error {
-		var outer struct {
-			Conversation json.RawMessage `json:"dmConversation"`
-		}
 		var conv struct {
 			ConversationID string           `json:"conversationId"`
 			Messages       bundle.ArrayMark `json:"messages"`
 		}
 		record := raw
-		if json.Unmarshal(raw, &outer) == nil && len(outer.Conversation) > 0 {
-			record = outer.Conversation
+		if conversation := bundle.Member(raw, "dmConversation"); conversation != nil {
+			record = conversation
 		}
 		if err := json.Unmarshal(record, &conv); err != nil || (conv.ConversationID == "" && !bool(conv.Messages)) {
 			if err := bundle.CheckRecord(raw); err != nil {
@@ -988,7 +985,7 @@ func parseTwitterTime(s string) time.Time {
 		return time.Time{}
 	}
 	for _, l := range []string{twitterTimeLayout, time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006.01.02"} {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := bundle.ParseTime(l, s); err == nil {
 			return t.UTC()
 		}
 	}

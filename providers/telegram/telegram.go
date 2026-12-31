@@ -396,6 +396,7 @@ type entity struct {
 // mentionsOf collects the accounts a text mentions, "@name" or by user id.
 func mentionsOf(entities []entity) []string {
 	var out []string
+	seen := map[string]bool{}
 	for _, e := range entities {
 		var who string
 		switch e.Type {
@@ -407,7 +408,8 @@ func mentionsOf(entities []entity) []string {
 				who = string(e.Text)
 			}
 		}
-		if who != "" && !contains(out, who) {
+		if who != "" && !seen[who] {
+			seen[who] = true
 			out = append(out, who)
 		}
 	}
@@ -498,9 +500,11 @@ func normalizeMessage(base domain.Event, raw provider.RawRecord) ([]domain.Event
 	links = appendLinks(links, entities)
 	mentions := mentionsOf(entities)
 	if text == "" { // the text may be given as entities only
+		var b strings.Builder
 		for _, e := range entities {
-			text += string(e.Text)
+			b.WriteString(string(e.Text))
 		}
+		text = b.String()
 	}
 
 	if m.Type == "service" {
@@ -711,7 +715,7 @@ func messageTime(ev domain.Event, unix, local string) time.Time {
 	if s, err := strconv.ParseInt(unix, 10, 64); err == nil && s > 0 {
 		return time.Unix(s, 0).UTC()
 	}
-	if t, err := time.Parse("2006-01-02T15:04:05", local); err == nil && t.Year() > 1970 {
+	if t, err := bundle.ParseTime("2006-01-02T15:04:05", local); err == nil && t.Year() > 1970 {
 		if ev.Metadata != nil {
 			ev.Metadata["date_is_local"] = true
 		}
@@ -749,6 +753,10 @@ func flattenText(raw json.RawMessage) (string, []string) {
 }
 
 func appendLinks(links []string, entities []entity) []string {
+	seen := map[string]bool{}
+	for _, l := range links {
+		seen[l] = true
+	}
 	for _, e := range entities {
 		var link string
 		switch e.Type {
@@ -757,7 +765,8 @@ func appendLinks(links []string, entities []entity) []string {
 		case "text_link":
 			link = string(e.Href)
 		}
-		if link != "" && !contains(links, link) {
+		if link != "" && !seen[link] {
+			seen[link] = true
 			links = append(links, link)
 		}
 	}
@@ -776,15 +785,6 @@ func blobKey(dir, ref string) (string, bool) {
 		return "", false
 	}
 	return key, true
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func one(ev domain.Event) []domain.Event { return []domain.Event{ev} }

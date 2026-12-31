@@ -21,7 +21,7 @@ const flushBytes = 32 << 10
 
 // Handler receives the content of a document. Objects are descended into; the
 // path is the chain of member names from the root to the reported value and
-// must not be retained (it is reused). A nil callback ignores its values.
+// must not be retained (it is reused); its names are bundle.RepeatedName. A nil callback ignores its values.
 type Handler struct {
 	// Element is called for each element of every array reached through objects
 	// alone; the element is decoded whole, including anything nested in it. A
@@ -99,11 +99,11 @@ func (w *walker) object() error {
 		}
 		switch val {
 		case json.Delim('{'):
-			w.path = append(w.path, key)
+			w.path = append(w.path, bundle.RepeatedName(key))
 			err = w.object()
 			w.path = w.path[:len(w.path)-1]
 		case json.Delim('['):
-			w.path = append(w.path, key)
+			w.path = append(w.path, bundle.RepeatedName(key))
 			err = w.array()
 			w.path = w.path[:len(w.path)-1]
 		default:

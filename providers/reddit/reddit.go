@@ -446,7 +446,7 @@ func parseRedditTime(s string) time.Time {
 		"2006-01-02",
 	}
 	for _, l := range layouts {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := bundle.ParseTime(l, s); err == nil {
 			return t.UTC()
 		}
 	}

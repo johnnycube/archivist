@@ -1,8 +1,11 @@
 package telegram
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/provider"
 )
@@ -31,5 +34,26 @@ func TestLongTextOfAnotherSection(t *testing.T) {
 	})
 	if got := strings.Join(kinds, " "); err != nil || !strings.Contains(got, "message") {
 		t.Errorf("%s, %v", got, err)
+	}
+}
+
+// Many entities of one message are read in one go.
+func TestManyEntities(t *testing.T) {
+	const n = 200_000
+	var b strings.Builder
+	b.WriteString(`{"chat":{"id":"1"},"message":{"id":1,"type":"message","text":"","text_entities":[{"type":"plain","text":"a"}`)
+	for i := range n {
+		fmt.Fprintf(&b, `,{"type":"mention","text":"@%d"},{"type":"link","text":"https://a.example/%d"}`, i, i)
+	}
+	b.WriteString(`]}}`)
+	start := time.Now()
+	evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: "message", Payload: []byte(b.String())})
+	if took := time.Since(start); err != nil || len(evs) != 1 || took > 20*time.Second {
+		t.Fatalf("%d events, %v, in %v", len(evs), err, took)
+	}
+	links, _ := evs[0].Metadata["links"].([]string)
+	mentions, _ := evs[0].Metadata["mentions"].([]string)
+	if len(links) != n || len(mentions) != n || !strings.HasPrefix(evs[0].Body, "a@0https://a.example/0@1") {
+		t.Errorf("%d links, %d mentions, %.40s", len(links), len(mentions), evs[0].Body)
 	}
 }

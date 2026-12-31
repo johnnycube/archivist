@@ -170,7 +170,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 	case open == json.Delim('{') && depth >= maxObjectDepth:
 		_, err = skipRest(dec)
 	case open == json.Delim('{'):
-		err = streamObjectArrays(dec, keys, fn, skipped, prefix+key+".", depth+1)
+		err = streamObjectArrays(dec, keys, fn, skipped, prefix+RepeatedName(key)+".", depth+1)
 	case open == json.Delim('[') && contains(keys, key):
 		err = streamElements(dec, func(el json.RawMessage) error { return fn(key, el) })
 		if err == nil {
@@ -179,7 +179,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 	case open == json.Delim('['):
 		var n int
 		if n, err = skipRest(dec); err == nil && n > 0 && skipped != nil {
-			err = skipped(SkippedArray{Key: prefix + key, Count: n})
+			err = skipped(SkippedArray{Key: prefix + RepeatedName(key), Count: n})
 		}
 	}
 	return err
