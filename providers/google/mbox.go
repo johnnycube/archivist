@@ -65,19 +65,25 @@ func (m *mailbox) advance() (bool, error) {
 	return true, nil
 }
 
-func (m *mailbox) Read(p []byte) (int, error) {
-	for len(m.pending) == 0 {
-		if m.ended {
-			return 0, io.EOF
+func (m *mailbox) Read(p []byte) (n int, err error) {
+	for n < len(p) {
+		if len(m.pending) > 0 {
+			c := copy(p[n:], m.pending)
+			m.pending, n = m.pending[c:], n+c
+			continue
 		}
-		if m.err != nil {
-			return 0, m.err
+		if m.ended || m.err != nil {
+			break
 		}
 		m.fill()
 	}
-	n := copy(p, m.pending)
-	m.pending = m.pending[n:]
-	return n, nil
+	switch {
+	case n > 0 || len(p) == 0: // the end, or the error, is for the next call
+		return n, nil
+	case m.ended:
+		return 0, io.EOF
+	}
+	return 0, m.err
 }
 
 // readLine reads a line, or a piece of a long one: then whole is false.
@@ -89,6 +95,9 @@ func (m *mailbox) readLine() (line []byte, whole bool) {
 	}
 	if m.separator == "" && m.next == "" {
 		line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
+	}
+	if !whole && len(line) > 1 && line[len(line)-1] == '\r' && m.r.UnreadByte() == nil {
+		line = line[:len(line)-1] // perhaps half of the line's end: read with the rest
 	}
 	if whole && len(line) > 0 {
 		line = endLine(line)

@@ -109,6 +109,7 @@ func TestMailFromTheWild(t *testing.T) {
 		"quoted encoded name":    {"From: \"=?utf-8?Q?J=C3=B6rg?= =?utf-8?B?IEJhaHI=?=\" <a@x.example>\nSubject: x\n\nhi\n", "x", "hi", "from:[J\u00f6rg Bahr <a@x.example>]"},
 		"commented encoding":     {"Subject: x\nContent-Transfer-Encoding: base64 (MIME)\n\naGk=\n", "x", "hi", ""},
 		"an answer":              {"Subject: x\nIn-Reply-To: <1@x.example>\n\nhi\n", "x", "hi", "in_reply_to:<1@x.example>"},
+		"a type and a comment":   {"Subject: x\nContent-Type: text/html (html); charset=utf-8\n\n<b>hi</b>\n", "x", "hi", ""},
 		"a long unknown field":   {"X-J: " + strings.Repeat("x", 300_000) + "\nSubject: x\n\nhi\n", "x", "hi", ""},
 		"a long field":           {"To: " + strings.Repeat("a@x.example,", 10_000) + "\nSubject: x\n\nhi\n", "x", "hi", "cut:true"},
 		"one bad address":        {"Subject: x\nTo: A <a@x.example>, b at x, " + strings.Repeat("c@x.example, ", 40) + "d@x.example\n\nhi\n", "x", "hi", "c@x.example d@x.example]"},
@@ -171,6 +172,33 @@ func TestMailLineEnds(t *testing.T) {
 	for _, message := range []string{"Subject: x\n\nhi", "Subject: x\n\nhi\n\n", "Subject: x\r\n\r\nhi\r\n", "Subject: x\r\n\r\nhi\r\n\r\n"} {
 		if got := oneMail(t, message).ExternalID; got != want {
 			t.Errorf("%q is another message", message)
+		}
+	}
+}
+
+// Whether a message is the last of its file makes no difference, whatever it
+// ends in; an empty line within it does.
+func TestMailAtTheEndOfTheFile(t *testing.T) {
+	for _, body := range []string{"hi\n", "hi\n\n", "hi\n\n\n", "", "\n", strings.Repeat("x", mboxBuffer) + "\n\n"} {
+		message := sep + "Subject: x\n\n" + body
+		evs, err := readMbox(t, strings.NewReader(message+"\n"+sep+"Subject: y\n\nho\n"))
+		if err != nil || len(evs) != 2 {
+			t.Fatalf("%d events, %v", len(evs), err)
+		}
+		for _, end := range []string{"", "\n", "\r\n"} {
+			last, err := readMbox(t, strings.NewReader(message+end))
+			if err != nil || len(last) != 1 || last[0].ExternalID != evs[0].ExternalID {
+				t.Errorf("%q and %q is another message at the end of the file, %v", body[max(0, len(body)-5):], end, err)
+			}
+		}
+	}
+	if oneMail(t, "Subject: x\n\na\nb\n").ExternalID == oneMail(t, "Subject: x\n\na\n\nb\n").ExternalID {
+		t.Error("an empty line within the text makes no difference")
+	}
+	for size := mboxBuffer - 3; size < mboxBuffer+3; size++ {
+		body := "Subject: x\n\n" + strings.Repeat("x", size)
+		if oneMail(t, body+"\nend\n").ExternalID != oneMail(t, strings.ReplaceAll(body+"\nend\n", "\n", "\r\n")).ExternalID {
+			t.Errorf("a line of %d bytes is another with another line end", size)
 		}
 	}
 }
@@ -300,7 +328,15 @@ func TestHostileMail(t *testing.T) {
 		"quoted-printable": "Content-Transfer-Encoding: quoted-printable\n\n" + strings.Repeat("=", 5*mb),
 		"base64 of junk":   "Content-Transfer-Encoding: base64\n\n" + strings.Repeat("!", 5*mb),
 		"lines From":       "Subject: x\n\n" + strings.Repeat("\nFrom ", mb/2),
-		"quoted From":      "Subject: x\n\n" + strings.Repeat(">", 5*mb) + "From ",
+		"nested, empty lines": func() string {
+			var b strings.Builder
+			b.WriteString("Content-Type: multipart/mixed; boundary=b0\n\n")
+			for i := range 9 {
+				fmt.Fprintf(&b, "--b%d\nContent-Type: multipart/mixed; boundary=b%d\n\n", i, i+1)
+			}
+			return b.String() + "--b9\n\n" + strings.Repeat("\n", mb)
+		}(),
+		"quoted From": "Subject: x\n\n" + strings.Repeat(">", 5*mb) + "From ",
 	} {
 		t.Run(name, func(t *testing.T) {
 			var before, after runtime.MemStats

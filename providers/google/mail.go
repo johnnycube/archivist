@@ -136,13 +136,37 @@ func readMail(r io.Reader) mailMessage {
 	br := bufio.NewReaderSize(r, mboxBuffer)
 	m := &mailReader{text: maxMailText, work: maxMailWork}
 	m.msg.Header, m.msg.Cut = readMailHeader(br, digest)
-	body := io.TeeReader(br, digest)
+	body := io.TeeReader(br, &untilLastLine{w: digest})
 	// More than an event holds would be cut there (domain.Event.Capped, which
 	// counts the event: it is left something to cut).
 	m.msg.Text = clip(strings.TrimSpace(m.part(m.msg.Header, body, 0).text), domain.MaxBodyBytes+utf8.UTFMax)
 	_, _ = io.Copy(io.Discard, body) // what no part has read is of the digest too; the caller sees the error
 	m.msg.ID = hex.EncodeToString(digest.Sum(nil)[:16])
 	return m.msg
+}
+
+// untilLastLine passes on what is written to it without the empty lines at the
+// end: the file has one or none after its last message, and nobody can tell it
+// from those of the message.
+type untilLastLine struct {
+	w    io.Writer
+	held int // line ends that are not passed on yet
+}
+
+func (u *untilLastLine) Write(p []byte) (int, error) {
+	text := bytes.TrimRight(p, "\n")
+	if len(text) > 0 {
+		for ; u.held > 0; u.held-- {
+			if _, err := u.w.Write([]byte{'\n'}); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := u.w.Write(text); err != nil {
+			return 0, err
+		}
+	}
+	u.held += len(p) - len(text)
+	return len(p), nil
 }
 
 // mailFields are the header fields that are kept, the first of each.
@@ -376,7 +400,8 @@ func mediaType(v string) (kind string, params map[string]string) {
 			params[name] = strings.TrimSpace(m[2] + m[3])
 		}
 	}
-	return firstNonEmpty(strings.ToLower(strings.TrimSpace(kind)), "text/plain"), params
+	kind, _, _ = strings.Cut(strings.TrimSpace(kind), " ") // perhaps with a comment
+	return firstNonEmpty(strings.ToLower(kind), "text/plain"), params
 }
 
 func decodeTransfer(encoding string, r io.Reader) io.Reader {
@@ -584,11 +609,7 @@ func mailTime(m mailMessage) time.Time {
 	} else {
 		date += " +0000"
 	}
-	written, err := mail.ParseDate(strings.TrimSpace(date))
-	written = written.UTC()
-	if y := written.Year(); err == nil && (y < 1 || y > 9999) {
-		err = errors.New("a year nobody lives in")
-	}
+	written, err := mailDate(date)
 	if err == nil && known {
 		return written
 	}
@@ -596,6 +617,15 @@ func mailTime(m mailMessage) time.Time {
 		return t
 	}
 	return written
+}
+
+func mailDate(s string) (time.Time, error) {
+	t, err := mail.ParseDate(strings.TrimSpace(s))
+	t = t.UTC()
+	if err == nil && (t.Year() < 1 || t.Year() > 9999) {
+		err = errors.New("a year that is none")
+	}
+	return t, err
 }
 
 // arrivalTime is the one of the separator, or of the last server.
@@ -608,8 +638,8 @@ func arrivalTime(m mailMessage) time.Time {
 		}
 	}
 	if i := strings.LastIndexByte(m.Header["Received"], ';'); i >= 0 {
-		if t, err := mail.ParseDate(strings.TrimSpace(m.Header["Received"][i+1:])); err == nil {
-			return t.UTC()
+		if t, err := mailDate(m.Header["Received"][i+1:]); err == nil {
+			return t
 		}
 	}
 	return time.Time{}
