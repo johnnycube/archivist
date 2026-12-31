@@ -1,0 +1,14 @@
+{
+  "id": "55555555-5555-4555-8555-555555555555",
+  "ingested_at": "0001-01-01T00:00:00Z",
+  "source_id": "",
+  "external_id": "",
+  "type": "",
+  "category": "",
+  "occurred_at": "0001-01-01T00:00:00Z",
+  "favourite": true,
+  "note": "keep this",
+  "tags": [
+    "holiday"
+  ]
+}

@@ -1,0 +1,2 @@
+database:
+  existingSecret: archivist-db

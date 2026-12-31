@@ -13,7 +13,7 @@ import (
 // kinds is every record kind the extractors emit.
 var kinds = []string{
 	"post", "reel", "archived_post", "igtv", "story", "thread_post", "comment", "reel_comment",
-	"like", "comment_like", "story_like", "thread_like", "save", "follow", "follower", "close_friend",
+	"like", "comment_like", "story_like", "thread_like", "save", "collection", savedKind, "follow", "follower", "close_friend",
 	"follow_request_sent", "follow_request_received", "unfollow", "block", "search", "login", "logout",
 	meta.MessageKind, "nonsense",
 }
@@ -33,6 +33,7 @@ func FuzzNormalize(f *testing.F) {
 		`{"string_map_data":{"IP Address":{"value":"203.0.113.7"},"Time":{"timestamp":1650045000},"User Agent":{"value":"UA"}}}`,
 		`{"participants":["Jane","Johnny"],"message":{"sender_name":"Jane","timestamp_ms":1650020002500,"content":"hi","reactions":[{"reaction":"x","actor":"Johnny"}]}}`,
 		`{"participants":null,"message":{"photos":"not-a-list"}}`,
+		`{"collection":"R","created":1,"post":{"account":"a","href":"h","added":2,"caption":"c"},"other":{"Note":"n"}}`,
 		`"just a string"`, `42`, `null`, `[]`, `{}`, `{"media":"x"}`, `{"string_map_data":[]}`, `{"string_list_data":{}}`,
 	}
 	for _, s := range seeds {
@@ -70,6 +71,8 @@ func FuzzExtract(f *testing.F) {
 	f.Add("connections/followers_and_following/followers_1.json", `[{"string_list_data":[{"href":"h","value":"v","timestamp":1}]}]`)
 	f.Add("your_instagram_activity/messages/inbox/a_1/message_1.json", `{"participants":[1,2],"messages":[null,"x",{"reactions":{}}]}`)
 	f.Add("posts_1.json", `[`)
+	f.Add("saved/saved_collections.json", `{"saved_saved_collections":[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{"string_map_data":{"Name":{"value":"a","href":"h"},"Added Time":{"timestamp":2}}}]}`)
+	f.Add("saved/saved_collections.json", `[{"timestamp":1,"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"u"},{"title":"Owner","dict":[{"dict":[{"label":"Username","value":"a"}]}]}]}]}]}]`)
 	p := New()
 	f.Fuzz(func(t *testing.T, member, doc string) {
 		for _, ex := range p.Extractors() {

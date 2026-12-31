@@ -20,6 +20,10 @@ var ErrEmailTaken = errors.New("email already registered")
 // linked to a different user.
 var ErrIdentityTaken = errors.New("identity already linked to another account")
 
+// ErrLastLogin is returned by Users.UnlinkIdentity when the identity is the
+// only way left to log in to the account.
+var ErrLastLogin = errors.New("this is the account's only login")
+
 // ErrNotFound is returned by use cases when the entity does not exist for that
 // user. Ports keep reporting absence as (…, false, nil); use cases translate.
 var ErrNotFound = errors.New("not found")
@@ -33,8 +37,9 @@ var ErrJobFinished = errors.New("import has already finished")
 var ErrJobBusy = errors.New("import is queued or running")
 
 // ErrInsufficientStorage is returned by Staging.CheckSpace when the staging
-// area cannot take an upload of the declared size.
-var ErrInsufficientStorage = errors.New("not enough free disk space for this upload")
+// area cannot take an upload of the declared size, and by a Blobs adapter
+// whose disk is (nearly) full.
+var ErrInsufficientStorage = errors.New("not enough free disk space")
 
 // Query describes a timeline request. Filters are ANDed; empty filters match
 // everything. Pagination is keyset via Cursor (see Cursor / DecodeCursor).
@@ -58,16 +63,34 @@ var ErrInsufficientStorage = errors.New("not enough free disk space for this upl
 // "Europe/Berlin", or time.UTC): a store may hand its name to a database, which
 // only knows the IANA zones. A time.FixedZone is not portable across stores.
 type Query struct {
-	UserID     string
-	Sources    []string
+	UserID  string
+	Sources []string
+	// Accounts narrows to the events of these connections (ids as
+	// Accounts.List gives them). Only the user's own ever match; an id that
+	// is nobody's, or not an id at all, matches nothing.
+	Accounts   []string
 	Categories []string
 	Types      []string
 	Search     string
-	From       time.Time
-	To         time.Time
-	Limit      int
-	Cursor     string
-	Loc        *time.Location
+	// Favourites narrows to the events the user marked as favourite.
+	Favourites bool
+	// Tags narrows to the events the user gave at least one of these tags
+	// (normalized: NormalizeTags).
+	Tags []string
+	// ThreadOf asks for the conversation the event with this id is part of.
+	// It is for the callers of TimelineService, which resolves it to Thread;
+	// stores do not read it.
+	ThreadOf string
+	// Thread narrows to one conversation: the events of that connection and
+	// source with exactly that thread id. Like every filter it only ever
+	// matches the query's user's events; a key whose account is not an id,
+	// or whose thread id is empty, matches nothing.
+	Thread *ThreadKey
+	From   time.Time
+	To     time.Time
+	Limit  int
+	Cursor string
+	Loc    *time.Location
 	// SkipSummary spares the store the Total and Facets of the whole filtered
 	// set (a count and three GROUP BYs over it): a page after the first does
 	// not need them again. Page.Total is then 0 and the facets empty.
@@ -177,16 +200,55 @@ type EventRepository interface {
 // Users persists user accounts. Emails are identified by
 // domain.NormalizeEmail: Create stores the normalized form and refuses a second
 // account for it with ErrEmailTaken; ByEmail looks up case-insensitively.
-// UpdatePassword and Delete of an unknown id are no-ops. Delete removes the
+// Delete of an unknown id is a no-op. Delete removes the
 // user and everything they own in the sibling ports of the same store: events,
 // accounts, import jobs and sessions (PostgreSQL: ON DELETE CASCADE; memory:
 // memory.Store wires the adapters together). porttest.RunUserDeletion checks it.
+//
+// DeleteIdle is Delete for an account whose files have been deleted. It refuses
+// with ErrJobBusy, and changes nothing, if one of the user's jobs is queued or
+// running, or if their Jobs.LastClaim is not the one given, which the caller
+// read before it began with the files: a run in between has stored some again.
+// The check and the deletion are one atomic step: no job of the user is queued
+// or claimed between them, and none after. A user who is gone already is no
+// error, whatever the claim.
+//
+// The password has these operations, and their contracts are what keeps a
+// password change from being undone or outlived:
+//
+//   - ReplacePassword is what a password CHANGE uses: it stores the hash and,
+//     in the same atomic step, ends every session of the user (PostgreSQL: one
+//     transaction; memory: again through memory.Store) — a change that failed
+//     half-way must not leave the sessions of whoever knew the old password
+//     alive beside the new one. porttest.RunPasswordReplacement checks it.
+//     It is unconditional: the operator's reset. ReplacePasswordFrom is the
+//     same step for a change its owner confirmed, done only if the user's
+//     hash still is from — the one the confirmation was checked against —
+//     and reporting whether it was: a change confirmed with a password that
+//     was replaced meanwhile must not replace the newer one.
+//   - UpgradeHash is for re-hashing the SAME password with stronger parameters
+//     on login. It stores to only if the user's hash still is from (compare
+//     and swap) and reports whether it did: a login that verified a password
+//     which was replaced meanwhile must not write that old password back. It
+//     ends no session.
+//   - PasswordHash reads the user's current hash and is linearizable with
+//     ReplacePassword: it does not return while a replacement is in flight,
+//     and then returns the new hash. A login reads it AFTER creating its
+//     session: either the replacement had not begun (then it ends that
+//     session), or the login sees the new hash and gives the session up.
+//     ByID makes no such promise.
+//
+// All of them are no-ops (false, where they report) for an unknown id.
 type Users interface {
 	Create(ctx context.Context, email, passwordHash string) (domain.User, error)
 	ByEmail(ctx context.Context, email string) (domain.User, bool, error)
 	ByID(ctx context.Context, id string) (domain.User, bool, error)
-	UpdatePassword(ctx context.Context, id, passwordHash string) error
+	ReplacePassword(ctx context.Context, id, passwordHash string) error
+	ReplacePasswordFrom(ctx context.Context, id, from, to string) (replaced bool, err error)
+	UpgradeHash(ctx context.Context, id, from, to string) (swapped bool, err error)
+	PasswordHash(ctx context.Context, id string) (hash string, ok bool, err error)
 	Delete(ctx context.Context, id string) error
+	DeleteIdle(ctx context.Context, id string, lastClaim int64) error
 	// ByIdentity finds the user an external identity (an OIDC provider's id
 	// and its subject claim) is linked to.
 	ByIdentity(ctx context.Context, provider, subject string) (domain.User, bool, error)
@@ -199,6 +261,17 @@ type Users interface {
 	// LinkedProviders lists the provider ids the user has an identity at,
 	// sorted, each once; never nil.
 	LinkedProviders(ctx context.Context, userID string) ([]string, error)
+	// Identities lists the user's external identities, ordered by provider,
+	// then by when they were linked, then by subject; never nil.
+	Identities(ctx context.Context, userID string) ([]domain.Identity, error)
+	// UnlinkIdentity removes (provider, subject) from the user and reports
+	// whether it was the user's: somebody else's identity, or none, is
+	// (false, nil) and nothing changes. A user must keep a way to log in, so
+	// the removal is refused with ErrLastLogin when the user has no password
+	// and no OTHER identity at one of the usable providers would remain. The
+	// check and the removal are one atomic step: of two concurrent removals
+	// of a password-less user's last two identities, one is refused.
+	UnlinkIdentity(ctx context.Context, userID, provider, subject string, usable []string) (bool, error)
 	// MarkEmailVerified records that an identity provider vouched for the
 	// user's email (domain.User.EmailVerified). Unknown ids are a no-op.
 	MarkEmailVerified(ctx context.Context, id string) error
@@ -211,8 +284,43 @@ type Users interface {
 // exactly one account per (user, source, label) — an empty label means
 // "default" — also when many callers Ensure the same one concurrently: all of
 // them get the same id.
+//
+// List returns userID's connections, ordered by source, then label, each
+// with the number of events it holds right now; never another user's.
+//
+// Rename gives userID's connection accountID another label; ok is false when
+// the user has no such connection (an id that is no id included). The import
+// jobs that went into it are relabelled in the same step: a job finds its
+// connection by (source, label), so a job left behind would open a second
+// connection under the old label the next time it is reprocessed. For the
+// same reason Rename answers ErrJobBusy, and changes nothing, while one of
+// those jobs is queued or running. A job enqueued while a rename is under
+// way is either seen by it (ErrJobBusy) or keeps the old label and opens a
+// connection of its own, like an import made after the rename. A label that
+// only a waiting job names, and no connection yet, is free: that job then
+// goes into the renamed connection. The label
+// another connection of the same source has is ErrLabelTaken (also when a
+// job is active); the label it has already is a success. The caller passes
+// a label that passed NormalizeLabel.
 type Accounts interface {
 	Ensure(ctx context.Context, userID, source, label string) (accountID string, err error)
+	List(ctx context.Context, userID string) ([]SourceAccount, error)
+	Rename(ctx context.Context, userID, accountID, label string) (ok bool, err error)
+}
+
+// ErrLabelTaken is returned by Accounts.Rename when another connection of the
+// same source carries the label already.
+var ErrLabelTaken = errors.New("another connection of this source has that label")
+
+// SourceAccount is one connection of a user: the account at a source whose
+// exports were imported under one label.
+type SourceAccount struct {
+	ID        string
+	Source    string
+	Label     string
+	CreatedAt time.Time
+	// Events is how many events the connection holds.
+	Events int
 }
 
 // PasswordHasher hashes and verifies passwords. NeedsRehash reports whether a
@@ -245,14 +353,172 @@ type PasswordHasher interface {
 // CreateReplacing is Create plus, in the same atomic step, the revocation of
 // previousHash — but only if that session belongs to userID. A previous hash
 // that is empty, unknown or somebody else's is left alone. It is what a login
-// from a browser that already holds a session uses.
+// from a browser that already holds a session uses. authAt is when the
+// session's holder proved who they are (a password just checked: now; a
+// provider login: the time the provider reports for it); the zero time means
+// unknown. Create is CreateReplacing with no previous session and authAt = now.
+//
+// AuthenticatedAt returns a live session's owner and its authAt (zero when
+// unknown); ok is false exactly when Lookup's would be. It does not count as
+// use.
+//
+// A session can hold ONE pending link: the hash of the state of a "link a
+// provider login" attempt its holder confirmed, valid until expires.
+// SetPendingLink stores it (replacing an earlier one) on userID's live
+// session and reports whether there was such a session. TakePendingLink
+// reports whether userID's live session holds exactly stateHash, unexpired at
+// now, and removes it in the same atomic step — so one attempt links at most
+// once, also under concurrent callbacks. Any mismatch (another user's
+// session, another or no state, expired, a dead session) is (false, nil) and
+// leaves the pending link as it is. It goes with the session on Revoke.
+//
+// A user can see and end their own sessions. List returns userID's sessions
+// that are live at now (Lookup's rule), most recently used first (then newest
+// first, then by token hash, so the order is total), at most SessionListMax of
+// them; it does not count as use.
+// The token hashes it returns stay inside the application layer. SetClient
+// labels a session with what its client called itself (at most
+// SessionClientMax bytes of printable text, the caller's duty); an unknown
+// hash is a no-op. RevokeOwned revokes tokenHash only if it is userID's and
+// reports whether it removed a session; RevokeOthers revokes every session of
+// userID except keepHash and reports how many, but only if keepHash IS a
+// session of userID (else it revokes nothing: the caller's own session was
+// ended meanwhile) — neither touches another user's sessions, whatever hash
+// is passed.
 type Sessions interface {
 	Create(ctx context.Context, tokenHash, userID string, now time.Time) error
-	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now time.Time) error
+	CreateReplacing(ctx context.Context, tokenHash, userID, previousHash string, now, authAt time.Time) error
 	Lookup(ctx context.Context, tokenHash string, now time.Time) (userID string, ok bool, err error)
+	AuthenticatedAt(ctx context.Context, tokenHash string, now time.Time) (userID string, authAt time.Time, ok bool, err error)
+	SetPendingLink(ctx context.Context, tokenHash, userID, stateHash string, now, expires time.Time) (ok bool, err error)
+	TakePendingLink(ctx context.Context, tokenHash, userID, stateHash string, now time.Time) (ok bool, err error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeUser(ctx context.Context, userID string) error
+	List(ctx context.Context, userID string, now time.Time) ([]SessionInfo, error)
+	SetClient(ctx context.Context, tokenHash, client string) error
+	RevokeOwned(ctx context.Context, userID, tokenHash string) (revoked bool, err error)
+	RevokeOthers(ctx context.Context, userID, keepHash string) (revoked int, err error)
 }
+
+// SessionInfo is one live session as Sessions.List reports it.
+type SessionInfo struct {
+	TokenHash  string
+	Client     string // see Sessions.SetClient; "" = unknown
+	CreatedAt  time.Time
+	LastSeenAt time.Time // may lag by SessionTouchInterval
+}
+
+// SessionListMax bounds Sessions.List.
+const SessionListMax = 200
+
+// SessionClientMax bounds a session's client label, in bytes.
+const SessionClientMax = 256
+
+// SecondFactors is the port to each user's second factor for the password
+// login (ADR 0021): one TOTP secret and the recovery codes that stand in for
+// it. Every method is scoped by userID; a user that does not exist has
+// nothing and gets nothing. All of it goes with the user.
+//
+// A secret is pending from Begin until Confirm, and only a confirmed one
+// counts (TOTPState.Confirmed). Begin stores secret as the pending one,
+// replacing an earlier pending one; it changes nothing and reports false when
+// the user has a confirmed secret, or does not exist. Confirm turns the
+// pending secret into the confirmed one, with step as the last step used and
+// recoveryHashes as its recovery codes, in one atomic step — only while the
+// pending secret IS secret (false otherwise: replaced meanwhile, confirmed
+// already, or none).
+//
+// UseStep records that a code of step was accepted, and reports whether it
+// may be: only for a confirmed secret, and only when step is newer than every
+// step used before — of two concurrent calls with one step, one gets true.
+// UseRecoveryCode consumes the unused recovery code with that hash; a code
+// works once, of two concurrent calls one gets true. ReplaceRecoveryCodes
+// puts hashes in the place of all codes of a confirmed secret (false: there
+// is none). Remove deletes secret and codes, pending or confirmed, and
+// reports whether a confirmed secret was removed. Abandon deletes a pending
+// secret only; a confirmed one, or none, is left as it is.
+//
+// Get returns the user's state; ok is false when there is neither a pending
+// nor a confirmed secret.
+//
+// Reseal puts to in the place of the stored secret, pending or confirmed,
+// while that IS from, and changes nothing else about the state (false: it is
+// another one, or there is none). It exists for the adapter that keeps
+// secrets encrypted in the store (ADR 0023) to change how one is stored.
+type SecondFactors interface {
+	Begin(ctx context.Context, userID, secret string, now time.Time) (ok bool, err error)
+	Confirm(ctx context.Context, userID, secret string, step int64, recoveryHashes []string, now time.Time) (ok bool, err error)
+	Get(ctx context.Context, userID string) (state TOTPState, ok bool, err error)
+	UseStep(ctx context.Context, userID string, step int64) (ok bool, err error)
+	UseRecoveryCode(ctx context.Context, userID, codeHash string, now time.Time) (ok bool, err error)
+	ReplaceRecoveryCodes(ctx context.Context, userID string, hashes []string) (ok bool, err error)
+	Remove(ctx context.Context, userID string) (wasConfirmed bool, err error)
+	Abandon(ctx context.Context, userID string) error
+	Reseal(ctx context.Context, userID, from, to string) (ok bool, err error)
+}
+
+// TOTPState is what SecondFactors knows about one user.
+type TOTPState struct {
+	// Secret is the shared secret, as the OneTimeCodes port made it.
+	Secret string
+	// Since is when Begin stored it.
+	Since time.Time
+	// Confirmed reports that the login asks for a code; ConfirmedAt is since when.
+	Confirmed   bool
+	ConfirmedAt time.Time
+	// LastStep is the newest step a code was accepted for (0 = none).
+	LastStep int64
+	// RecoveryCodes is how many recovery codes are still unused.
+	RecoveryCodes int
+}
+
+// OneTimeCodes is the port to the TOTP arithmetic (RFC 6238: HMAC-SHA-1, six
+// digits; the step length is the use case's, TOTPStep). NewSecret returns a
+// fresh random secret in the form authenticator apps take (base32, no
+// padding). Code returns the code of secret for the given step — the same
+// input always gives the same code; an error means the secret is not one of
+// NewSecret's.
+type OneTimeCodes interface {
+	NewSecret() (string, error)
+	Code(secret string, step int64) (string, error)
+}
+
+// AuditLog is the port to the record of security-relevant things that
+// happened to an account (ADR 0020): its owner reads it to notice access that
+// was not theirs.
+//
+// Record appends an entry for e.UserID and keeps the store bounded: the
+// entry just recorded stays, and of the user's others the newest (by At, then
+// by insertion) until there are AuditKeep in all. Concurrent Records for one
+// user may leave an entry more for the moment; the next Record removes it. An
+// entry for a user that does not exist is dropped without an error — the
+// account may have been deleted meanwhile. List returns userID's entries,
+// newest first, at most limit of them (limit <= 0 or > AuditListMax means
+// AuditListMax); never another user's. The entries go with the user.
+type AuditLog interface {
+	Record(ctx context.Context, e AuditEntry) error
+	List(ctx context.Context, userID string, limit int) ([]AuditEntry, error)
+}
+
+// AuditEntry is one recorded event. Action is one of the Audit* constants;
+// Detail says which thing it concerned where that is not obvious (a
+// provider's id); IP and Client are where the request came from, as the HTTP
+// edge saw it ("" when there was no request, e.g. the operator's CLI).
+type AuditEntry struct {
+	UserID string
+	At     time.Time
+	Action string
+	Detail string
+	IP     string
+	Client string
+}
+
+// AuditKeep is how many entries per user an AuditLog retains; AuditListMax is
+// the most List returns.
+const (
+	AuditKeep    = 500
+	AuditListMax = 100
+)
 
 // SessionTouchInterval is the least time between two "last seen" writes of one
 // session (see Sessions).
@@ -283,7 +549,9 @@ type AttemptLimiter interface {
 
 // Blobs stores ingested binary artifacts (original archives, extracted media),
 // namespaced per user. The store is WRITE-ONCE: a Put to an existing key is a
-// no-op — ingested artifacts are immutable and are never rewritten. Open on a
+// no-op — ingested artifacts are immutable and are never rewritten — and does
+// not read r: what a Put reads is what it means to write, which the import
+// worker holds against the user's storage limit. Open on a
 // missing key returns an error satisfying errors.Is(err, fs.ErrNotExist).
 // Delete is the one way an artifact goes away — an explicit user request to
 // remove an import — and is a no-op for a missing key. DeleteUser removes
@@ -365,7 +633,7 @@ type ArchiveInput struct {
 	// PutBlob (optional) receives media members so attachments survive the
 	// import: the member's archive path, the SHA-256 of its content (hex) and
 	// the content.
-	PutBlob func(path, sha256 string, r io.Reader) error
+	PutBlob func(path, sha256 string, size int64, r io.Reader) error
 	// Progress (optional) reports uncompressed bytes consumed / in total. It
 	// fires often; the receiver throttles.
 	Progress func(doneBytes, totalBytes int64)
@@ -383,10 +651,14 @@ type JobDeletion int
 const (
 	// JobNotFound: the user has no such job.
 	JobNotFound JobDeletion = iota
-	// JobBusy: the job is running and was left untouched.
+	// JobBusy says that the job is running, or was changed meanwhile, and was left
+	// untouched.
 	JobBusy
 	// JobDeleted: the job is gone.
 	JobDeleted
+	// JobHasMedia says that the job alone refers to blobs that are to be deleted
+	// first; it is still there.
+	JobHasMedia
 )
 
 // JobUsage is what a user's import jobs currently consume (quota input).
@@ -410,13 +682,13 @@ type JobStats struct {
 
 // ImportObserver is told how each run of the import worker ended — what a
 // metrics adapter counts. Outcomes: done, cancelled, timeout,
-// too_many_events, archive_error, server_fault.
+// too_many_events, storage_quota, archive_error, server_fault.
 type ImportObserver interface {
 	ImportFinished(source, outcome string, duration time.Duration, events int)
 }
 
-// JobBlob is one media member a job's run stored: Path is "<source>/<archive
-// member path>" — what events refer to — and Key the content-addressed key the
+// JobBlob is one media member a job's run stored: Path is its LedgerPath —
+// what events refer to — and Key the content-addressed key the
 // blob lies under (MediaKey), Bytes its size.
 type JobBlob struct {
 	Path  string
@@ -456,6 +728,10 @@ type Jobs interface {
 	List(ctx context.Context, userID string, limit int) ([]domain.ImportJob, error)
 	// Usage sums up the user's jobs for quota checks.
 	Usage(ctx context.Context, userID string) (JobUsage, error)
+	// LastClaim is the number of the last Claim of a job of the user, 0 before
+	// the first. A later Claim has a higher one, also when its job is deleted
+	// since (Users.DeleteIdle).
+	LastClaim(ctx context.Context, userID string) (int64, error)
 	// StagedRefs returns every staging ref any job of any user points at,
 	// whatever the job's status (the janitor must not remove those).
 	StagedRefs(ctx context.Context) ([]string, error)
@@ -468,10 +744,18 @@ type Jobs interface {
 	// Recover's maxAttempts. ok is false when the user has no such job; a
 	// queued or running job yields ErrJobBusy.
 	Requeue(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
-	// Delete removes the job unless it is running. The status check and the
-	// removal are one atomic step, so a job a worker claimed a moment ago is
-	// never deleted from under it.
-	Delete(ctx context.Context, userID, id string) (JobDeletion, error)
+	// Delete removes the user's job, or says what keeps it. JobBusy: it is
+	// running, or was changed since seen, its UpdatedAt when the caller began
+	// to delete what belongs to it (a run in between stored some of it again).
+	// JobHasMedia: its ledger has blobs no other job of the user refers to.
+	// left are their keys, sorted, the first of them when there are many; the job has them under their UndeletedPath
+	// only from now on, for the caller to delete the blobs, ForgetBlobs and
+	// call Delete again. What another job has as undeleted is no reference: it
+	// is being deleted there.
+	//
+	// All of it is one atomic step, for a user also with RecordBlobs and
+	// ForgetBlobs: of two jobs that share a blob and are deleted at once the second learns of it.
+	Delete(ctx context.Context, userID, id string, seen time.Time) (outcome JobDeletion, left []string, err error)
 	// RequestCancel cancels the user's job, atomically with the status check:
 	// a queued job becomes an error job with domain.JobCancelledMessage at
 	// once; a running one gets CancelRequested, which its worker acts on. ok
@@ -481,21 +765,25 @@ type Jobs interface {
 	RequestCancel(ctx context.Context, userID, id string) (job domain.ImportJob, ok bool, err error)
 	// RecordBlobs notes what a run of the user's job stored (the job's
 	// ledger): per path, the key and size. Recording a path again replaces its
-	// key and size; a job that is not the user's records nothing. Ledger
-	// entries go with the job row. orphaned are the keys the replaced entries
-	// had that no ledger entry of the user refers to any more — blobs to
-	// delete (a reprocess moving media recorded under its path, before
-	// content addressing, to its content key). Never nil.
-	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []string, err error)
-	// ExclusiveBlobs lists the keys in the job's ledger that no other job of
-	// the user has: the blobs deleting the job leaves unreferenced. Never nil.
-	ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error)
-	// MediaKey resolves path ("<source>/<member path>") to the key its blob
-	// lies under: in the ledger of the user's job jobID, else in the ledger of
-	// the user's most recent job that recorded the path; ok is false when no
-	// job of the user did (media stored before the ledger existed, seeded
-	// media).
-	MediaKey(ctx context.Context, userID, jobID, path string) (key string, ok bool, err error)
+	// key and size, also within one call: of entries with the same path the
+	// last one counts. A job that is not the user's records nothing. Ledger
+	// entries go with the job row. orphaned are the blobs to delete: the keys
+	// (each once, with its size; no Path) the replaced entries had that no
+	// ledger entry of the user refers to any more (one under an UndeletedPath
+	// does not). The same step gives each an
+	// entry under its UndeletedPath, so none is lost sight of when the answer
+	// or the deletion fails; ForgetBlobs removes it. Never nil.
+	RecordBlobs(ctx context.Context, userID, jobID string, blobs []JobBlob) (orphaned []JobBlob, err error)
+	// ForgetBlobs removes the entries the user's job has under the
+	// UndeletedPath of the keys: their blobs are deleted. It touches no other.
+	ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error
+	// MediaKey resolves a file to the key its blob lies under. paths are the
+	// names it may be recorded by (its LedgerPath; its path as it is, by an
+	// earlier version), the preferred one first. It is looked for by all of
+	// them in the ledger of the user's job jobID, then in the ledger of the
+	// user's most recent job that recorded one; ok is false when no job of the
+	// user did (media stored before the ledger existed, seeded media).
+	MediaKey(ctx context.Context, userID, jobID string, paths ...string) (key string, ok bool, err error)
 	// ReleaseLegacyMedia follows a completed run of the user's job. If the
 	// job's earlier runs stored media under its path (before content
 	// addressing: an import older than migration 0025), it returns the paths
@@ -513,3 +801,170 @@ type Jobs interface {
 	// domain.JobGaveUpMessage). Call on startup, before the worker runs.
 	Recover(ctx context.Context, maxAttempts int) (requeued, failed int, err error)
 }
+
+// Passkey is a WebAuthn credential a user logs in with (ADR 0022).
+type Passkey struct {
+	// ID names the passkey towards its owner (a uuid); CredentialID is the
+	// authenticator's own id of it, unique over all users.
+	ID           string
+	UserID       string
+	CredentialID []byte
+	// Record is the verifier's credential record (public key, counters,
+	// flags) as JSON. It is the PasskeyVerifier's to read and write; stores
+	// keep its content (not necessarily its bytes: PostgreSQL holds jsonb).
+	Record []byte
+	// Name is what its owner calls it.
+	Name       string
+	CreatedAt  time.Time
+	LastUsedAt time.Time // zero = never
+}
+
+// Ceremony kinds: what a stored challenge was issued for.
+const (
+	CeremonyPasskeyLogin    = "login"
+	CeremonyPasskeyRegister = "register"
+	// CeremonyPasswordReset is no WebAuthn ceremony: the one-time token of
+	// a password reset link lives in the same store. UserID is the account,
+	// State a fingerprint of the password hash the link was issued for.
+	CeremonyPasswordReset = "password_reset"
+)
+
+// Ceremony is the server's half of a WebAuthn ceremony in progress: the
+// challenge it issued (inside State, the verifier's own record), what for,
+// for whom (UserID, empty for a login — nobody is known yet) and until when.
+type Ceremony struct {
+	Kind    string
+	UserID  string
+	State   []byte
+	Expires time.Time
+}
+
+// Passkeys is the port to the passkeys and to the ceremonies in progress.
+//
+// Passkeys: Add stores p for p.UserID and returns its id. ErrPasskeyExists
+// when the credential id is stored already (for anyone), ErrTooManyPasskeys
+// when the user has limit already (also when the credential is known besides) — checked with the insert, so that two
+// registrations at once cannot both fit — and ErrNotFound for a user that
+// does not exist. List returns a user's passkeys, oldest first. ByCredential
+// finds the passkey with that credential id, whoever owns it: a login starts
+// with nothing else. Used stores the record after a login and when it was;
+// Remove deletes one passkey of the user; both report false for an id that
+// is not a passkey of that user. RemoveAll deletes a user's passkeys and
+// returns how many there were. A deleted user's passkeys and ceremonies go
+// with the user.
+//
+// Ceremonies: PutCeremony stores c under key (the SHA-256 of a token only
+// the browser holds) and removes ceremonies that expired before now.
+// TakeCeremony returns the ceremony under key and removes it in the same
+// step — a challenge is answered once, whoever asks twice gets (…, false) the
+// second time — and reports false for one that expired. The same store keeps
+// the one-time tokens of password reset links (CeremonyPasswordReset).
+type Passkeys interface {
+	Add(ctx context.Context, p Passkey, limit int) (string, error)
+	List(ctx context.Context, userID string) ([]Passkey, error)
+	ByCredential(ctx context.Context, credentialID []byte) (Passkey, bool, error)
+	Used(ctx context.Context, userID, id string, record []byte, at time.Time) (bool, error)
+	Remove(ctx context.Context, userID, id string) (bool, error)
+	RemoveAll(ctx context.Context, userID string) (int, error)
+	PutCeremony(ctx context.Context, key string, c Ceremony, now time.Time) error
+	TakeCeremony(ctx context.Context, key string, now time.Time) (Ceremony, bool, error)
+}
+
+// Mail is one plain-text message to one address.
+type Mail struct {
+	To      string
+	Subject string
+	Text    string
+}
+
+// Mailer hands mail to whatever delivers it. Send returns once the message
+// was accepted for delivery or refused; it honours ctx. The sender address
+// is the adapter's configuration.
+type Mailer interface {
+	Send(ctx context.Context, m Mail) error
+}
+
+// AnnotationChange is what to change of an annotation: nil leaves that part
+// as it is.
+type AnnotationChange struct {
+	Favourite *bool
+	Note      *string
+	// Tags replaces the event's tags as a set (normalized by the caller:
+	// NormalizeTags); a pointer to an empty slice removes them all.
+	Tags *[]string
+}
+
+// Annotations is the port to what users add to their events (ADR 0025).
+// Both methods are scoped by userID: an event of another user is unknown.
+//
+//   - Annotate applies change to the annotation of the event with that id
+//     and returns what the event has afterwards; false when the user has no
+//     such event. A part the change leaves nil keeps its stored value, and
+//     the merge is atomic: changes of different parts (the mark, the
+//     note, the tags) that meet lose nothing of each other. When nothing is left
+//     (Annotation.Empty) the row is removed and the answer is the zero
+//     Annotation; otherwise its UpdatedAt is now. An annotation belongs to its event: an
+//     import that updates the event keeps it, and whatever deletes the
+//     event (DeleteByImport, SweepImport, the user's deletion) deletes it.
+//   - Annotations returns the annotations of those of eventIDs that have
+//     one, by event id; ids that are unknown, malformed or another user's
+//     are left out. The map is never nil. Tags are sorted.
+//   - Tags returns the user's tags with the number of events carrying
+//     each, sorted by tag; never nil.
+//
+// Query.Favourites and Query.Tags are the same data seen from the EventRepository; a store
+// implements both ports on one type.
+type Annotations interface {
+	Annotate(ctx context.Context, userID, eventID string, change AnnotationChange, now time.Time) (domain.Annotation, bool, error)
+	Annotations(ctx context.Context, userID string, eventIDs []string) (map[string]domain.Annotation, error)
+	Tags(ctx context.Context, userID string) ([]TagCount, error)
+}
+
+// ErrPasskeyExists and ErrTooManyPasskeys are Passkeys.Add's refusals.
+var (
+	ErrPasskeyExists   = errors.New("this passkey is registered already")
+	ErrTooManyPasskeys = errors.New("too many passkeys")
+)
+
+// PasskeyUser is what a passkey is created for: the handle the authenticator
+// stores and hands back at login (the user id, nothing personal) and the name
+// it shows in its account picker.
+type PasskeyUser struct {
+	ID   string
+	Name string
+}
+
+// PasskeyAssertion is a verified login: the passkey it was made with, its
+// record as it is now (the counter moved) and whether the authenticator's
+// counter went backwards — the sign of a copied credential.
+type PasskeyAssertion struct {
+	Passkey Passkey
+	Record  []byte
+	Cloned  bool
+}
+
+// PasskeyVerifier is the port to WebAuthn: it issues the options a browser
+// passes to navigator.credentials, and verifies what comes back. options and
+// response are the JSON of the WebAuthn API; state is the verifier's record
+// of the ceremony (the challenge, above all) that the caller keeps between
+// the two steps, out of the client's reach, and hands back unchanged.
+//
+// Both ceremonies require user verification (the authenticator asked for a
+// fingerprint, face or PIN) and both check the challenge, the origin and the
+// relying party; a registration asks for a discoverable credential and
+// excludes the authenticators that hold one of existing. Anything that does
+// not verify is an error wrapping ErrPasskeyRejected.
+//
+// FinishLogin does not know whose login it is: find is asked for the passkey
+// with the credential id of the response, and its error (ErrNotFound for an
+// unknown one) is FinishLogin's. The user handle of the response must be the
+// passkey's UserID.
+type PasskeyVerifier interface {
+	BeginRegistration(u PasskeyUser, existing []Passkey) (options, state []byte, err error)
+	FinishRegistration(u PasskeyUser, existing []Passkey, state, response []byte) (credentialID, record []byte, err error)
+	BeginLogin() (options, state []byte, err error)
+	FinishLogin(state, response []byte, find func(credentialID []byte) (Passkey, error)) (PasskeyAssertion, error)
+}
+
+// ErrPasskeyRejected is a WebAuthn response that did not verify.
+var ErrPasskeyRejected = errors.New("the passkey was not accepted")

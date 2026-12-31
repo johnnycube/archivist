@@ -1,0 +1,138 @@
+---
+title: HTTP API
+description: The endpoints of the Archivist HTTP API with parameters, limits and status codes, and curl examples for login, import and queries.
+weight: 90
+---
+
+The HTTP API of Archivist is the one its web interface uses. It speaks JSON, and a login cookie identifies you; there
+are no API tokens. You can use it to import exports from a script or to read events into another program. The API has no
+version of its own and may change between minor releases.
+
+## Log in, import, query
+
+```sh
+curl -c cookies.txt -X POST -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.org","password":"<password>"}' http://localhost:8080/api/auth/login
+
+curl -b cookies.txt -F archive=@export.zip \
+  'http://localhost:8080/api/import?source=reddit&account=my_name'
+
+curl -b cookies.txt 'http://localhost:8080/api/events?q=cassette&source=telegram&limit=1'
+```
+
+For an export in parts, repeat `-F archive=@…` for each part. The import answers at once with status `202` and an id; ask
+`/api/imports/<id>` until `status` is `done` or `error`. The last command returns:
+
+```json
+{
+  "events": [
+    {
+      "id": "142dca98-0cf2-4868-9f03-fa2747ec9912",
+      "import_job_id": "c6e96a82-2c54-40ec-904f-0b2d8c5d7658",
+      "ingested_at": "2026-12-12T23:34:14.516075Z",
+      "source_id": "telegram",
+      "external_id": "msg:2002:1441",
+      "type": "telegram.message",
+      "category": "message",
+      "occurred_at": "2023-09-16T19:47:05Z",
+      "actor": "Tom",
+      "title": "Message in Tom",
+      "body": "I have the cassette tool. Come by tomorrow at ten, bring the wheel.",
+      "thread_external_id": "2002",
+      "metadata": { "chat": "Tom", "chat_type": "personal_chat", "from_id": "user2002" }
+    }
+  ],
+  "facets": { "sources": [], "categories": [], "types": [] },
+  "total": 1
+}
+```
+
+The lists in `facets` are shortened here. With `COOKIE_SECURE=1` use the HTTPS address of the server, because curl does
+not send the cookie over HTTP.
+
+## Accounts
+
+| Request | Purpose |
+|---|---|
+| `POST /api/auth/login` | `{"email", "password"}`, sets the cookie |
+| `POST /api/auth/logout` | ends the login |
+| `POST /api/auth/signup` | `{"email", "password"}`, creates an account; `403` unless `ALLOW_SIGNUP=1` |
+| `GET /api/auth/me` | who is logged in |
+| `POST /api/auth/password` | `{"current", "new"}`, changes the password and ends the other logins |
+| `POST /api/auth/delete` | `{"password"}`, deletes the account and everything in it |
+| `GET /api/auth/options` | whether sign-up is open, and the identity providers; no login needed |
+| `GET /api/auth/oidc` | the identity providers; no login needed |
+| `GET /api/auth/oidc/{id}/start` | starts a login there, meant for the browser |
+| `GET /api/auth/oidc/{id}/callback` | where the provider sends the browser back; not for scripts |
+| `POST /api/auth/oidc/{id}/link` | returns the `url` that links the provider to your account |
+
+## Imports
+
+| Request | Purpose |
+|---|---|
+| `GET /api/sources` | the sources with their event types and whether they are experimental; no login needed |
+| `POST /api/import?source=<id>&account=<label>` | uploads ZIP files in the form field `archive`, up to 64 |
+| `GET /api/imports` | the 20 newest imports |
+| `GET /api/imports/{id}` | status, progress and report of one |
+| `POST /api/imports/{id}/reprocess` | reads the stored archive again |
+| `POST /api/imports/{id}/cancel` | cancels a waiting or running import |
+| `DELETE /api/imports/{id}` | deletes the import with its events, media and archive |
+
+`account` is the connection label, `default` if it is missing, at most 200 bytes long.
+
+## Events
+
+| Request | Purpose |
+|---|---|
+| `GET /api/events` | a page of events, newest first |
+| `GET /api/events/histogram` | events per day; `by=source` or `by=category` splits them |
+| `GET /api/events/{id}` | one event |
+| `GET /api/events/{id}/media/{index}` | an attachment, counted from 0; supports `Range` |
+
+The first two take the same filters:
+
+| Parameter | Meaning |
+|---|---|
+| `source`, `category`, `type` | one value, or several separated by commas |
+| `q` | words to find, at most 512 bytes, see [Search](/docs/timeline/#search-for-words) |
+| `from`, `to` | `2023-09-16`, the whole day included, or a time in RFC 3339 |
+| `tz` | time zone for day boundaries, such as `Europe/Berlin`; UTC if missing |
+
+`/api/events` also takes:
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | events per page, 50 if missing, at most 500 |
+| `cursor` | `next_cursor` of the previous page; missing on the last page |
+| `collapse=1` | folds runs of similar events into `items` of the kind `cluster` |
+| `collapse_gap` | longest pause inside a run, `30m` if missing, at most `24h` |
+
+`facets` and `total` describe the whole result and are filled on the first page only. Times in answers are UTC.
+`occurred_at` is `0001-01-01T00:00:00Z` for an event without a date.
+
+## Without login
+
+| Request | Answer |
+|---|---|
+| `GET /healthz` | `ok` while the process runs |
+| `GET /readyz` | `ready` if the database and the file store work, otherwise `503` |
+| `GET /metrics` | Prometheus metrics, see [Reverse proxy](/docs/production/#watch-it) |
+
+## Errors and limits
+
+An error is `{"error": "<text>"}` with one of these codes:
+
+| Code | When |
+|---|---|
+| `400` | a parameter or the upload is malformed, or the password does not meet the rules |
+| `401` | not logged in, or a wrong email or password at login |
+| `403` | sign-up is closed, the request comes from another origin, or the current password is wrong when you change it or delete the account |
+| `404` | no such event, import or file in your account |
+| `409` | the email address is taken, or an import that is waiting or running is in the way |
+| `413` | the upload is larger than `MAX_UPLOAD_MB`, or your storage is full |
+| `429` | too many requests, failed logins or waiting imports; wait for the time in `Retry-After` if there is one |
+| `503` | the query took longer than 30 seconds; narrow it |
+| `507` | not enough free disk space for the upload |
+
+Each client address, for IPv6 each /64 network, may send 10 requests a minute to the login, sign-up, password and
+OpenID Connect endpoints together, and 30 imports an hour. The counters start again when the server restarts.

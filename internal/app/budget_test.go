@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -318,4 +319,70 @@ func TestWorkerReportsHowEachRunEnded(t *testing.T) {
 	if len(obs.outcomes) != 1 || obs.outcomes[0] != "reddit:too_many_events:1200" {
 		t.Errorf("observed %v; want one too_many_events run with 1200 events", obs.outcomes)
 	}
+}
+
+// pinningEngine emits events that are small, but made of large records.
+type pinningEngine struct {
+	event func(i int) domain.Event
+	held  uint64
+}
+
+func (e *pinningEngine) Import(_ context.Context, _ string, in app.ArchiveInput) (*domain.Coverage, error) {
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	for i := range 60 {
+		if err := in.Emit(e.event(i)); err != nil {
+			return nil, err
+		}
+	}
+	after := heap()
+	e.held = after - min(before, after)
+	return &domain.Coverage{Events: 60}, nil
+}
+
+// What waits to be saved is bounded by the memory it takes, not by how it
+// looks as JSON.
+func TestWaitingEventsTakeLittleMemory(t *testing.T) {
+	for name, event := range map[string]func(i int) domain.Event{
+		"a part of a long text": func(int) domain.Event {
+			return domain.Event{Title: strings.Repeat("x", 8<<20)[:5], Metadata: map[string]any{"q": strings.Repeat("y", 8<<20)[:5]}}
+		},
+		"many small maps": func(int) domain.Event {
+			reactions := make([]map[string]string, 9000)
+			for i := range reactions {
+				reactions[i] = map[string]string{"actor": ""}
+			}
+			return domain.Event{Metadata: map[string]any{"reactions": reactions}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps := importDeps(t, nil)
+			deps.Events = discardEvents{deps.Events}
+			engine := &pinningEngine{event: event}
+			deps.Engine = engine
+			a := app.New(deps)
+			ctx := context.Background()
+			if _, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: "u1", Source: "reddit", Parts: stageZips(t, a, "u1", buildZip(t))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Worker.ProcessNext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if engine.held > 40<<20 {
+				t.Errorf("%d MB held", engine.held>>20)
+			}
+		})
+	}
+}
+
+// discardEvents saves nothing.
+type discardEvents struct{ app.EventRepository }
+
+func (discardEvents) SaveBatch(context.Context, string, string, app.ImportRun, []domain.Event) (int, error) {
+	return 0, nil
 }

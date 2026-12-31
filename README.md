@@ -12,6 +12,8 @@ PostgreSQL.
 
 ![The timeline of the demo archive: every source on one histogram, filters by category and source, events grouped by day](docs/screenshots/timeline.png)
 
+- Documentation, with a page per service on how to get your export:
+  **[archivist.johanneskueber.com](https://archivist.johanneskueber.com)**.
 - Design and implementation status: [`ARCHITECTURE.md`](./ARCHITECTURE.md). It
   is a design document; its status table says which parts exist.
 - Supported platforms, export formats and verification status:
@@ -21,10 +23,10 @@ PostgreSQL.
 ## Run it
 
 With Docker (or podman) and the published image — `linux/amd64` and
-`linux/arm64`:
+`linux/arm64`. Docker Compose has to be 2.24 or newer:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/johnnycube/archivist && cd archivist
+git clone --branch v0.2.1 https://github.com/johnnycube/archivist && cd archivist
 cp .env.example .env
 docker compose -f docker-compose.yml -f deploy/compose.registry.yml up -d
 docker compose exec app /app/archivist admin create-user -email you@example.com   # prints a password
@@ -54,7 +56,7 @@ Archivist is meant for a single node behind an HTTPS reverse proxy.
    ```bash
    COOKIE_SECURE=1                          # cookies over HTTPS only (__Host- prefix)
    TRUSTED_PROXIES=1                        # one proxy in front
-   PUBLIC_URL=https://archive.example.com   # also the base of OIDC callbacks
+   PUBLIC_URL=https://archive.example.com   # also the base of OIDC callbacks; passkeys are bound to it
    METRICS_TOKEN=<random, 16+ characters>   # or block /metrics at the proxy
    ```
    Signup stays closed (`ALLOW_SIGNUP=0`): create accounts with
@@ -68,12 +70,16 @@ Archivist is meant for a single node behind an HTTPS reverse proxy.
 4. **Backups** (below) and **upgrades**: `deploy/deploy.sh <version>` pulls a
    release, restarts and waits until it is ready
    ([Deploying](#deploying-from-the-container-registry)); read the release
-   notes and [`docs/upgrading.md`](./docs/upgrading.md) first.
+   notes and the [upgrade page](https://archivist.johanneskueber.com/docs/upgrade/) first.
 
 ### Backups
 
 The database and the stored archives refer to each other: back them up
 together, while no import runs (stopping the app is simplest).
+`deploy/backup.sh [directory]` does that — it stops the server, writes the
+dump, the data volume (and the object store's, with the S3 overlay) and
+`.env` into a timestamped directory, verifies them and starts the server
+again; `BACKUP_KEEP=7` keeps the newest seven. By hand:
 
 ```bash
 docker compose stop app
@@ -95,7 +101,7 @@ linux/arm64) at **`ghcr.io/johnnycube/archivist`**, with an SBOM and build
 provenance attached, signed keyless with cosign. Verify one before running it:
 
 ```bash
-cosign verify ghcr.io/johnnycube/archivist:0.1.0 \
+cosign verify ghcr.io/johnnycube/archivist:0.2.1 \
   --certificate-identity-regexp '^https://github.com/johnnycube/archivist/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -107,11 +113,14 @@ needs no setup; it also runs on Gitea Actions, against Gitea's registry — its
 header lists the variable and secrets that needs. A manual run publishes the
 current branch as `:<branch>` and `:sha-<12 hex>`.
 
+On Kubernetes, use the Helm chart in `deploy/helm/archivist` (one pod, one
+volume, your PostgreSQL): [Kubernetes](site/content/docs/kubernetes.md).
+
 On the host, in a checkout (or a directory holding `docker-compose.yml`,
 `deploy/` and your `.env`):
 
 ```bash
-deploy/deploy.sh                 # pull :latest, docker compose up -d, wait for /readyz
+deploy/deploy.sh                 # verify the signature (with cosign, if installed), pull :latest, docker compose up -d, wait for /readyz
 deploy/deploy.sh 1.2.3           # a specific version; roll back the same way
 REGISTRY=git.example.com IMAGE_NAME=me/archivist REGISTRY_USER=me REGISTRY_TOKEN=... deploy/deploy.sh   # another, private registry: logs in first
 ```
@@ -122,7 +131,7 @@ the database and blob-store settings stay in one place; `ARCHIVIST_IMAGE`,
 `REGISTRY`, `IMAGE_NAME`, `ARCHIVIST_COMPOSE_OVERLAYS` (e.g.
 `deploy/compose.s3.yml`), `APP_URL` and `COMPOSE` (`podman compose`,
 `docker-compose`) can also live in `.env`. The script prints the previous image
-before switching and the `/healthz` version after.
+before switching and whether the new one is ready after.
 
 ## What works
 
@@ -139,9 +148,10 @@ before switching and the `/healthz` version after.
   starve the others), and the UI polls for progress. Every import ends with a
   **coverage report** (members seen, mapped and captured generically, events
   per type, duplicates, new vs. re-imported events, media stored).
-- **14 providers** under `providers/`: `reddit`, `chatgpt`, `claude`,
+- **16 providers** under `providers/`: `reddit`, `chatgpt`, `claude`,
   `twitter`, `instagram`, `facebook`, `google` (Takeout: YouTube), `whatsapp`,
-  `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`, `discord`. Only
+  `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`, `discord`, `mastodon`,
+  `bluesky`. Only
   `facebook` was developed against a real export; the others are tested against
   synthetic fixtures only — see [`docs/platforms.md`](./docs/platforms.md).
   Anything a provider does not recognise — an unmatched file, or an array
@@ -177,8 +187,8 @@ before switching and the `/healthz` version after.
   indefinitely), and parser limits for hostile
   archives: entry count and central-directory size checked before the ZIP is
   opened and summed over all parts of an import; total (declared sizes checked
-  up front) and per-member bytes; 64 MiB per JSON record and at most 8,192
-  levels of JSON nesting; 4 MiB per CSV record and 1,024 CSV columns; a
+  up front) and per-member bytes; 64 MiB and a million values per JSON
+  record (per message in Twitter messages and Hangouts) and at most 8,192 levels of nesting; 4 MiB per CSV record and 1,024 CSV columns whose names take 16 KiB together; a
   bounded dedupe set. An event's text is capped (title 4 KiB, body 1 MiB,
   metadata 256 KiB) and the cut is recorded on the event and counted in the
   coverage report; the original stays in the preserved archive.
@@ -188,13 +198,14 @@ before switching and the `/healthz` version after.
   crash recovery of interrupted imports, and Prometheus `/metrics` (behind
   `METRICS_TOKEN`): requests per route and status class with latency
   histograms (`archivist_http_*`), import runs per source and outcome
-  (`archivist_imports_total{outcome="done|cancelled|timeout|too_many_events|archive_error|server_fault"}`),
+  (`archivist_imports_total{outcome="done|cancelled|timeout|too_many_events|storage_quota|archive_error|server_fault"}`),
   their duration and events written, the queue (`archivist_imports_queued`,
   `archivist_imports_running`), and the Go runtime and process.
 
 Not implemented: live API/OAuth pulls (export ZIPs are the only ingestion
-path), MFA, password reset by email, encryption of stored secrets (there are
-none), an external search engine, an audit log. `ARCHITECTURE.md` describes
+path), encryption of events and media by the
+application (the secret of a two-factor login is encrypted with `SECRETS_KEY`,
+ADR 0023), an external search engine. `ARCHITECTURE.md` describes
 these as design only.
 
 ## HTTP API
@@ -206,14 +217,44 @@ structs; internal ids (`user_id`, `account_id`) are not on the wire.
 
 ```
 POST   /api/auth/signup     {email,password}   create account, set session cookie
-POST   /api/auth/login      {email,password}   set session cookie
+POST   /api/auth/login      {email,password[,code]} set session cookie; with two-factor login on,
+                                               401 code second_factor_required until code is sent
 POST   /api/auth/logout                        revoke the session
 GET    /api/auth/me                            current user
 POST   /api/auth/password   {current,new}      change password, revoke other sessions (auth)
 POST   /api/auth/delete     {password}         delete the account and all its data   (auth)
+GET    /api/auth/logins                        the account's linked logins           (auth)
+POST   /api/auth/logins/unlink {provider,subject,password}
+                                               remove one, revoke other sessions     (auth)
+GET    /api/export/events                      every event as NDJSON, timeline filters (auth)
+GET    /api/auth/activity                      recent logins and account changes     (auth)
+GET    /api/auth/two-factor                    is two-factor login on, recovery codes left (auth)
+POST   /api/auth/two-factor/setup {password}   start: the secret for the authenticator app (auth)
+POST   /api/auth/two-factor/enable {code}      switch it on; answers the recovery codes (auth)
+POST   /api/auth/two-factor/cancel             drop a setup that was not completed   (auth)
+POST   /api/auth/two-factor/disable {password} switch it off                         (auth)
+POST   /api/auth/two-factor/recovery-codes {password}
+                                               new recovery codes, the old ones end  (auth)
+POST   /api/auth/passkey/login/options         start a login with a passkey: {ceremony, options}
+POST   /api/auth/passkey/login {ceremony,response}  finish it; sets the session cookie
+GET    /api/auth/passkeys                      the account's passkeys                (auth)
+POST   /api/auth/passkeys/options {password}   start adding one: {ceremony, options} (auth)
+POST   /api/auth/passkeys {ceremony,name,response}  finish adding it                 (auth)
+POST   /api/auth/passkeys/remove {id,password} remove one                            (auth)
+GET    /api/auth/sessions                      where the account is signed in        (auth)
+POST   /api/auth/sessions/revoke {id}          end one of those sessions             (auth)
+POST   /api/auth/sessions/revoke-others        end all of them but this one          (auth)
 GET    /api/auth/oidc                          configured identity providers
-GET    /api/auth/oidc/{id}/start               log in through a provider (browser navigation)
-POST   /api/auth/oidc/{id}/link                link a provider to this account → {url}  (auth)
+GET    /api/auth/oidc/{id}/start[?fresh=1]     log in through a provider (browser navigation;
+                                               fresh=1 asks it to authenticate anew)
+POST   /api/auth/oidc/{id}/link {password}     link a provider to this account → {url}  (auth)
+
+The password confirms a new password, the deletion, and linking or removing a
+login. An account without a password (made through a provider) confirms by
+having authenticated at the provider within the last 10 minutes instead (the
+ID token's auth_time; log in again through start?fresh=1); otherwise the
+answer is 403 with "code": "reauth_required"
+([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)).
 
 GET    /api/sources                            sources + their event types
 POST   /api/import?source=<id>&account=<label> multipart; one 'archive' file field
@@ -224,10 +265,15 @@ POST   /api/imports/{id}/reprocess             requeue a finished import → 202
 POST   /api/imports/{id}/cancel                cancel a queued or running import     (auth)
 DELETE /api/imports/{id}                       delete import, events, archive        (auth)
 
-GET    /api/events?source=&category=&type=&q=&from=&to=&tz=&limit=&cursor=           (auth)
+GET    /api/connections                        the accounts at the sources you imported, with ids (auth)
+GET    /api/events?source=&connection=&category=&type=&q=&favourite=1&tag=&thread=&from=&to=&tz=&limit=&cursor= (auth)
        &collapse=1[&collapse_gap=30m]         items: events + cluster summaries      (auth)
 GET    /api/events/histogram?<same filters>[&by=source|category]                     (auth)
 GET    /api/events/{id}                                                              (auth)
+POST   /api/events/{id}/annotation             {favourite?, note?, tags?}: star, note, tags (auth)
+GET    /api/tags                               your tags with event counts            (auth)
+GET    /api/about                              version, commit and build of this server   (auth)
+GET    /api/openapi.yaml                       this API as an OpenAPI 3.1 document
 GET    /api/events/{id}/media/{idx}            stream an attachment                  (auth)
 
 GET    /healthz   /readyz   /metrics           liveness, readiness, Prometheus
@@ -310,7 +356,7 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `DATA_DIR` | `./data` | Staged uploads (`uploads/`) and filesystem blobs (`blobs/`); must persist |
 | `MAX_UPLOAD_MB` | `8192` | Cap on one import upload, all parts together |
 | `MAX_ACTIVE_IMPORTS` | `3` | Queued, running and still-uploading imports per user |
-| `MAX_USER_ARCHIVE_GB` | `50` | Storage a user's imports may occupy (GiB): uploaded archives plus extracted media, and uploads in flight |
+| `MAX_USER_ARCHIVE_GB` | `50` | Storage a user's imports may occupy (GiB): uploaded archives plus extracted media, and uploads in flight. Checked when an upload is admitted and again while an import extracts media: an import that would go over stops |
 | `IMPORT_TIMEOUT` | `12h` | An import running longer is stopped (at least `1m`; `0` = no limit) |
 | `MAX_IMPORT_EVENTS` | `25000000` | An import whose archive yields more events is stopped there |
 | `ALLOW_SIGNUP` | `0` | `1` opens password registration to anyone who reaches the server; closed, signup answers 403 and accounts come from `archivist admin create-user` |
@@ -323,14 +369,23 @@ listed. [`.env.example`](./.env.example) has the long form.
 | `ARCHIVIST_OIDC_<ID>_REDIRECT_URL` | from `PUBLIC_URL` | The callback URL registered with the provider: `https://<host>/api/auth/oidc/<id>/callback` |
 | `ARCHIVIST_OIDC_<ID>_AUTO_SIGNUP` | `1` | `0`: only existing (linked or email-matched) accounts may log in |
 | `ARCHIVIST_OIDC_<ID>_LINK_BY_EMAIL` | `1` | `0`: never attach a first login to an existing account by email (it happens only when the provider and the account both verified the address) |
-| `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL` |
+| `ARCHIVIST_OIDC_<ID>_REAUTH_WITHOUT_AUTH_TIME` | `0` | `1`: for a provider that never reports `auth_time`, a new login confirms sensitive changes of an account without a password. Weaker: a browser logged in at the provider is enough ([ADR 0019](./docs/adr/0019-sensitive-account-changes-are-confirmed.md)) |
+| `PUBLIC_URL` | unset | Where users reach the server (`https://archive.example.com`); the base of the OIDC callback URLs, and required with OIDC unless every provider has its own `REDIRECT_URL`. Passkeys are bound to its host: without it (or over plain http) there are none, and changing the host later orphans them |
 | `STAGING_MAX_AGE` | `24h` | Age at which the janitor removes uploads that never became an import (at least `1h`) |
 | `SESSION_TTL` | `720h` | Login lifetime (Go duration, at least `1m`) |
 | `SESSION_IDLE_TTL` | `336h` | A session unused this long ends (at least `15m`; `0` disables; no effect if >= `SESSION_TTL`) |
 | `COOKIE_SECURE` | `1` | `0` only for plain-HTTP local development |
 | `TRUSTED_PROXIES` | `0` | Number of reverse proxies appending to `X-Forwarded-For` |
+| `API_RATE_LIMIT` | `1200` | Requests to `/api/` one client (IP; IPv6 /64) may make per minute, over all routes, after a burst of as many; `0` = no limit. Login and the other credential routes have stricter limits of their own |
 | `TRUSTED_ORIGINS` | unset | Extra origins the CSRF check accepts (comma-separated) |
 | `METRICS_TOKEN` | unset | Bearer token for `/metrics` (at least 16 chars); unset = open |
+| `SMTP_HOST` | unset | The mail server. With it, `SMTP_FROM` and `PUBLIC_URL`, the login page offers "Forgot your password?" and the server mails a reset link (ADR 0024). Unset = the server sends no mail |
+| `SMTP_FROM` | — | The sender: `archivist@example.com` or `Archivist <archivist@example.com>`. Required with `SMTP_HOST` |
+| `SMTP_PORT` | by `SMTP_TLS` | 587, 465 or 25 |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | unset | Credentials for the mail server; both or neither |
+| `SMTP_TLS` | `starttls` | `starttls` (required, not opportunistic), `tls` (implicit, port 465) or `none` (a relay on the same host; refused with credentials) |
+| `SECRETS_KEY` | unset | Encrypts the secrets of two-factor logins in the database: 32 random bytes in base64 (`openssl rand -base64 32`). Unset = stored as they are. Existing secrets are encrypted at their account's next password login. Without the key they cannot be read: those accounts' password logins fail until it is back or `admin disable-2fa` switched the second factor off. It protects a database copy without the key, not the host and not a backup that holds `.env` beside the dump |
+| `SECRETS_KEY_PREVIOUS` | unset | The key used before, while `SECRETS_KEY` is being replaced |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `SEED_DEMO` | unset | `1` seeds the demo account `demo` / `demo` (in-memory only; ignored with `DATABASE_URL`); `force` also seeds PostgreSQL |
 | `BLOB_S3_ENDPOINT` | unset | Set to store blobs in an S3-compatible object store (the shipped deployment); unset = filesystem under `DATA_DIR/blobs` |
@@ -355,6 +410,9 @@ on its database, so in Docker run them inside the app container:
 docker compose exec app /app/archivist admin create-user -email you@example.com
 docker compose exec app /app/archivist admin list-users
 docker compose exec app /app/archivist admin reset-password -email you@example.com
+docker compose exec app /app/archivist admin unlink-logins -email you@example.com
+docker compose exec app /app/archivist admin disable-2fa -email you@example.com
+docker compose exec app /app/archivist admin remove-passkeys -email you@example.com
 docker compose exec app /app/archivist admin list-imports -email you@example.com
 docker compose exec app /app/archivist admin cancel-import -email you@example.com -id <job id>
 docker compose exec app /app/archivist admin delete-user -email you@example.com -yes
@@ -364,8 +422,14 @@ docker compose exec app /app/archivist admin delete-user -email you@example.com 
 one from standard input with `-password-stdin`; the password policy applies.
 `create-user` works while signup is closed — it is how the first account of a
 new instance is made. A password reset ends the account's sessions.
+`unlink-logins` removes every linked provider login of an account that has a
+password and ends its sessions — a password reset alone leaves the links.
+`disable-2fa` switches off the two-factor login of an account whose owner lost
+the authenticator and the recovery codes; the password then logs in alone.
+`remove-passkeys` removes every passkey of an account and ends its sessions.
 `delete-user` removes the account and all its data, as the account page does;
-it refuses while one of its imports is queued or running.
+it refuses while one of its imports is queued or running, or when one ran during
+the deletion (run it again then).
 
 ### OIDC login
 
@@ -443,7 +507,7 @@ while it copies:
 BLOB_S3_ENDPOINT=http://s3:9000 BLOB_S3_ACCESS_KEY=… BLOB_S3_SECRET_KEY=… \
   archivist-blobs migrate-to-s3 -from ./data/blobs        # make migrate-blobs
 # in compose:
-docker compose run --rm app /app/archivist-blobs migrate-to-s3 -from /data/blobs
+docker compose run --rm --entrypoint /app/archivist-blobs app migrate-to-s3 -from /data/blobs
 ```
 
 Re-run until it reports `copied 0`, then restart the server with the
@@ -489,7 +553,8 @@ Archivist is meant to run on a single node behind an HTTPS reverse proxy.
   deletion is throttled too (10 wrong ones per account in 15 min), so a stolen
   session is no way to guess it.
 - **Request hardening**: token-bucket rate limits per client IP (IPv6 per /64)
-  on auth and import routes; CSRF protection with
+  on auth and import routes, and one over the whole API (`API_RATE_LIMIT`);
+  `Cache-Control: no-store` on API responses; CSRF protection with
   `net/http.CrossOriginProtection`; HSTS (HTTPS only), COOP,
   `X-Frame-Options`, `Permissions-Policy` and `nosniff` headers; a 30 s
   request-body deadline and a 2 min idle timeout for uploads; `/readyz` and
@@ -538,9 +603,10 @@ use an empty database.
 - Most providers have not met a real export yet: only `facebook` was developed
   against one ([`docs/platforms.md`](./docs/platforms.md)).
 - Some data types are not mapped yet and land in `<source>.unknown`: X
-  bookmarks are not part of the X archive at all; Gmail, Calendar, Contacts
-  and several smaller Google Takeout products are not parsed (the full list is
-  in [`docs/platforms.md`](./docs/platforms.md)). The `claude` provider skips
+  bookmarks are not part of the X archive at all; Drive and several smaller
+  Google Takeout products are not parsed (the full list is in
+  [`docs/platforms.md`](./docs/platforms.md)). Attachments of a Gmail message
+  are listed by name and size; the files stay in the stored export. The `claude` provider skips
   messages whose text is empty.
 - Per-IP rate limits live in process memory: they reset on restart and are not
   shared between instances. (The login throttle is in the shared store.)

@@ -26,17 +26,17 @@ source is implemented as its own isolated **provider package**.
 | Area | Implemented | Not implemented yet |
 |---|---|---|
 | Ingestion | Export-bundle import (ZIP, multi-part), async job queue + background worker with fair (round-robin per user) claiming, progress, coverage report, generic capture of unmapped members *and* of unmapped arrays inside mapped members, reprocess from the preserved archive, delete import (with the media only it stored: per-import blob ledger, 0017; media content-addressed, 0023, ADR 0017), storage quota over archives and media, uploads in flight reserved against quotas and disk, cancel a queued or running import, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), janitor for orphaned uploads | Live API / OAuth pull, webhooks, scheduler, per-account sync cursors |
-| Providers | Provider SPI in `internal/provider` (outside the domain); 14 in-tree bundle providers registered in `internal/adapters/catalog`, one catalog shared by application and engine (see [`docs/platforms.md`](./docs/platforms.md); only `facebook` verified against a real export) | A live-pull (API/OAuth) SPI and implementations, `init()` self-registration, out-of-process / sandboxed providers, egress allowlists, HTML export adapter |
+| Providers | Provider SPI in `internal/provider` (outside the domain); 16 in-tree bundle providers registered in `internal/adapters/catalog`, one catalog shared by application and engine (see [`docs/platforms.md`](./docs/platforms.md); only `facebook` verified against a real export) | A live-pull (API/OAuth) SPI and implementations, `init()` self-registration, out-of-process / sandboxed providers, egress allowlists, an HTML adapter shared by the providers (Google's My Activity has its own) |
 | Data model | `users`, `accounts` (unique per user/source/label), `events`, `event_targets`, `media`, `import_jobs`, `sessions`, `auth_failures`; threading via `thread_external_id` / `parent_external_id` | `raw_records`, `import_bundles`, `sync_runs`, `threads`, `tags`, `event_tags`, `encryption_keys`, `secrets`: created by migration 0001, never used, dropped again by 0006 (wherever they were empty); `EVENT_PARTICIPANT` never existed |
 | Reprocessing | Re-run providers over the write-once original ZIP | Re-normalizing from stored raw records |
-| Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, per-day histogram, PostgreSQL full-text search (`simple` config), media streaming | Meilisearch/Typesense, facets on connection/participants/tags/targets, thread and cross-source "activity" views |
-| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0012, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; MinIO in compose, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
-| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page) | MFA/TOTP, WebAuthn, password reset by email, breached-password check |
-| Secrets | Nothing to protect yet: no API keys or OAuth tokens are stored | Envelope encryption (§9) |
+| Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, a filter for connections, runs of one kind folded into one card (ADR 0029), per-day histogram, PostgreSQL full-text search (`simple` config), media streaming, export of all (or the filtered) events as NDJSON, a conversation as a filter (`?thread=<event id>`, ADR 0026), the user's favourites, notes and tags with their filters (ADR 0025, 0027) | Meilisearch/Typesense, facets on participants/targets, a chat-style thread view, cross-source "activity" views |
+| Storage | PostgreSQL 16 (`database/sql` + `lib/pq`), goose migrations 0001–0033, in-memory store for dev (cascades user deletion like PostgreSQL); write-once blob store: S3-compatible (minio-go; SILO in the `deploy/compose.s3.yml` overlay, boot-time connectivity check, `/readyz` probe, CRC32C on every upload, opt-in SSE-S3, `Range` reads) or the filesystem as single-node fallback, with a migration tool between them; filesystem upload staging behind the `app.Staging` port | sqlc/pgx, River, client-side / per-user blob encryption |
+| Auth | Argon2id passwords (weaker parameters upgraded on login), password policy on signup/change, opaque revocable server-side sessions stored as SHA-256 with absolute and idle timeout, atomic session replacement on login, a user's own sessions listed and ended one by one or all others at once (`/api/auth/sessions`), a per-account activity log its owner reads (logins, password and login changes, ended sessions; `/api/auth/activity`, ADR 0020), a second factor for the password login (TOTP from an authenticator app, one-time recovery codes, its own budget of wrong codes; `/api/auth/two-factor`, ADR 0021), login throttle in the shared store (`app.AttemptLimiter`), `__Host-` cookies, signup switch; OpenID Connect login through any number of configured providers (`ARCHIVIST_OIDC_*`: authorization code + PKCE, ID-token verification behind the `app.OIDCProvider` port, identities linked in `user_identities`, auto-signup and email linking per provider — only between a provider-verified email and an account whose email a provider verified (ADR 0014) — and explicit linking from the account page; linked logins listed and removable; password change, deletion, linking and unlinking confirmed by the password or, without one, by a login of the last 10 minutes (ADR 0019)); passkeys (WebAuthn, ADR 0022); password reset by email (`SMTP_*`, ADR 0024) | Breached-password check |
+| Secrets | No API keys or OAuth tokens are stored; the secrets of authenticator apps are sealed with `SECRETS_KEY` when it is set (ADR 0023) | Envelope encryption (§9) |
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
-| Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
-| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; non-root container | Audit log, read-only container filesystem (the image itself carries an SBOM and provenance) |
+| Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, ≤ 1 million values per JSON record (`bundle.MaxRecordValues`), JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns with names of ≤ 16 KiB, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
+| Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; the image carries an SBOM and provenance and is signed keyless with cosign, `deploy/deploy.sh` verifies that signature when cosign is installed and then deploys the verified digest (`VERIFY_SIGNATURE=1` refuses what it cannot verify); non-root container, the app service of `docker-compose.yml` with a read-only root filesystem and no capabilities | An operator's audit trail (the per-account activity log is for its owner) |
 
 ---
 
@@ -67,10 +67,11 @@ source is implemented as its own isolated **provider package**.
   write-once and "reprocess" re-runs the providers over it. Per-record raw
   storage (`raw_records`) is not implemented.*
 - **Secrets are the crown jewels.** API keys / OAuth tokens are encrypted at rest
-  with per-user keys. *Status: not implemented; no secrets are stored today.*
+  with per-user keys. *Status: not implemented; no API keys or OAuth tokens are
+  stored today.*
 - **Hardened by default.** Tenant isolation, envelope encryption, MFA,
   SSRF/egress controls, optional sandboxed providers. *Status: tenant isolation
-  (application-level) is implemented; the rest is not — see §10.*
+  (application-level) and a second factor are implemented; the rest is not — see §10.*
 
 ### The two ingestion realities
 
@@ -399,8 +400,11 @@ flowchart TB
 > (`bundle.ImportParts`); there is no file-path contract with staging.
 > `bundle.Limits`: 200 000 entries and a 256 MiB central directory (both
 > checked by `zipcheck.go` *before* `archive/zip` opens the part; a refusal is
-> a typed `*bundle.LimitError`), 20 GiB total, 4 GiB per member, 64 MiB per
-> JSON record, 5 million dedupe entries (beyond that
+> a typed `*bundle.LimitError`), 20 GiB total and per
+> member (all mail of an account is one), 4096
+> bytes per member path, 64 MiB (as `json.Marshal` writes it) and
+> 1 million values per JSON record (of the direct messages of Twitter and of
+> Hangouts, where a conversation is one record, counted per message: `bundle.LongRecords`), 16 MiB per text in a record, 1 MiB per name or text outside of a record, 5 million dedupe entries (beyond that
 > `Coverage.DedupeTruncated` is set and the store's upsert is the dedupe),
 > JSON object nesting depth 32 (64 in `jsonwalk`). The coverage report lists
 > at most 1000 generic member names; the count stays exact.
@@ -414,8 +418,9 @@ needs mapping logic, not parsing plumbing:
   `window.YTD.<name>.part0 = [ … ]` assignment; the adapter strips the prefix and
   parses the array.
 - **HTML tables** — Meta also offers an HTML export variant; the adapter reads its
-  tables when JSON isn't chosen. *Status: not implemented; HTML exports end up
-  as `<source>.unknown`.*
+  tables when JSON isn't chosen. *Status: not implemented; Meta's HTML exports end up
+  as `<source>.unknown`. Google's My Activity and YouTube history are read as HTML
+  by the provider itself.*
 
 As built the shared adapters are `bundle.ReadCSV`, `bundle.StreamJSONArray`,
 `bundle.StreamJSONArraysReport` (both report skipped arrays),
@@ -462,7 +467,26 @@ Everything funnels into a small set of tables. Source-specific shape lives in
 > `import_claim_seq` (fair round-robin claims) · 0011 `auth_failures` (shared
 > login throttle) · 0012 `events_timeline_order_idx` on
 > `(user_id, COALESCE(occurred_at,'-infinity') DESC, id DESC)` — the keyset
-> timeline page and the collapse window were a seq scan + sort without it.
+> timeline page and the collapse window were a seq scan + sort without it ·
+> 0013 `user_identities` (OIDC logins linked to a user) · 0014
+> `users.email_verified` (ADR 0014) · 0015 `import_jobs.cancel_requested` ·
+> 0016 indexes on `media.event_id` and `events.account_id` · 0017
+> `import_job_blobs` (the per-import media ledger) · 0018 events unique per
+> `(user_id, account_id, source_id, external_id)` (ADR 0015) · 0019
+> `events.import_run` (a completed run sweeps what it did not write) · 0020
+> search vector built from a bounded prefix of the text · 0021 `position` on
+> media and targets · 0022 timeline-ordered indexes per filter dimension ·
+> 0023 media under content keys (ADR 0017) · 0024 per-user search index
+> (optional `btree_gin`, ADR 0018) · 0025 `import_jobs.media_by_path` (jobs
+> that existed before 0025 release their path-keyed copies) · 0026
+> `sessions.authenticated_at` and the pending link attempt (ADR 0019) · 0027
+> `sessions.client` (the browser's name for the session list) · 0028
+> `audit_events` (account activity its owner reads, ADR 0020) · 0029
+> `user_totp`, `user_recovery_codes` (second factor of the password login,
+> ADR 0021) · 0030 `user_passkeys`, `webauthn_ceremonies` (passkeys, ADR
+> 0022) · 0031 `event_annotations` (a user's favourite mark and note on an
+> event, deleted with it, ADR 0025) · 0032 index for conversations (ADR
+> 0026) · 0033 `event_annotations.tags` (ADR 0027).
 
 ```mermaid
 erDiagram
@@ -529,7 +553,7 @@ profile change, or passive consumption.
 | `content` | `reddit.post`, `reddit.comment`, `twitter.tweet`, `instagram.post`, `facebook.post` | yes | reply → parent |
 | `message` | `twitter.dm`, `reddit.message`, `instagram.dm`, `facebook.message`, `chatgpt.message` | yes | conversation |
 | `reaction` | `twitter.like`, `reddit.vote.up`, `reddit.vote.down`, `facebook.reaction`, `instagram.like` | no | **required** |
-| `save` | `reddit.save`, `instagram.save`, `spotify.save` | no | **required** |
+| `save` | `reddit.save`, `instagram.save`, `spotify.save` | no | **required**, but for a collection itself (`instagram.collection`) |
 | `connection` | `twitter.follow`, `reddit.subscribe`, `facebook.friend` | no | **required** |
 | `media` | `instagram.story`, `instagram.media`, `facebook.photo` | caption | — |
 | `profile` | `*.profile.update`, `*.username.change`, bio edits | maybe | — |
@@ -599,7 +623,10 @@ imports and API pulls share this one pipeline.
 >    (advisory) and free disk before the body is read; parts stream into
 >    `app.Staging`; `Enqueue` creates a queued `import_jobs` row through
 >    `Jobs.CreateWithin`, which enforces the quotas in the same atomic step
->    (PostgreSQL: under the user's row lock) → `202`.
+>    (PostgreSQL: under the user's row lock) → `202`. The worker holds the
+>    media a run extracts against the same storage limit (`mediaQuota`) and
+>    stops the import when it is reached; the filesystem blob store keeps
+>    1 GiB free.
 > 2. `app.Worker` claims the job (`FOR UPDATE SKIP LOCKED`, round-robin across
 >    users so one backlog cannot starve the rest), ensures the `accounts` row
 >    (`INSERT … ON CONFLICT`), preserves each part write-once at
@@ -629,7 +656,8 @@ imports and API pulls share this one pipeline.
   at tens of millions of Events (an export firehose is large).
 - **Facets:** source, connection, **category**, precise `type`, date range,
   participants, thread, tags, target, and free text — all composable with counts.
-  Category facets are the primary lever for taming high-volume types.
+  Folding runs is the primary lever for taming high-volume types (ADR 0029),
+  category facets the second.
 - **Search:** per-user Meilisearch index over `{title, body, type, category,
   participants, occurred_at, tags}`; Postgres FTS `search_vector` is the
   no-extra-service fallback.
@@ -660,12 +688,13 @@ imports and API pulls share this one pipeline.
 > with undated events last (cursor encoding in `internal/app/query.go`; a
 > malformed `cursor`, `from`, `to`, `tz`, `category` or `limit` is a 400, never
 > silently ignored); filters and facet counts for source, category and
-> type; date range; whole-word search via Postgres FTS (`simple`); a per-day
-> histogram (`GET /api/events/histogram`). Not implemented: Meilisearch, the
-> other facets (connection, participants, thread, tags, target), the
-> thread / cross-source activity views, and any special treatment of
-> high-volume consumption events (`spotify.play`, `google.youtube.watch`,
-> `tiktok.watch`) — the category filter is all there is.
+> type; filters for connection, tags, favourites and one conversation
+> (`?connection=`, `?tag=`, `?favourite=1`, `?thread=`); date range; whole-word search via Postgres FTS (`simple`); a per-day
+> histogram (`GET /api/events/histogram`). High-volume consumption events
+> (`spotify.play`, `google.youtube.watch`, `tiktok.watch`) are folded from
+> three in a row and can be hidden with one button; nothing is hidden by
+> default (ADR 0029). Not implemented: Meilisearch, facets for participants
+> and target, a chat-style thread view and the cross-source activity views.
 
 ---
 
@@ -757,9 +786,16 @@ ones, so it is no account-existence oracle; a success resets only the pair.
 The client IP is the Nth-from-right `X-Forwarded-For` hop
 (`TRUSTED_PROXIES=N`). Signup can be disabled. *Open:* counting and recording
 a failure are two steps, so parallel attempts can overshoot a limit by their
-number (bounded by the per-IP limit). *Not implemented:* **TOTP MFA**,
-**WebAuthn/passkeys**, email-based password reset (OIDC login exists, see the status table), a
-breached-password check (the server must work offline).
+number (bounded by the per-IP limit). The TOTP secret is sealed with `SECRETS_KEY` when one is set (AES-256-GCM, bound to the user id,
+`crypto.SealedSecondFactors`, ADR 0023). **TOTP** guards the password login (ADR 0021): a code is accepted once
+(`last_step`), wrong codes have a budget of 10 per account in 15 minutes, and
+ten one-time recovery codes stand in for a lost phone; a provider login is not
+asked for a code. **Passkeys** (WebAuthn, ADR 0022) are another way to log in: discoverable
+credentials with user verification, bound to `PUBLIC_URL`'s host, the challenge kept server-side
+and answered once; added and removed with a `Confirmation`. A **password reset by email** (ADR 0024, off without `SMTP_HOST`): a single-use link, 30 minutes,
+its token in the URL fragment and stored hashed, bound to the password hash it replaces; the request
+answers the same for every address and does its work after the answer; a reset logs nobody in.
+*Not implemented:* a breached-password check (the server must work offline).
 
 **Provider execution & egress (SSRF)** — *Implemented:* providers make no
 network calls at all, and a provider panic is contained to its import. *Not
@@ -770,7 +806,7 @@ providers — all moot until API pulls exist.
 *Implemented:* the ZIP central directory is walked and checked against the
 entry and directory-size limits *before* `archive/zip` materialises it
 (`internal/bundle/zipcheck.go`, typed `*bundle.LimitError`); limits on total
-and per-member uncompressed bytes, a 64 MiB cap per JSON record, bounded JSON
+and per-member uncompressed bytes, a cap of 64 MiB and 1 million values per JSON record, bounded JSON
 nesting depth, a bounded in-import dedupe set; members are streamed and never
 extracted to disk, so member paths cannot traverse (blob keys are
 SHA-256-hashed, staging goes through `os.Root`); upload size cap, a free-disk
@@ -808,9 +844,13 @@ allows `'unsafe-inline'` (Svelte sets style attributes).
 
 **Supply chain** — *Implemented:* deps pinned by `go.sum` (not vendored;
 `go mod verify` in `make tidy` and in the image build, `-mod=readonly`);
-`make audit` (govulncheck, `npm audit`, license allowlists, gitleaks, knip) runs in CI on every push and weekly; non-root
-container. *Not implemented:* running that scan in CI, Dependabot, SBOM,
-read-only container filesystem.
+`make audit` (govulncheck, `npm audit`, license allowlists, gitleaks, knip) runs in CI on every push and weekly;
+Renovate keeps actions, base images and dependencies current; the released
+image carries an SBOM and build provenance and is signed keyless with cosign
+(`deploy/deploy.sh` verifies the signature when cosign is installed and then
+deploys the verified digest; `VERIFY_SIGNATURE=1` refuses what it cannot
+verify); non-root container, the app service of `docker-compose.yml` with a
+read-only root filesystem and no capabilities. *Not implemented:* an operator's audit trail.
 
 ---
 
@@ -851,14 +891,14 @@ archivist/
     seed/              # demo data
     archivetest/       # test helper: build ZIPs from fixtures
   providers/
-    chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ reddit/
-    snapchat/ spotify/ telegram/ tiktok/ twitter/ whatsapp/
+    bluesky/ chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ mastodon/
+    reddit/ snapchat/ spotify/ telegram/ tiktok/ twitter/ whatsapp/
     internal/meta/ internal/jsonwalk/ internal/jsonpreview/
   frontend/            # SvelteKit app (adapter-static → internal/webui/dist);
                        #   src/lib/exportGuides.js drives /help/exports, the
                        #   footer, the import-form hints and docs/exports.md
                        #   (scripts/gen-export-docs.mjs, `make export-docs`)
-  migrations/          # goose SQL, 0001–0012 (§6)
+  migrations/          # goose SQL, 0001–0033 (§6)
   docs/                # platforms.md, exports.md (generated), reddit.md
   Dockerfile  docker-compose.yml  Makefile
 ```
@@ -867,7 +907,8 @@ The v2 plan foresaw `cmd/worker`, `internal/{provider,ingest,event,timeline,
 search,secrets,auth,store,httpapi}`, `web/` and `deploy/`. Of these only
 `internal/provider` exists (as the SPI alone, not a registry): the worker runs
 inside the server process, and the other responsibilities landed in the
-packages above (`search`, `secrets` and MFA have no counterpart at all).
+packages above (`search` and `secrets` have no counterpart at all; the second factor lives
+in `internal/app/totp.go`).
 
 ---
 
@@ -876,7 +917,7 @@ packages above (`search`, `secrets` and MFA have no counterpart at all).
 Status markers: **[done]**, **[partly]**, **[open]**.
 
 **Phase 1 — Core + chats + first bundles.** Data model (Event + targets)
-**[done]**, auth **[done]** (passwords, OIDC login) + MFA **[open]**, secrets service **[open]**,
+**[done]**, auth **[done]** (passwords, OIDC login, TOTP second factor, passkeys, password reset by email), secrets service **[open]**,
 provider registry **[done]**, the **bundle importer** (unpacker + router +
 CSV/JSON/JS-JSON adapters + coverage report) **[done]**, pipeline **[done]**,
 timeline + filters + search **[done]** (Postgres FTS). `chatgpt` + `claude`
@@ -889,9 +930,9 @@ follows, followers, blocks, mutes, lists, saved searches, Moments, note-tweets,
 account/profile. Bookmarks are not part of the X archive.
 `meta` (Facebook + Instagram JSON, with the encoding repair) **[done]** —
 Facebook against a real export, Instagram against fixtures. The X **OAuth API
-pull** **[open]**. Beyond the plan, eight more bundle providers were added:
+pull** **[open]**. Beyond the plan, ten more bundle providers were added:
 `google` (YouTube), `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`,
-`linkedin`, `discord` **[done]**, fixtures only.
+`linkedin`, `discord`, `mastodon`, `bluesky` **[done]**, fixtures only.
 
 **Phase 3 — Hardening & scale.** Zip-bomb/upload hardening review **[done]**
 (limits, central-directory pre-check, atomic quotas, record cap, streaming,
@@ -904,7 +945,7 @@ probe, checksums, migration tool), goose
 migrations. Vulnerability scanning **[done]** (`make audit` in `make check`, run by CI on every push and weekly).
 Sandboxed subprocess providers **[open]**. RLS on by default
 **[open]** — the first attempt was decorative and was removed (0005). Audit-log
-UI, WebAuthn, Meilisearch tuning, per-account scheduling **[open]**.
+UI, Meilisearch tuning, per-account scheduling **[open]**.
 
 **Later.** Assisted/automated export capture, webhook ingestion, unified-archive
 export of *your* data, and cross-source dedupe/merge (e.g. the same link you
@@ -912,7 +953,7 @@ saved on two platforms) — all **[open]**. Nearer-term provider work is ranked
 in [`docs/platforms.md`](./docs/platforms.md): verifying the fixture-only
 providers against real exports (they are reconciled against public parsers and
 docs, fuzz-tested, but still fixture-only), and the remaining Google Takeout
-products (Gmail, Calendar, Play Store purchases, Access Log).
+products (Access Log, Fit, Tasks and others).
 
 ---
 

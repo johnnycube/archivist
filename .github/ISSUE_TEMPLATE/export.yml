@@ -13,14 +13,14 @@ body:
     id: source
     attributes:
       label: Source
-      options: [reddit, chatgpt, claude, twitter, instagram, facebook, google, whatsapp, tiktok, telegram, snapchat, spotify, linkedin, discord]
+      options: [reddit, chatgpt, claude, twitter, instagram, facebook, google, whatsapp, tiktok, telegram, snapchat, spotify, linkedin, discord, mastodon, bluesky]
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Archivist version
-      description: The image tag, or what /healthz answers.
+      description: The one in the footer or on the About page when you are logged in, or the image tag.
       placeholder: "0.1.0"
     validations:
       required: true

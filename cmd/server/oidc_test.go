@@ -18,6 +18,8 @@ func TestParseOIDC(t *testing.T) {
 		"ARCHIVIST_OIDC_MY_IDP_SCOPES":        "email, groups",
 		"ARCHIVIST_OIDC_MY_IDP_REDIRECT_URL":  "https://archive.example/api/auth/oidc/my-idp/callback",
 		"ARCHIVIST_OIDC_MY_IDP_LINK_BY_EMAIL": "false",
+
+		"ARCHIVIST_OIDC_MY_IDP_REAUTH_WITHOUT_AUTH_TIME": "1",
 	}
 	got, err := parseOIDC(func(k string) string { return env[k] })
 	if err != nil {
@@ -27,10 +29,10 @@ func TestParseOIDC(t *testing.T) {
 		t.Fatalf("got %d providers", len(got))
 	}
 	g, m := got[0], got[1]
-	if g.ID != "gitea" || g.Name != "Company Gitea" || g.ClientSecret != " s3cret " || g.AutoSignup || !g.LinkByEmail || g.Scopes != nil {
+	if g.ID != "gitea" || g.Name != "Company Gitea" || g.ClientSecret != " s3cret " || g.AutoSignup || !g.LinkByEmail || g.ReauthWithoutAuthTime || g.Scopes != nil {
 		t.Errorf("gitea = %+v", g)
 	}
-	if m.ID != "my-idp" || m.Name != "My-idp" || !m.AutoSignup || m.LinkByEmail || strings.Join(m.Scopes, " ") != "openid email groups" || m.RedirectURL == "" {
+	if m.ID != "my-idp" || m.Name != "My-idp" || !m.AutoSignup || m.LinkByEmail || !m.ReauthWithoutAuthTime || strings.Join(m.Scopes, " ") != "openid email groups" || m.RedirectURL == "" {
 		t.Errorf("my-idp = %+v", m)
 	}
 }

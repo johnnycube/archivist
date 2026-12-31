@@ -1,0 +1,17 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Ada Lovelace
+N:Lovelace;Ada;;;
+EMAIL;TYPE=INTERNET;TYPE=HOME:ada@example.com
+EMAIL;TYPE=INTERNET:work@example.com
+TEL;TYPE=CELL:+49 170 0000001
+ADR;TYPE=HOME:;;Main St 1;Berlin;;10115;Germany
+ORG:Engines Ltd;Research
+TITLE:Analyst
+BDAY:1815-12-10
+item1.URL:https://ada.example.com
+item1.X-ABLabel:Homepage
+NOTE:Met at the fair\, 2019.
+PHOTO:https://lh3.example.com/photo.jpg
+CATEGORIES:myContacts,Friends
+END:VCARD

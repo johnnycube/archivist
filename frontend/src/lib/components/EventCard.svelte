@@ -1,7 +1,10 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { formatTime } from '#lib/i18n.js';
   import { isImage, mediaUrl, externalUrl, attachmentName } from '#lib/media.js';
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
+  import { categoryName } from '#lib/categories.js';
   import { platform } from '#lib/platform.js';
 
   export let event;
@@ -12,9 +15,7 @@
   $: p = platform(event.source_id);
   $: cat = event.category || 'other';
   $: time =
-    event.occurred_at && !event.occurred_at.startsWith('0001')
-      ? new Date(event.occurred_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : '';
+    event.occurred_at && !event.occurred_at.startsWith('0001') ? formatTime(event.occurred_at) : '';
   $: tgt = event.targets && event.targets.length ? event.targets[0] : null;
   // Stored media streams from the server; an export's own URL is never
   // loaded, only offered as an external link (see media.js).
@@ -23,24 +24,22 @@
   $: thumb = m0 && isImage(m0) && !broken ? mediaUrl(event, 0) : '';
   // Everything not shown as the thumbnail, with its index into event.media.
   $: files = (event.media || [])
-    .map((m, i) => ({ m, i }))
-    .filter(({ m, i }) => !(isImage(m) && mediaUrl(event, i)));
+    .map((file, i) => ({ file, i }))
+    .filter(({ file, i }) => !(isImage(file) && mediaUrl(event, i)));
   $: file = files.length ? files[0] : null;
   $: fileHref = file ? mediaUrl(event, file.i) || externalUrl(event, file.i) : '';
 </script>
 
+<!-- The button around the title is the control (keyboard, screen reader); its
+     click bubbles up here. The card itself stays a target for the mouse only,
+     so that it holds links of its own without nesting controls. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="ev"
   class:selected
   style="--src:{p.color}"
   data-eid={event.id}
   on:click={() => dispatch('open', event)}
-  on:keydown={(e) =>
-    (e.key === 'Enter' || e.key === ' ') &&
-    e.target === e.currentTarget &&
-    (e.preventDefault(), dispatch('open', event))}
-  role="button"
-  tabindex="0"
 >
   <div class="c">
     <div class="meta">
@@ -49,9 +48,27 @@
       {#if time}<span class="mono">{time}</span>{/if}
       <span class="mono dim">{event.type}</span>
       <span class="grow"></span>
-      <span class="badge cat-{cat}">{cat}</span>
+      {#if event.favourite}<span
+          class="star"
+          role="img"
+          title={m.event_favourite()}
+          aria-label={m.event_favourite()}
+        >
+          ★
+        </span>{/if}
+      <span class="badge cat-{cat}">{categoryName(cat)}</span>
     </div>
-    {#if event.title}<div class="title">{event.title}</div>{/if}
+    <button class="open" type="button">
+      {#if event.title}<span class="title">{event.title}</span>{:else}<span class="vh">
+          {event.body ? event.body.slice(0, 80) : m.event_open({ type: event.type })}
+        </span>{/if}
+    </button>
+    {#if event.note}<div class="note" title={m.event_your_note()}>✎ {event.note}</div>{/if}
+    {#if event.tags?.length}
+      <div class="tags" title={m.event_your_tags()}>
+        {#each event.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
+      </div>
+    {/if}
     {#if event.body}<div class="body">{event.body}</div>{/if}
     {#if tgt}
       <div class="tgt">
@@ -62,8 +79,10 @@
               href={safeHref(tgt.target_url)}
               target="_blank"
               rel="noopener noreferrer"
-              on:click|stopPropagation>{tgt.target_url}</a
+              on:click|stopPropagation
             >
+              {tgt.target_url}
+            </a>
           {:else}
             <span>{tgt.target_url}</span>
           {/if}
@@ -82,19 +101,55 @@
       target={mediaUrl(event, file.i) ? undefined : '_blank'}
       rel={mediaUrl(event, file.i) ? undefined : 'noopener noreferrer'}
       on:click|stopPropagation
-      title="{mediaUrl(event, file.i) ? 'Download' : 'Open (external)'} {attachmentName(file.m)}"
+      title={mediaUrl(event, file.i)
+        ? m.attachment_download({ name: attachmentName(file.file) })
+        : m.attachment_open({ name: attachmentName(file.file) })}
     >
-      📎 <span class="fname">{attachmentName(file.m)}</span>{#if files.length > 1}
+      📎 <span class="fname">{attachmentName(file.file)}</span>{#if files.length > 1}
         +{files.length - 1}{/if}
     </a>
   {:else if file}
-    <span class="file" title="Not stored with the import">
-      📎 <span class="fname">{attachmentName(file.m)}</span>
+    <span class="file" title={m.attachment_not_stored_title()}>
+      📎 <span class="fname">{attachmentName(file.file)}</span>
     </span>
   {/if}
 </div>
 
 <style>
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+  }
+  .tag {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .star {
+    color: #f5c451;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .note {
+    margin-top: 4px;
+    padding: 4px 8px;
+    border-left: 2px solid #f5c451;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .ev {
     display: flex;
     align-items: flex-start;
@@ -117,10 +172,15 @@
     box-shadow: 0 8px 24px -16px var(--src);
   }
   .ev.selected,
-  .ev:focus-visible {
-    outline: none;
+  .ev:has(.open:focus-visible) {
     border-color: color-mix(in srgb, var(--src) 70%, var(--border));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--src) 35%, transparent);
+  }
+  /* The keyboard focus is more than the selection's glow: a line that reads
+     on the background and survives forced colours. */
+  .ev:has(.open:focus-visible) {
+    outline: 2px solid color-mix(in srgb, var(--src) 60%, white);
+    outline-offset: 1px;
   }
   .c {
     flex: 1;
@@ -179,7 +239,8 @@
     border: 1px solid color-mix(in srgb, var(--src) 45%, transparent);
   }
   .src {
-    color: var(--src);
+    /* lightened: several sources' own colours are too dark for text here */
+    color: color-mix(in srgb, var(--src) 60%, white);
     font-weight: 600;
     font-size: 12.5px;
   }
@@ -199,7 +260,25 @@
   }
   /* a title can be one long unbreakable token (a pasted URL): break it rather
      than let the card push a horizontal scrollbar onto the whole page */
+  .open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    user-select: text;
+  }
+  /* The card shows the focus, above - where the browser can select it. */
+  @supports selector(:has(*)) {
+    .open:focus-visible {
+      outline: none;
+    }
+  }
   .title {
+    display: block;
     font-weight: 600;
     overflow-wrap: anywhere;
   }

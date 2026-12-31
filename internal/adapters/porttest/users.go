@@ -2,6 +2,7 @@ package porttest
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -38,11 +39,17 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			if _, ok, err := users.ByID(ctx, id); ok || err != nil {
 				t.Errorf("ByID(%q) = %v,%v; want false,nil", id, ok, err)
 			}
-			if err := users.UpdatePassword(ctx, id, "x"); err != nil {
-				t.Errorf("UpdatePassword(%q) = %v; want a no-op", id, err)
+			if ok, err := users.UpgradeHash(ctx, id, "", "x"); ok || err != nil {
+				t.Errorf("UpgradeHash(%q) = %v,%v; want false,nil", id, ok, err)
+			}
+			if _, ok, err := users.PasswordHash(ctx, id); ok || err != nil {
+				t.Errorf("PasswordHash(%q) = %v,%v; want false,nil", id, ok, err)
 			}
 			if err := users.Delete(ctx, id); err != nil {
 				t.Errorf("Delete(%q) = %v; want a no-op", id, err)
+			}
+			if err := users.DeleteIdle(ctx, id, 7); err != nil {
+				t.Errorf("DeleteIdle(%q) = %v; want a no-op", id, err)
 			}
 		}
 	})
@@ -81,6 +88,162 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 		for _, id := range []string{unknownID, malformedID, ""} {
 			if err := users.LinkIdentity(ctx, id, "idp", "sub-3", ""); !errors.Is(err, app.ErrNotFound) {
 				t.Errorf("LinkIdentity(user %q) = %v; want ErrNotFound", id, err)
+			}
+		}
+	})
+
+	t.Run("Identities lists the user's own, in order, with what was linked", func(t *testing.T) {
+		users := factory(t)
+		a, err := users.Create(ctx, "a@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := users.Create(ctx, "b@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := users.Identities(ctx, a.ID); err != nil || got == nil || len(got) != 0 {
+			t.Errorf("Identities(no links) = %#v,%v; want an empty, non-nil list", got, err)
+		}
+		for _, l := range []struct{ user, provider, subject, email string }{
+			{a.ID, "zitadel", "1", "a@zitadel.example"}, {a.ID, "gitea", "2", ""}, {b.ID, "gitea", "9", "b@example.com"},
+		} {
+			if err := users.LinkIdentity(ctx, l.user, l.provider, l.subject, l.email); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := users.Identities(ctx, a.ID)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("Identities(a) = %+v,%v; want two", got, err)
+		}
+		if got[0].Provider != "gitea" || got[0].Subject != "2" || got[0].Email != "" ||
+			got[1].Provider != "zitadel" || got[1].Subject != "1" || got[1].Email != "a@zitadel.example" {
+			t.Errorf("Identities(a) = %+v; want gitea/2 then zitadel/1 with its email", got)
+		}
+		for _, i := range got {
+			if i.LinkedAt.IsZero() {
+				t.Errorf("identity %s/%s has no LinkedAt", i.Provider, i.Subject)
+			}
+		}
+		for _, id := range []string{unknownID, malformedID, ""} {
+			if got, err := users.Identities(ctx, id); err != nil || got == nil || len(got) != 0 {
+				t.Errorf("Identities(%q) = %#v,%v; want an empty, non-nil list", id, got, err)
+			}
+		}
+	})
+
+	t.Run("UnlinkIdentity removes only the user's own identity", func(t *testing.T) {
+		users := factory(t)
+		a, err := users.Create(ctx, "a@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := users.Create(ctx, "b@example.com", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := users.LinkIdentity(ctx, a.ID, "idp", "sub-a", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.LinkIdentity(ctx, b.ID, "idp", "sub-b", ""); err != nil {
+			t.Fatal(err)
+		}
+		usable := []string{"idp"}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-b", usable); ok || err != nil {
+			t.Errorf("unlinking b's identity as a = %v,%v; want false,nil", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "sub-b"); !ok {
+			t.Fatal("a removed b's identity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "nope", usable); ok || err != nil {
+			t.Errorf("unlinking an unknown identity = %v,%v; want false,nil", ok, err)
+		}
+		for _, id := range []string{unknownID, malformedID, ""} {
+			if ok, err := users.UnlinkIdentity(ctx, id, "idp", "sub-a", usable); ok || err != nil {
+				t.Errorf("UnlinkIdentity(user %q) = %v,%v; want false,nil", id, ok, err)
+			}
+		}
+		// a has a password: its only identity may go.
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-a", usable); !ok || err != nil {
+			t.Fatalf("unlinking a's identity = %v,%v; want true,nil", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "sub-a"); ok {
+			t.Error("the identity still resolves after UnlinkIdentity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, a.ID, "idp", "sub-a", usable); ok || err != nil {
+			t.Errorf("unlinking it again = %v,%v; want false,nil", ok, err)
+		}
+		// Free again: another user may link it.
+		if err := users.LinkIdentity(ctx, b.ID, "idp", "sub-a", ""); err != nil {
+			t.Errorf("linking a removed identity to another user = %v", err)
+		}
+	})
+
+	t.Run("UnlinkIdentity keeps a password-less user's last usable login", func(t *testing.T) {
+		users := factory(t)
+		u, err := users.Create(ctx, "sso@example.com", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []struct{ provider, subject string }{{"idp", "1"}, {"idp", "2"}, {"gone", "1"}} {
+			if err := users.LinkIdentity(ctx, u.ID, l.provider, l.subject, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		usable := []string{"idp"}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "1", usable); !ok || err != nil {
+			t.Fatalf("unlinking one of two usable logins = %v,%v; want true,nil", ok, err)
+		}
+		// What remains: idp/2 and gone/1, and "gone" cannot be logged in through.
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); ok || !errors.Is(err, app.ErrLastLogin) {
+			t.Errorf("unlinking the last usable login = %v,%v; want false,ErrLastLogin", ok, err)
+		}
+		if _, ok, _ := users.ByIdentity(ctx, "idp", "2"); !ok {
+			t.Error("a refused UnlinkIdentity removed the identity")
+		}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", nil); ok || !errors.Is(err, app.ErrLastLogin) {
+			t.Errorf("with no usable provider = %v,%v; want false,ErrLastLogin", ok, err)
+		}
+		// The unusable one is not what keeps the account open: it may go.
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "gone", "1", usable); !ok || err != nil {
+			t.Errorf("unlinking an unusable login = %v,%v; want true,nil", ok, err)
+		}
+		// With a password nothing has to remain.
+		if err := users.ReplacePassword(ctx, u.ID, "hash"); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := users.UnlinkIdentity(ctx, u.ID, "idp", "2", usable); !ok || err != nil {
+			t.Errorf("unlinking the last login of a user with a password = %v,%v; want true,nil", ok, err)
+		}
+	})
+
+	t.Run("concurrent UnlinkIdentity never removes a password-less user's last login", func(t *testing.T) {
+		users := factory(t)
+		for round := range 20 {
+			u, err := users.Create(ctx, fmt.Sprintf("race-%d@example.com", round), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			subjects := []string{fmt.Sprintf("r%d-1", round), fmt.Sprintf("r%d-2", round)}
+			for _, sub := range subjects {
+				if err := users.LinkIdentity(ctx, u.ID, "idp", sub, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			results := make([]error, len(subjects))
+			for i, sub := range subjects {
+				wg.Go(func() {
+					_, results[i] = users.UnlinkIdentity(ctx, u.ID, "idp", sub, []string{"idp"})
+				})
+			}
+			wg.Wait()
+			left, err := users.Identities(ctx, u.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(left) != 1 {
+				t.Fatalf("round %d: %d identities left (%v); want exactly one", round, len(left), results)
 			}
 		}
 	})
@@ -192,12 +355,30 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 		}
 	})
 
-	t.Run("UpdatePassword changes only that user", func(t *testing.T) {
+	t.Run("UpgradeHash swaps only the hash it was given", func(t *testing.T) {
 		users := factory(t)
 		a, _ := users.Create(ctx, "a@example.com", "hash-a")
 		b, _ := users.Create(ctx, "b@example.com", "hash-b")
-		if err := users.UpdatePassword(ctx, a.ID, "hash-a2"); err != nil {
+		// The password was replaced since the caller read "hash-a": the old
+		// one is not written back, under whatever new parameters.
+		if err := users.ReplacePassword(ctx, a.ID, "hash-new"); err != nil {
 			t.Fatal(err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-a", "hash-a-stronger"); ok || err != nil {
+			t.Errorf("UpgradeHash over a replaced password = %v,%v; want false,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-new" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want the replaced password untouched", got, ok, err)
+		}
+		// Another user's hash is no match either.
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-b", "x"); ok || err != nil {
+			t.Errorf("UpgradeHash from another user's hash = %v,%v; want false,nil", ok, err)
+		}
+		if ok, err := users.UpgradeHash(ctx, a.ID, "hash-new", "hash-a2"); !ok || err != nil {
+			t.Fatalf("UpgradeHash from the current hash = %v,%v; want true,nil", ok, err)
+		}
+		if got, ok, err := users.PasswordHash(ctx, a.ID); got != "hash-a2" || !ok || err != nil {
+			t.Errorf("PasswordHash = %q,%v,%v; want hash-a2", got, ok, err)
 		}
 		if got, _, _ := users.ByID(ctx, a.ID); got.PasswordHash != "hash-a2" {
 			t.Errorf("ByID hash = %q, want hash-a2", got.PasswordHash)
@@ -322,6 +503,111 @@ type Store struct {
 	Sessions app.Sessions
 }
 
+// RunIdleUserDeletion checks Users.DeleteIdle against the jobs of the same
+// store. factory returns a fresh, empty store.
+func RunIdleUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
+	s := factory(t)
+	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
+	d := idleDeletion{t: t, s: s, user: env.NewUser(t)}
+
+	none := d.lastClaim()
+	job, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
+	d.must(err)
+	d.refused("with a queued job", d.lastClaim())
+	d.run()
+	d.refused("after a job was added and run", none)
+
+	done := d.lastClaim()
+	_, ok, err := s.Jobs.Requeue(ctx, d.user, job.ID)
+	if d.must(err); !ok {
+		t.Fatal("Requeue found no job")
+	}
+	d.run()
+	d.refused("after a job was run again", done)
+
+	// A job that is no longer there may have left files another one refers to.
+	again := d.lastClaim()
+	brief, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
+	d.must(err)
+	d.run()
+	brief, _, err = s.Jobs.Get(ctx, d.user, brief.ID)
+	d.must(err)
+	if outcome, _, err := s.Jobs.Delete(ctx, d.user, brief.ID, brief.UpdatedAt); err != nil || outcome != app.JobDeleted {
+		t.Fatalf("Delete = %v, %v", outcome, err)
+	}
+	d.refused("after a job was added, run and deleted", again)
+
+	other := env.NewUser(t) // whose jobs are of no concern
+	_, err = s.Jobs.Create(ctx, domain.ImportJob{UserID: other, Source: "reddit", Label: "x"})
+	d.must(err)
+	last := d.lastClaim()
+	d.must(s.Users.DeleteIdle(ctx, d.user, last))
+	d.must(s.Users.DeleteIdle(ctx, d.user, last)) // twice is no error
+	d.gone(job.ID)
+	if list, err := s.Jobs.List(ctx, other, 10); err != nil || len(list) != 1 {
+		t.Errorf("jobs of the other user: %v, %v", list, err)
+	}
+}
+
+type idleDeletion struct {
+	t    *testing.T
+	s    Store
+	user string
+}
+
+func (d idleDeletion) must(err error) {
+	d.t.Helper()
+	if err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d idleDeletion) lastClaim() int64 {
+	d.t.Helper()
+	n, err := d.s.Jobs.LastClaim(ctx, d.user)
+	d.must(err)
+	return n
+}
+
+// refused checks that the user is not deleted, and still there.
+func (d idleDeletion) refused(when string, lastClaim int64) {
+	d.t.Helper()
+	if err := d.s.Users.DeleteIdle(ctx, d.user, lastClaim); !errors.Is(err, app.ErrJobBusy) {
+		d.t.Fatalf("DeleteIdle %s = %v; want ErrJobBusy", when, err)
+	}
+	if _, ok, err := d.s.Users.ByID(ctx, d.user); err != nil || !ok {
+		d.t.Fatalf("the user after a refusal %s: %v, %v", when, ok, err)
+	}
+}
+
+// run runs the user's queued job.
+func (d idleDeletion) run() {
+	d.t.Helper()
+	job, ok, err := d.s.Jobs.Claim(ctx)
+	if err != nil || !ok || job.UserID != d.user {
+		d.t.Fatalf("Claim = %+v, %v, %v", job, ok, err)
+	}
+	d.refused("while a job runs", d.lastClaim())
+	d.must(d.s.Jobs.Complete(ctx, job.ID, domain.JobDone, 0, nil, ""))
+}
+
+// gone checks that the user is deleted, with the job, and gets no other.
+func (d idleDeletion) gone(job string) {
+	d.t.Helper()
+	if _, ok, err := d.s.Users.ByID(ctx, d.user); err != nil || ok {
+		d.t.Errorf("the deleted user: %v, %v", ok, err)
+	}
+	if list, err := d.s.Jobs.List(ctx, d.user, 10); err != nil || len(list) != 0 {
+		d.t.Errorf("jobs of the deleted user: %v, %v", list, err)
+	}
+	if _, ok, err := d.s.Jobs.Requeue(ctx, d.user, job); err != nil || ok {
+		d.t.Errorf("Requeue for the deleted user = %v, %v", ok, err)
+	}
+	if _, err := d.s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{}); err == nil {
+		d.t.Error("CreateWithin for the deleted user succeeded")
+	}
+}
+
 // RunUserDeletion checks that Users.Delete takes everything the user owns with
 // it, in every port of the same store, and nothing of anybody else. factory
 // returns a fresh, empty store (sessions: any TTL of an hour or more).
@@ -401,4 +687,143 @@ func RunUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
 	if acct := env.NewAccount(t, stays, "reddit"); len(page.Events) == 1 && page.Events[0].AccountID != acct {
 		t.Errorf("remaining user's account changed: event on %q, Ensure = %q", page.Events[0].AccountID, acct)
 	}
+}
+
+// RunPasswordReplacement checks Users.ReplacePassword against a store's
+// sibling Sessions: the new hash is stored and every session of that user
+// — and of nobody else — is gone; UpgradeHash ends none. ReplacePasswordFrom
+// does the same, if the hash is the expected one.
+func RunPasswordReplacement(t *testing.T, factory func(t *testing.T) Store) {
+	s := factory(t)
+	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
+	me, other := env.NewUser(t), env.NewUser(t)
+	for hash, u := range map[string]string{"me-1": me, "me-2": me, "other-1": other} {
+		if err := s.Sessions.Create(ctx, hash, u, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherHash := storedHash(t, s, other)
+
+	// A re-hash of the same password ends nothing.
+	if ok, err := s.Users.UpgradeHash(ctx, me, storedHash(t, s, me), "rehashed"); !ok || err != nil {
+		t.Fatalf("UpgradeHash = %v,%v", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "rehashed" {
+		t.Fatalf("hash after UpgradeHash = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": true, "me-2": true, "other-1": true})
+
+	if err := s.Users.ReplacePassword(ctx, me, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after ReplacePassword = %q", got)
+	}
+	if got := storedHash(t, s, other); got != otherHash {
+		t.Errorf("ReplacePassword changed another user's hash to %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-1": false, "me-2": false, "other-1": true})
+
+	// The account is usable again at once.
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+	replacePasswordFrom(t, s, me, otherHash)
+	replaceUnknownPassword(t, s)
+	firstPassword(t, s)
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+}
+
+// replacePasswordFrom: a change confirmed against a hash that is no longer
+// the user's does nothing; against the current one ("replaced") it is a
+// replacement. It leaves the user with one session, "me-3".
+func replacePasswordFrom(t *testing.T, s Store, me, otherHash string) {
+	t.Helper()
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "rehashed", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom a replaced hash = %v,%v; want false,nil", ok, err)
+	}
+	// "" is a hash like any other — the one of an account without a
+	// password — not "whatever the hash is".
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "", "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom \"\" for a user with a password = %v,%v; want false,nil", ok, err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, otherHash, "stale"); ok || err != nil {
+		t.Errorf("ReplacePasswordFrom another user's hash = %v,%v; want false,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "replaced" {
+		t.Errorf("hash after refused ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": true, "other-1": true})
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, me, "replaced", "changed"); !ok || err != nil {
+		t.Fatalf("ReplacePasswordFrom the current hash = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, me); got != "changed" {
+		t.Errorf("hash after ReplacePasswordFrom = %q", got)
+	}
+	wantLive(t, s, map[string]bool{"me-3": false, "other-1": true})
+	if err := s.Sessions.Create(ctx, "me-3", me, t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func storedHash(t *testing.T, s Store, id string) string {
+	t.Helper()
+	u, ok, err := s.Users.ByID(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("ByID(%q) = %v, %v", id, ok, err)
+	}
+	return u.PasswordHash
+}
+
+// wantLive checks which session hashes are alive at t0.
+func wantLive(t *testing.T, s Store, want map[string]bool) {
+	t.Helper()
+	for hash, alive := range want {
+		_, ok, err := s.Sessions.Lookup(ctx, hash, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != alive {
+			t.Errorf("session %q alive = %v; want %v", hash, ok, alive)
+		}
+	}
+}
+
+// replaceUnknownPassword: replacing the password of an id nobody has is a
+// no-op.
+func replaceUnknownPassword(t *testing.T, s Store) {
+	t.Helper()
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if ok, err := s.Users.ReplacePasswordFrom(ctx, id, "", "x"); ok || err != nil {
+			t.Errorf("ReplacePasswordFrom(%q) = %v,%v; want false,nil", id, ok, err)
+		}
+	}
+	for _, id := range []string{unknownID, malformedID, ""} {
+		if err := s.Users.ReplacePassword(ctx, id, "x"); err != nil {
+			t.Errorf("ReplacePassword(%q) = %v; want a no-op", id, err)
+		}
+	}
+}
+
+// firstPassword: the first password of an account without one replaces "",
+// once, and ends its sessions.
+func firstPassword(t *testing.T, s Store) {
+	t.Helper()
+	sso, err := s.Users.Create(ctx, "sso@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sessions.Create(ctx, "sso-1", sso.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "first"); !ok || err != nil {
+		t.Fatalf("first password of a password-less user = %v,%v; want true,nil", ok, err)
+	}
+	if got := storedHash(t, s, sso.ID); got != "first" {
+		t.Errorf("hash after the first password = %q", got)
+	}
+	if ok, err := s.Users.ReplacePasswordFrom(ctx, sso.ID, "", "second"); ok || err != nil {
+		t.Errorf("a second first password = %v,%v; want false,nil", ok, err)
+	}
+	wantLive(t, s, map[string]bool{"sso-1": false})
 }

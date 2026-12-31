@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/johnnycube/archivist/internal/domain"
@@ -43,7 +44,11 @@ func (s AdminService) CreateUser(ctx context.Context, email, password string) (d
 	if err != nil {
 		return domain.User{}, err
 	}
-	return s.Auth.Users.Create(ctx, email, hash)
+	u, err := s.Auth.Users.Create(ctx, email, hash)
+	if err == nil {
+		s.Auth.audit(ctx, u.ID, AuditSignedUp, "")
+	}
+	return u, err
 }
 
 // ResetPassword sets the account's password and ends all its sessions.
@@ -59,10 +64,97 @@ func (s AdminService) ResetPassword(ctx context.Context, email, password string)
 	if err != nil {
 		return err
 	}
-	if err := s.Auth.Users.UpdatePassword(ctx, u.ID, hash); err != nil {
-		return err
+	return s.Auth.replacePassword(ctx, u.ID, hash, AuditPasswordReset)
+}
+
+// DisableTwoFactor switches the account's second factor off, for the owner
+// who lost the authenticator and the recovery codes. It reports whether one
+// was on. The password and the sessions stay as they are.
+func (s AdminService) DisableTwoFactor(ctx context.Context, email string) (bool, error) {
+	if !s.Auth.secondFactorsOn() {
+		return false, ErrSecondFactorUnavailable
 	}
-	return s.Auth.Sessions.RevokeUser(ctx, u.ID)
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return false, err
+	}
+	was, err := s.Auth.SecondFactors.Remove(ctx, u.ID)
+	if err != nil {
+		return false, err
+	}
+	if was {
+		s.Auth.audit(ctx, u.ID, AuditTwoFactorReset, "")
+	}
+	return was, nil
+}
+
+// RemovePasskeys deletes every passkey of the account and ends all its
+// sessions: what the operator does when somebody else may have added one. It
+// returns how many were removed. It needs the store only, not a verifier, so
+// it works on a server that has passkeys switched off.
+func (s AdminService) RemovePasskeys(ctx context.Context, email string) (int, error) {
+	if s.Auth.Passkeys == nil {
+		return 0, ErrPasskeysUnavailable
+	}
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.Auth.Passkeys.RemoveAll(ctx, u.ID)
+	if err != nil {
+		return 0, err
+	}
+	// After the passkeys: a login with one that got in between is ended too.
+	if err := s.Auth.Sessions.RevokeUser(ctx, u.ID); err != nil {
+		return n, err
+	}
+	if n > 0 {
+		s.Auth.audit(ctx, u.ID, AuditPasskeysRemovedByAdm, "")
+	}
+	return n, nil
+}
+
+// UnlinkLogins removes every external login of the account and ends all its
+// sessions: what the operator does when somebody else may have linked one.
+// It returns how many were removed. An account without a password would be
+// left with no way in, so it is refused with ErrLastLogin (reset the
+// password first).
+func (s AdminService) UnlinkLogins(ctx context.Context, email string) (int, error) {
+	u, err := s.user(ctx, email)
+	if err != nil {
+		return 0, err
+	}
+	if u.PasswordHash == "" {
+		return 0, ErrLastLogin
+	}
+	// Sessions go first as well as last: a link attempt in flight re-checks
+	// its session after writing (linkAsserted), so one that writes after the
+	// listing below finds its session gone and takes its link back.
+	if err := s.Auth.Sessions.RevokeUser(ctx, u.ID); err != nil {
+		return 0, err
+	}
+	ids, err := s.Auth.Users.Identities(ctx, u.ID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var unlinkErr error
+	for _, id := range ids {
+		removed, err := s.Auth.Users.UnlinkIdentity(ctx, u.ID, id.Provider, id.Subject, nil)
+		if err != nil {
+			unlinkErr = err
+			break
+		}
+		if removed {
+			n++
+		}
+	}
+	if n > 0 {
+		s.Auth.audit(ctx, u.ID, AuditLoginsUnlinkedByAdm, "")
+	}
+	// Also when the loop stopped early: whoever used a login that IS gone
+	// must not keep a session.
+	return n, errors.Join(unlinkErr, s.Auth.Sessions.RevokeUser(ctx, u.ID))
 }
 
 // Users lists every account with what it holds.
@@ -88,7 +180,7 @@ func (s AdminService) Users(ctx context.Context) ([]UserSummary, error) {
 
 // DeleteUser deletes the account and all its data, as DeleteAccount does
 // without the password; refused (ErrJobBusy) while one of its imports is
-// queued or running — cancel those first.
+// queued or running — cancel those first — or if one ran during the deletion.
 func (s AdminService) DeleteUser(ctx context.Context, email string) error {
 	u, err := s.user(ctx, email)
 	if err != nil {

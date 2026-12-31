@@ -1,6 +1,9 @@
 package memory
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Options configures a Store.
 type Options struct {
@@ -16,30 +19,48 @@ type Options struct {
 // with it. The adapters' own constructors still work; stores built from them
 // are independent of each other and cascade nothing.
 type Store struct {
-	Users    *Users
-	Accounts *Accounts
-	Events   *Events
-	Jobs     *Jobs
-	Sessions *Sessions
-	Attempts *Attempts
+	Users         *Users
+	Accounts      *Accounts
+	Events        *Events
+	Jobs          *Jobs
+	Sessions      *Sessions
+	Attempts      *Attempts
+	Audit         *Audit
+	SecondFactors *SecondFactors
+	Passkeys      *Passkeys
 }
 
 // NewStore returns an empty store.
 func NewStore(o Options) *Store {
 	s := &Store{
-		Users:    NewUsers(),
-		Accounts: NewAccounts(),
-		Events:   NewEvents(),
-		Jobs:     NewJobs(),
-		Sessions: NewSessions(o.SessionTTL),
-		Attempts: NewAttempts(),
+		Users:         NewUsers(),
+		Accounts:      NewAccounts(),
+		Events:        NewEvents(),
+		Jobs:          NewJobs(),
+		Sessions:      NewSessions(o.SessionTTL),
+		Attempts:      NewAttempts(),
+		Audit:         NewAudit(),
+		SecondFactors: NewSecondFactors(),
+		Passkeys:      NewPasskeys(),
 	}
+	exists := func(id string) bool {
+		_, ok, _ := s.Users.ByID(context.Background(), id)
+		return ok
+	}
+	s.Audit.exists, s.SecondFactors.exists, s.Passkeys.exists = exists, exists, exists
+	s.Accounts.events = s.Events.countAccount
+	s.Accounts.relabel = s.Jobs.relabel
 	s.Sessions.IdleTTL = o.SessionIdleTTL
+	s.Users.onPassword = []func(string){s.Sessions.deleteUser}
+	s.Users.deleteIdleJobs = s.Jobs.deleteIdleUser
 	s.Users.onDelete = []func(string){
 		s.Sessions.deleteUser,
 		s.Events.deleteUser,
 		s.Jobs.deleteUser,
 		s.Accounts.deleteUser,
+		s.Audit.deleteUser,
+		s.SecondFactors.deleteUser,
+		s.Passkeys.deleteUser,
 	}
 	return s
 }

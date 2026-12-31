@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,8 +17,10 @@ func clearEnv(t *testing.T) {
 		"SEED_DEMO", "COOKIE_SECURE", "TRUST_PROXY", "SESSION_TTL", "ALLOW_SIGNUP", "MAX_UPLOAD_MB",
 		"MAX_ACTIVE_IMPORTS", "MAX_USER_ARCHIVE_GB", "BLOB_S3_ENDPOINT", "BLOB_S3_BUCKET",
 		"BLOB_S3_ACCESS_KEY", "BLOB_S3_SECRET_KEY", "BLOB_S3_REGION", "BLOB_S3_SSE",
-		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
+		"TRUSTED_PROXIES", "TRUSTED_ORIGINS", "API_RATE_LIMIT", "METRICS_TOKEN", "SESSION_IDLE_TTL", "STAGING_MAX_AGE",
 		"IMPORT_TIMEOUT", "MAX_IMPORT_EVENTS", "PUBLIC_URL", "ARCHIVIST_OIDC_PROVIDERS",
+		"SECRETS_KEY", "SECRETS_KEY_PREVIOUS",
+		"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TLS",
 	} {
 		t.Setenv(k, "")
 	}
@@ -328,6 +332,117 @@ func TestConfigPinsOIDCCallbacks(t *testing.T) {
 		t.Setenv("PUBLIC_URL", bad)
 		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "PUBLIC_URL") {
 			t.Errorf("PUBLIC_URL=%q: err = %v", bad, err)
+		}
+	}
+}
+
+// The server closes the blob directory to other users of the host when it
+// starts, also one that an earlier version left readable.
+func TestNewBlobsProtectsTheStore(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, "blobs")
+	if err := os.Mkdir(dir, 0o755); err != nil { // the mode v0.1.0 used
+		t.Fatal(err)
+	}
+	newBlobs(config{DataDir: data})
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Errorf("mode %o, want 700", got)
+	}
+}
+
+func TestConfigAPIRateLimit(t *testing.T) {
+	for v, want := range map[string]int{"": 1200, "0": 0, "300": 300} {
+		clearEnv(t)
+		t.Setenv("API_RATE_LIMIT", v)
+		c, err := loadConfig()
+		if err != nil || c.APIRate != want {
+			t.Errorf("API_RATE_LIMIT=%q: APIRate = %d, %v; want %d", v, c.APIRate, err, want)
+		}
+	}
+	for _, bad := range []string{"-1", "many", "1.5"} {
+		clearEnv(t)
+		t.Setenv("API_RATE_LIMIT", bad)
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "API_RATE_LIMIT") {
+			t.Errorf("API_RATE_LIMIT=%s: err = %v; want it refused by name", bad, err)
+		}
+	}
+}
+
+func TestConfigSecretsKey(t *testing.T) {
+	clearEnv(t)
+	c, err := loadConfig()
+	if err != nil || c.Secrets.Enabled() {
+		t.Fatalf("without a key: enabled %v, %v", c.Secrets.Enabled(), err)
+	}
+	const key, other = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=", "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="
+	t.Setenv("SECRETS_KEY", " "+key+" ")
+	t.Setenv("SECRETS_KEY_PREVIOUS", other)
+	c, err = loadConfig()
+	if err != nil || !c.Secrets.Enabled() {
+		t.Fatalf("with a key: enabled %v, %v", c.Secrets.Enabled(), err)
+	}
+	for name, env := range map[string][2]string{
+		"a short key":             {"c2hvcnQ=", ""},
+		"not base64":              {"not a key at all!", ""},
+		"a bad previous key":      {key, "c2hvcnQ="},
+		"only a previous key set": {"", key},
+	} {
+		t.Setenv("SECRETS_KEY", env[0])
+		t.Setenv("SECRETS_KEY_PREVIOUS", env[1])
+		_, err := loadConfig()
+		if err == nil || !strings.Contains(err.Error(), "SECRETS_KEY") {
+			t.Errorf("%s = %v; want it refused", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "c2hvcnQ") || strings.Contains(err.Error(), "not a key") || strings.Contains(err.Error(), key)) {
+			t.Errorf("%s: the error repeats the key: %v", name, err)
+		}
+	}
+}
+
+func TestConfigSMTP(t *testing.T) {
+	clearEnv(t)
+	c, err := loadConfig()
+	if err != nil || c.Mailer != nil {
+		t.Fatalf("without SMTP_HOST: mailer %v, %v", c.Mailer, err)
+	}
+	set := func(env map[string]string) {
+		for _, k := range []string{"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TLS", "PUBLIC_URL"} {
+			t.Setenv(k, env[k])
+		}
+	}
+	set(map[string]string{"SMTP_HOST": "mail.example.com", "SMTP_FROM": "Archivist <archive@example.com>", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "a-mail-secret", "SMTP_TLS": "TLS", "SMTP_PORT": "465", "PUBLIC_URL": "https://archive.example.com"})
+	c, err = loadConfig()
+	if err != nil || c.Mailer == nil {
+		t.Fatalf("a full configuration: mailer %v, %v", c.Mailer, err)
+	}
+	if slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.Contains(w, "SMTP") }) {
+		t.Errorf("warnings = %v", c.Warnings)
+	}
+	// Without the public address there is a mailer and nothing to send.
+	set(map[string]string{"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com"})
+	c, err = loadConfig()
+	if err != nil || !slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.Contains(w, "PUBLIC_URL") }) {
+		t.Errorf("without PUBLIC_URL: %v, warnings %v", err, c.Warnings)
+	}
+	for name, env := range map[string]map[string]string{
+		"settings without a host":  {"SMTP_FROM": "archive@example.com", "SMTP_PASSWORD": "a-mail-secret"},
+		"no sender":                {"SMTP_HOST": "mail.example.com"},
+		"a bad port":               {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_PORT": "smtp"},
+		"an unknown TLS mode":      {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_TLS": "maybe"},
+		"credentials in the clear": {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_TLS": "none", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "a-mail-secret"},
+		"a username alone":         {"SMTP_HOST": "mail.example.com", "SMTP_FROM": "archive@example.com", "SMTP_USERNAME": "u"},
+	} {
+		set(env)
+		_, err := loadConfig()
+		if err == nil || !strings.Contains(err.Error(), "SMTP_") {
+			t.Errorf("%s = %v; want it refused", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "a-mail-secret") {
+			t.Errorf("%s: the error repeats the password: %v", name, err)
 		}
 	}
 }

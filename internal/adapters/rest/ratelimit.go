@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +117,26 @@ func (s *Server) rateLimit(name string, n int, window time.Duration, next http.H
 		}
 		next(w, r)
 	}
+}
+
+// DefaultAPIRate is Server.APIRate's default: 20 requests a second, a
+// minute's worth of them at once. A timeline page loads a few dozen media
+// files; a script that hammers the API is slowed down.
+const DefaultAPIRate = 1200
+
+// withAPILimit holds every request under /api/ against the client's overall
+// budget (Server.APIRate). The SPA's own files and the probes (/healthz,
+// /readyz, /metrics) are not counted: they cost no session lookup.
+func (s *Server) withAPILimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.APIRate > 0 && strings.HasPrefix(r.URL.Path, "/api/") {
+			if wait, ok := s.ipLimiter.reserve("api|"+ipRateKey(s.clientIP(r)), s.APIRate, time.Minute); !ok {
+				tooManyRequests(w, wait)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ipRateKey is the rate-limit identity of an address. One IPv6 customer

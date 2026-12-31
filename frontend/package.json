@@ -1,7 +1,7 @@
 {
   "name": "archivist-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.1",
   "license": "MIT",
   "type": "module",
   "imports": {
@@ -13,23 +13,31 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
+    "@inlang/paraglide-js": "3.5.1",
+    "@inlang/plugin-message-format": "4.6.4",
+    "@playwright/test": "1.66.1",
     "@sveltejs/adapter-static": "^4.0.0",
     "@sveltejs/kit": "^3.1.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@vitest/coverage-v8": "5.1.0",
-    "eslint": "10.14.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.17.0",
     "eslint-plugin-svelte": "3.24.1",
-    "globals": "17.14.0",
-    "knip": "6.44.2",
+    "globals": "17.15.1",
+    "knip": "6.59.0",
     "license-checker-rseidelsohn": "5.0.1",
-    "prettier": "3.9.10",
-    "prettier-plugin-svelte": "4.1.1",
+    "prettier": "3.10.3",
+    "prettier-plugin-svelte": "4.2.0",
     "svelte": "^5.57.2",
+    "uqr": "^0.1.3",
     "vite": "^8.3.5",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
+  },
+  "overrides": {
+    "tar": "^8.1.8"
   }
 }

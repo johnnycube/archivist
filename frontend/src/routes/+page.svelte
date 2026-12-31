@@ -1,13 +1,20 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { formatNumber } from '#lib/i18n.js';
   import { onMount } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
   import { api } from '#lib/api.js';
+  import { knownConnections } from '#lib/connections.js';
+  import { threadName, threadParam } from '#lib/threads.js';
+  import { tagsParam } from '#lib/tags.js';
+  import { platform } from '#lib/platform.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import Sidebar from '#lib/components/Sidebar.svelte';
   import RangeBar from '#lib/components/RangeBar.svelte';
   import Overview from '#lib/components/Overview.svelte';
   import Timeline from '#lib/components/Timeline.svelte';
+  import RichText from '#lib/components/RichText.svelte';
   import EventModal from '#lib/components/EventModal.svelte';
 
   let user = null;
@@ -28,12 +35,17 @@
   ];
   const emptyFilters = () => ({
     sources: new Set(),
+    connections: new Set(),
     categories: new Set(),
     types: new Set(),
     q: '',
     from: '',
     to: '',
-    hideConsumption: false
+    hideConsumption: false,
+    favourites: false,
+    tags: new Set(),
+    // The id of an event whose conversation is shown ('' = no such filter).
+    thread: ''
   });
 
   let filters = emptyFilters();
@@ -76,6 +88,57 @@
   // Exact type → category map from the provider catalog, so the sidebar can
   // mute every consumption type's count, seen in the loaded page or not.
   let catalogConsumption = new Set();
+  // The account's connections (accounts at the sources), for the sidebar's
+  // connection filter.
+  let connections = [];
+  let connectionsLoaded = false;
+  // The account's tags, for the sidebar's filter and the dialog's
+  // suggestions. Not known is shown as none; a selected tag stays offered.
+  let tags = [];
+  let tagsSeq = 0;
+  async function loadTags() {
+    const seq = ++tagsSeq; // the newest request's answer is the one shown
+    let list = [];
+    try {
+      list = (await api.tags()).tags || [];
+    } catch {
+      // shown as none
+    }
+    if (seq === tagsSeq) tags = list;
+  }
+  async function loadConnections() {
+    try {
+      connections = (await api.connections()).connections || [];
+      connectionsLoaded = true;
+    } catch {
+      // Not known is not "none": a filter from a bookmark stays as it is.
+      connections = [];
+      connectionsLoaded = false;
+    }
+    pruneConnections();
+  }
+
+  // Drops connection ids that are not connections of this account (a link
+  // from somebody else, or the filter of whoever was logged in before): they
+  // would filter everything away without anything in the sidebar saying why.
+  function pruneConnections() {
+    if (!connectionsLoaded) return;
+    const known = knownConnections(filters.connections, connections);
+    if (known.size !== filters.connections.size) {
+      filters.connections = known;
+      filters = filters;
+    }
+  }
+
+  // Makes the address bar say what the filters are, where applying it changed
+  // them (see pruneConnections), without a history entry.
+  function correctAddress() {
+    clearTimeout(qTimer); // a debounced write would put the old address back
+    urlQS = filtersToQS();
+    if (location.search.replace(/^\?/, '') !== urlQS)
+      replaceState(location.pathname + (urlQS ? '?' + urlQS : ''), {});
+  }
+
   async function loadCatalog() {
     try {
       const d = await api.sources();
@@ -91,8 +154,8 @@
   onMount(async () => {
     applyURL(location.search); // bookmarked/shared filters apply BEFORE the first fetch
     try {
-      user = await api.me();
-      urlQS = filtersToQS(); // the address bar already says this; do not push it again
+      const me = await api.me();
+      await enter(me);
       await Promise.all([reload(), loadCatalog()]);
     } catch {
       user = null;
@@ -106,6 +169,7 @@
   // a view can be bookmarked, shared and walked with Back/Forward. Transient
   // state (scroll, the group-repeats preference) stays out of it.
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const CONNECTION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const listParam = (v) =>
     new Set(
       (v || '')
@@ -120,12 +184,21 @@
     const to = p.get('to') || '';
     filters = {
       sources: listParam(p.get('source')),
+      // Only what can be an id: the server answers anything else with a 400.
+      connections: new Set(
+        [...listParam(p.get('connection'))]
+          .filter((id) => CONNECTION_ID.test(id))
+          .map((id) => id.toLowerCase()) // as the server lists and compares them
+      ),
       categories: listParam(p.get('category')),
       types: listParam(p.get('type')),
       q: p.get('q') || '',
       from: ISO.test(from) ? from : '',
       to: ISO.test(to) ? to : '',
-      hideConsumption: listParam(p.get('hide')).has('consumption')
+      hideConsumption: listParam(p.get('hide')).has('consumption'),
+      favourites: p.get('favourite') === '1',
+      tags: tagsParam(p.get('tag')),
+      thread: threadParam(p.get('thread'))
     };
   }
 
@@ -134,10 +207,14 @@
     if (filters.from) p.set('from', filters.from);
     if (filters.to) p.set('to', filters.to);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     if (filters.categories.size) p.set('category', [...filters.categories].join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
     if (filters.hideConsumption) p.set('hide', 'consumption');
+    if (filters.favourites) p.set('favourite', '1');
+    if (filters.tags.size) p.set('tag', [...filters.tags].join(','));
+    if (filters.thread) p.set('thread', filters.thread);
     return p.toString();
   }
 
@@ -178,7 +255,8 @@
     if (!user) return;
     clearTimeout(qTimer);
     applyURL(location.search);
-    urlQS = filtersToQS(); // == what the address bar says, so reload() pushes nothing
+    pruneConnections();
+    correctAddress(); // urlQS == what the address bar says, so reload() pushes nothing
     reload();
   }
 
@@ -229,10 +307,14 @@
     const p = new URLSearchParams();
     if (TZ) p.set('tz', TZ);
     if (filters.sources.size) p.set('source', [...filters.sources].join(','));
+    if (filters.connections.size) p.set('connection', [...filters.connections].join(','));
     const cats = categoryParam();
     if (cats.length) p.set('category', cats.join(','));
     if (filters.types.size) p.set('type', [...filters.types].join(','));
     if (filters.q.trim()) p.set('q', filters.q.trim());
+    if (filters.favourites) p.set('favourite', '1');
+    if (filters.tags.size) p.set('tag', [...filters.tags].join(','));
+    if (filters.thread) p.set('thread', filters.thread);
     return p;
   }
 
@@ -248,7 +330,9 @@
   // One page, in either mode, as items. Plain events are tagged so the
   // timeline renders both shapes the same way.
   async function fetchPage(qs) {
-    if (groupRepeats) {
+    // A conversation is read message by message: folding it would turn a
+    // chat into one cluster.
+    if (groupRepeats && !filters.thread) {
       const d = await api.eventsCollapsed(qs);
       return { ...d, items: d.items || [] };
     }
@@ -319,9 +403,52 @@
       facets = d.facets || facets;
       total = d.total || 0;
       cursor = d.next_cursor || '';
+    } catch (e) {
+      // The event the conversation was named by is gone (its import deleted,
+      // or a link from another account): show the archive, and say why.
+      if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
+      filters.thread = '';
+      threadGone = true;
+      // Replace the dead address, not push after it: Back would lead into
+      // it again and from there forward, for ever.
+      correctAddress();
+      return reload();
     } finally {
       if (seq === reqSeq) loading = false;
     }
+  }
+
+  // The conversation filter's banner: what the conversation is called comes
+  // from the event that names it.
+  let threadAnchor = null;
+  let threadGone = false;
+  $: loadAnchor(filters.thread);
+  async function loadAnchor(id) {
+    if (!id) {
+      threadAnchor = null;
+      return;
+    }
+    if (threadAnchor?.id === id) return;
+    threadAnchor = null;
+    try {
+      const ev = await api.event(id);
+      if (filters.thread === id) threadAnchor = ev;
+    } catch {
+      // The list's own request reports what is wrong.
+    }
+  }
+  function showThread(ev) {
+    threadGone = false;
+    threadAnchor = ev;
+    filters = { ...emptyFilters(), thread: ev.id };
+    selected = null;
+    cursor = '';
+    reload();
+  }
+  function leaveThread() {
+    filters.thread = '';
+    cursor = '';
+    reload();
   }
 
   // THE one way the active date range changes: the range bar's chips and trail,
@@ -347,6 +474,10 @@
       if (seq !== reqSeq) return; // filters changed meanwhile: this page is stale
       items = appendItems(items, d.items);
       cursor = d.next_cursor || '';
+    } catch (e) {
+      // The conversation went away while it was read: reload says so.
+      if (seq !== reqSeq || !filters.thread || e.status !== 404) throw e;
+      reload();
     } finally {
       loadingMore = false;
     }
@@ -366,16 +497,33 @@
   $: consumptionTotal =
     (facets.categories || []).find((f) => f.value === 'consumption')?.count || 0;
 
+  // enter(me) makes `me` the user of this page. The connections come first:
+  // the filters (from the address bar, or left by whoever was logged in
+  // before) may name connections that are not this account's, and nothing —
+  // not the list, not the chart, which starts as soon as there is a user —
+  // may ask for them.
+  async function enter(me) {
+    await loadConnections();
+    loadTags();
+    correctAddress(); // and start tracking the address bar
+    histQS = baseParams().toString();
+    user = me;
+  }
+
   async function onAuthed(e) {
-    user = e.detail;
-    if (urlQS === null) urlQS = filtersToQS(); // start tracking the address bar
+    await enter(e.detail);
     await reload();
   }
   async function logout() {
     await api.logout();
     user = null;
     items = [];
+    connections = [];
+    tagsSeq++;
+    tags = [];
+    connectionsLoaded = false;
     days = [];
+    histQS = '';
     histLoaded = null;
   }
 </script>
@@ -383,7 +531,7 @@
 <svelte:window on:popstate={onPop} />
 
 {#if !ready}
-  <div class="center muted">Loading…</div>
+  <div class="center muted">{m.loading()}</div>
 {:else if !user}
   <Login on:authed={onAuthed} />
 {:else}
@@ -392,6 +540,8 @@
   <div class="layout">
     <Sidebar
       {facets}
+      {connections}
+      {tags}
       {filters}
       {archFrom}
       {archTo}
@@ -403,13 +553,35 @@
     />
 
     <main>
+      <h1 class="vh">{m.nav_timeline()}</h1>
+      {#if filters.thread}
+        <div class="thread">
+          <span>
+            <b>{m.thread_title()}</b>{#if threadAnchor}{' · ' +
+                platform(threadAnchor.source_id).label +
+                (threadName(threadAnchor) ? ' · ' + threadName(threadAnchor) : '')}{/if}
+          </span>
+          <button on:click={leaveThread}>{m.thread_leave()}</button>
+        </div>
+      {:else if threadGone}
+        <div class="thread">
+          <span>{m.thread_gone()}</span>
+          <button on:click={() => (threadGone = false)}>{m.action_ok()}</button>
+        </div>
+      {/if}
       <div class="bar mono muted">
-        {total.toLocaleString()} events{#if consumptionTotal && !filters.hideConsumption}<span
+        {m.count_events({
+          count: total,
+          shown: formatNumber(total)
+        })}{#if consumptionTotal && !filters.hideConsumption}<span
             class="dimmer"
-            title="high-volume consumption events (plays, watches, visits)"
+            title={m.timeline_consumption_note()}
           >
-            · {consumptionTotal.toLocaleString()} consumption</span
-          >{/if}
+            · {m.timeline_consumption({
+              count: consumptionTotal,
+              shown: formatNumber(consumptionTotal)
+            })}
+          </span>{/if}
       </div>
 
       <RangeBar {days} from={filters.from} to={filters.to} on:range={onRange} />
@@ -423,9 +595,9 @@
       />
 
       {#if loading && !items.length}
-        <div class="muted">Loading…</div>
+        <div class="muted">{m.loading()}</div>
       {:else if !items.length}
-        <div class="muted">No events yet — <a href="/import">import an export</a>.</div>
+        <div class="muted"><RichText text={m.timeline_empty()} href="/import" /></div>
       {:else}
         <Timeline
           {items}
@@ -441,7 +613,24 @@
     </main>
   </div>
 
-  <EventModal event={selected} on:close={() => (selected = null)} />
+  <EventModal
+    event={selected}
+    inThread={!!filters.thread}
+    knownTags={tags}
+    on:close={() => (selected = null)}
+    on:thread={(e) => showThread(e.detail)}
+    on:annotated={(e) => {
+      // The same objects the list holds: show the change on the card too.
+      selected = selected;
+      items = items;
+      // A star taken away under "Favourites only": the list is another one.
+      if (filters.favourites && !e.detail.favourite) reload();
+      // The counts of the tags, and under a tag filter the list itself.
+      loadTags();
+      const has = e.detail.tags || [];
+      if (filters.tags.size && !has.some((t) => filters.tags.has(t))) reload();
+    }}
+  />
 {/if}
 
 <style>
@@ -460,6 +649,17 @@
   .bar {
     padding: 2px 0 10px;
   }
+  .thread {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+  }
   .mono {
     font-family: ui-monospace, Menlo, monospace;
     font-size: 11.5px;
@@ -467,7 +667,7 @@
     text-transform: uppercase;
   }
   .dimmer {
-    opacity: 0.6;
+    opacity: 0.8; /* 0.6 left the text at 3.5:1 */
   }
   @media (max-width: 820px) {
     .layout {

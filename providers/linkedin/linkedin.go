@@ -579,7 +579,7 @@ func parseTime(s string) time.Time {
 		return time.Time{}
 	}
 	for _, l := range timeLayouts {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := bundle.ParseTime(l, s); err == nil {
 			return t.UTC()
 		}
 	}

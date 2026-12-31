@@ -68,6 +68,7 @@ func TestReadCSVBoundsRecordsAndHeader(t *testing.T) {
 	for name, r := range map[string]io.Reader{
 		"one huge line":  repeatReader("id,body\n1,", "x", 64<<20, "\n"),
 		"unclosed quote": repeatReader("id,body\n1,\"", "short line\n", 64<<20, ""),
+		"long names":     strings.NewReader(strings.Repeat(strings.Repeat("c", 100)+",", 200) + "c\n1\n"),
 		"wide header":    strings.NewReader(strings.Repeat("c,", 2000) + "c\n" + strings.Repeat("x\n", 1000)),
 	} {
 		var err error
@@ -168,5 +169,30 @@ func TestOversizedEventsAreCappedAndCounted(t *testing.T) {
 		if len(ev.Body) > domain.MaxBodyBytes {
 			t.Errorf("event body of %d bytes reached the sink", len(ev.Body))
 		}
+	}
+}
+
+// Every row repeats the names of the columns, so a long one is cut.
+func TestReadCSVBoundsALongName(t *testing.T) {
+	name, rows := strings.Repeat("x", 1<<20), 0
+	err := ReadCSV(strings.NewReader("id,"+name+",y"+name+"\n1,2,3\n"), func(row map[string]string) error {
+		rows++
+		if len(row) != 3 || row["id"] != "1" || row[RepeatedName(name)] != "2" || row[RepeatedName("y"+name)] != "3" {
+			t.Errorf("%d columns", len(row))
+		}
+		return nil
+	})
+	if err != nil || rows != 1 {
+		t.Errorf("%d rows, %v", rows, err)
+	}
+}
+
+// The id of a file that nothing reads has its path, which can be long.
+func TestIDOfALongPathIsCapped(t *testing.T) {
+	name := strings.Repeat("d/", 1500) + "mystery.bin"
+	var evs []domain.Event
+	cov, err := NewImporter(lineProvider{}).ImportZip(context.Background(), writeZip(t, map[string]string{name: "x"}), collect(&evs))
+	if err != nil || len(evs) != 1 || cov.Truncated != 1 || len(evs[0].ExternalID) > domain.MaxExternalIDBytes || evs[0].Metadata["member"] != name {
+		t.Errorf("%d events, %d cut, %v", len(evs), cov.Truncated, err)
 	}
 }

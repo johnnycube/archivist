@@ -2,7 +2,11 @@ package memory
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,15 +21,18 @@ type Jobs struct {
 	// served is, per user, the number of the claim that last served them
 	// (claims counts them); a user without an entry was never served. It is
 	// the memory form of users.last_import_claim in PostgreSQL.
-	served map[string]uint64
-	claims uint64
+	served map[string]int64
+	claims int64
 	clock  func() time.Time
 	// blobs is each job's ledger (app.Jobs.RecordBlobs): path → entry.
 	blobs map[string]map[string]ledgerEntry
+	// gone are the deleted users: a job of theirs is refused, as the foreign
+	// key does in PostgreSQL.
+	gone map[string]bool
 }
 
 func NewJobs() *Jobs {
-	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]uint64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}}
+	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]int64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}, gone: map[string]bool{}}
 }
 
 var _ app.Jobs = (*Jobs)(nil)
@@ -33,7 +40,7 @@ var _ app.Jobs = (*Jobs)(nil)
 func (j *Jobs) Create(_ context.Context, job domain.ImportJob) (domain.ImportJob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.create(job), nil
+	return j.create(job)
 }
 
 // CreateWithin checks the quotas and creates the job under one lock.
@@ -47,11 +54,14 @@ func (j *Jobs) CreateWithin(_ context.Context, job domain.ImportJob, limits app.
 	if limits.MaxArchiveBytes > 0 && usage.Stored()+job.ArchiveBytes > limits.MaxArchiveBytes {
 		return domain.ImportJob{}, app.ErrStorageQuota
 	}
-	return j.create(job), nil
+	return j.create(job)
 }
 
 // create stores a new job; the caller holds the lock.
-func (j *Jobs) create(job domain.ImportJob) domain.ImportJob {
+func (j *Jobs) create(job domain.ImportJob) (domain.ImportJob, error) {
+	if j.gone[job.UserID] {
+		return domain.ImportJob{}, errors.New("the user of the job is deleted")
+	}
 	job.ID = newID()
 	job.Parts = len(job.ZipPaths)
 	if job.Status == "" {
@@ -65,7 +75,7 @@ func (j *Jobs) create(job domain.ImportJob) domain.ImportJob {
 		job.UpdatedAt = now
 	}
 	j.m[job.ID] = job
-	return job
+	return job, nil
 }
 
 func (j *Jobs) Get(_ context.Context, userID, id string) (domain.ImportJob, bool, error) {
@@ -116,9 +126,68 @@ func (j *Jobs) StagedRefs(context.Context) ([]string, error) {
 	return refs, nil
 }
 
+// relabel is the jobs' half of Accounts.Rename: all of the user's jobs of the
+// source under one label get the other, or none when one of them is active.
+func (j *Jobs) relabel(userID, source, from, to string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	mine := func(job domain.ImportJob) bool {
+		return job.UserID == userID && job.Source == source && jobLabel(job) == from
+	}
+	for _, job := range j.m {
+		if mine(job) && job.Active() {
+			return app.ErrJobBusy
+		}
+	}
+	for id, job := range j.m {
+		if mine(job) {
+			job.Label = to
+			j.m[id] = job
+		}
+	}
+	return nil
+}
+
+// jobLabel is the label a job's connection has: none means "default", as in
+// Accounts.Ensure.
+func jobLabel(job domain.ImportJob) string {
+	if job.Label == "" {
+		return "default"
+	}
+	return job.Label
+}
+
 func (j *Jobs) deleteUser(userID string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.removeUser(userID)
+}
+
+// deleteIdleUser is deleteUser if none of the user's jobs is active and their
+// last claim is the one given; it reports whether that was so.
+func (j *Jobs) deleteIdleUser(userID string, lastClaim int64) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.gone[userID] {
+		return true // by another deletion
+	}
+	if j.usage(userID).Active > 0 || j.served[userID] != lastClaim {
+		return false
+	}
+	j.removeUser(userID)
+	return true
+}
+
+// LastClaim reads the number Claim gave the user.
+func (j *Jobs) LastClaim(_ context.Context, userID string) (int64, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.served[userID], nil
+}
+
+// removeUser removes the user's jobs for good; the caller holds the lock.
+func (j *Jobs) removeUser(userID string) {
+	j.gone[userID] = true
 	for id, job := range j.m {
 		if job.UserID == userID {
 			delete(j.m, id)
@@ -186,10 +255,10 @@ func (j *Jobs) Stats(context.Context) (app.JobStats, error) {
 
 // RecordBlobs sets the job's ledger entries if the job is the user's, and
 // reports the keys the replaced entries had that nothing refers to any more.
-func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
+func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	orphaned := []string{}
+	orphaned := []app.JobBlob{}
 	if job, ok := j.m[jobID]; !ok || job.UserID != userID || len(blobs) == 0 {
 		return orphaned, nil
 	}
@@ -198,23 +267,39 @@ func (j *Jobs) RecordBlobs(_ context.Context, userID, jobID string, blobs []app.
 		ledger = map[string]ledgerEntry{}
 		j.blobs[jobID] = ledger
 	}
-	replaced := map[string]bool{}
+	replaced := map[string]int64{} // key → size
 	for _, b := range blobs {
 		if old, ok := ledger[b.Path]; ok && old.key != b.Key {
-			replaced[old.key] = true
+			replaced[old.key] = old.bytes
 		}
 		ledger[b.Path] = ledgerEntry{key: b.Key, bytes: b.Bytes}
 	}
 	if len(replaced) > 0 {
-		inUse := j.userBlobs(userID)
-		for k := range replaced {
-			if _, used := inUse[k]; !used {
-				orphaned = append(orphaned, k)
+		inUse := j.referenced(userID, "")
+		for k, size := range replaced {
+			if !inUse[k] {
+				orphaned = append(orphaned, app.JobBlob{Key: k, Bytes: size})
 			}
 		}
-		sort.Strings(orphaned)
+		sort.Slice(orphaned, func(a, b int) bool { return orphaned[a].Key < orphaned[b].Key })
+	}
+	for _, b := range orphaned {
+		ledger[app.UndeletedPath(b.Key)] = ledgerEntry{key: b.Key, bytes: b.Bytes}
 	}
 	return orphaned, nil
+}
+
+// ForgetBlobs removes the entries of blobs that are deleted.
+func (j *Jobs) ForgetBlobs(_ context.Context, userID, jobID string, keys []string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
+		return nil
+	}
+	for _, k := range keys {
+		delete(j.blobs[jobID], app.UndeletedPath(k))
+	}
+	return nil
 }
 
 // ReleaseLegacyMedia returns none: this store never held media stored by path.
@@ -222,41 +307,47 @@ func (j *Jobs) ReleaseLegacyMedia(context.Context, string, string) ([]string, er
 	return []string{}, nil
 }
 
-// ExclusiveBlobs lists the job's keys no other job of the user recorded.
-func (j *Jobs) ExclusiveBlobs(_ context.Context, userID, jobID string) ([]string, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	keys := []string{}
-	if job, ok := j.m[jobID]; !ok || job.UserID != userID {
-		return keys, nil
-	}
-	others := map[string]bool{}
+// referenced are the keys the jobs of the user have, but for the job except
+// ("" for none); j.mu must be held. A blob that is being deleted is not referred
+// to.
+func (j *Jobs) referenced(userID, except string) map[string]bool {
+	keys := map[string]bool{}
 	for id, ledger := range j.blobs {
-		if id == jobID || j.m[id].UserID != userID {
+		if id == except || j.m[id].UserID != userID {
 			continue
 		}
-		for _, e := range ledger {
-			others[e.key] = true
+		for path, e := range ledger {
+			if !strings.HasPrefix(path, app.UndeletedPrefix) {
+				keys[e.key] = true
+			}
 		}
 	}
-	seen := map[string]bool{}
-	for _, e := range j.blobs[jobID] {
-		if !others[e.key] && !seen[e.key] {
-			seen[e.key] = true
-			keys = append(keys, e.key)
-		}
-	}
-	sort.Strings(keys)
-	return keys, nil
+	return keys
 }
 
-// MediaKey looks the path up in the job's ledger, then in the user's most
-// recent job that recorded it.
-func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, bool, error) {
+// takeMedia moves the job's entries of blobs no other job refers to under their
+// UndeletedPath and returns their keys, sorted; j.mu must be held.
+func (j *Jobs) takeMedia(userID, jobID string) []string {
+	ledger, others, taken := j.blobs[jobID], j.referenced(userID, jobID), map[string]int64{}
+	for path, e := range ledger {
+		if !others[e.key] {
+			taken[e.key] = max(taken[e.key], e.bytes)
+			delete(ledger, path)
+		}
+	}
+	for key, size := range taken {
+		ledger[app.UndeletedPath(key)] = ledgerEntry{key: key, bytes: size}
+	}
+	return slices.Sorted(maps.Keys(taken))
+}
+
+// MediaKey looks the paths up in the job's ledger, then in the user's most
+// recent job that recorded one.
+func (j *Jobs) MediaKey(_ context.Context, userID, jobID string, paths ...string) (string, bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if job, ok := j.m[jobID]; ok && job.UserID == userID {
-		if e, ok := j.blobs[jobID][path]; ok {
+		if e, ok := firstEntry(j.blobs[jobID], paths); ok {
 			return e.key, true, nil
 		}
 	}
@@ -264,7 +355,7 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 	key, found := "", false
 	for id, ledger := range j.blobs {
 		job := j.m[id]
-		e, ok := ledger[path]
+		e, ok := firstEntry(ledger, paths)
 		if !ok || job.UserID != userID {
 			continue
 		}
@@ -273,6 +364,15 @@ func (j *Jobs) MediaKey(_ context.Context, userID, jobID, path string) (string, 
 		}
 	}
 	return key, found, nil
+}
+
+func firstEntry(ledger map[string]ledgerEntry, paths []string) (ledgerEntry, bool) {
+	for _, p := range paths {
+		if e, ok := ledger[p]; ok {
+			return e, true
+		}
+	}
+	return ledgerEntry{}, false
 }
 
 func (j *Jobs) Claim(_ context.Context) (domain.ImportJob, bool, error) {
@@ -365,19 +465,23 @@ func (j *Jobs) Requeue(_ context.Context, userID, id string) (domain.ImportJob, 
 	return job, true, nil
 }
 
-func (j *Jobs) Delete(_ context.Context, userID, id string) (app.JobDeletion, error) {
+// Delete removes the job unless it is running, changed or has media of its own.
+func (j *Jobs) Delete(_ context.Context, userID, id string, seen time.Time) (app.JobDeletion, []string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	job, ok := j.m[id]
 	if !ok || job.UserID != userID {
-		return app.JobNotFound, nil
+		return app.JobNotFound, nil, nil
 	}
-	if !job.CanDelete() {
-		return app.JobBusy, nil
+	if !job.CanDelete() || !job.UpdatedAt.Equal(seen) {
+		return app.JobBusy, nil, nil
+	}
+	if left := j.takeMedia(userID, id); len(left) > 0 {
+		return app.JobHasMedia, left, nil
 	}
 	delete(j.m, id)
 	delete(j.blobs, id)
-	return app.JobDeleted, nil
+	return app.JobDeleted, nil, nil
 }
 
 // RequestCancel fails a queued job as cancelled and flags a running one.

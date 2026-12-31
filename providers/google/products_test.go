@@ -9,6 +9,7 @@ import (
 
 // enPerType is the exact per-type count of the en fixture (the whole Takeout).
 var enPerType = map[string]int{
+	"google.mail.message": 3,
 	// YouTube (unchanged)
 	"google.youtube.watch":         5, // video + the same video re-watched + ad + YouTube Music + removed video
 	"google.youtube.search":        2,
@@ -39,16 +40,27 @@ var enPerType = map[string]int{
 	// Maps
 	"google.maps.saved":  5, // Saved Places ×2, Labeled places, Want to go ×2
 	"google.maps.review": 1,
+	// Play Store
+	"google.play.purchase":     2,
+	"google.play.order":        1,
+	"google.play.install":      2,
+	"google.play.library":      1,
+	"google.play.subscription": 1,
+	"google.play.review":       1,
 	// Keep, Chat, Photos
 	"google.keep.note":        2,
 	"google.chat.message":     2,
 	"google.hangouts.message": 1,
 	"google.photos.photo":     1,
+	// Calendar, Contacts
+	"google.calendar.event":   4,
+	"google.contacts.contact": 3, // the one in two files once
 	// archive_browser.html, playlists.csv, Keep/Idea.html, group_info.json,
 	// route.gpx (no blob store in the test), Photos metadata.json, the Hangouts
 	// call event, the rawSignals activityRecord, Timeline.json's
-	// userLocationProfile.frequentPlaces (skipped array).
-	"google.unknown": 9,
+	// userLocationProfile.frequentPlaces (skipped array), the calendar's VTODO,
+	// the empty contact, the device and the settings of the Play Store.
+	"google.unknown": 13,
 }
 
 func TestImportTakeoutProducts(t *testing.T) {

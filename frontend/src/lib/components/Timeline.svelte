@@ -1,4 +1,6 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { calendarCaps, formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher, onMount, afterUpdate, tick } from 'svelte';
   import EventCard from './EventCard.svelte';
   import Cluster from './Cluster.svelte';
@@ -16,8 +18,6 @@
   const dispatch = createEventDispatcher();
 
   const DAY = 86400000;
-  const DOW = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
   const pad = (n) => String(n).padStart(2, '0');
 
   // A cluster is identified by its newest member, which stays the same while
@@ -71,9 +71,9 @@
         map.set(key, {
           key,
           start: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
-          dow: DOW[d.getDay()],
+          dow: calendarCaps(d, { weekday: 'short' }),
           dayNum: pad(d.getDate()),
-          monYear: `${MON[d.getMonth()]} ${d.getFullYear()}`,
+          monYear: calendarCaps(d, { month: 'short', year: 'numeric' }),
           items: [],
           srcs: [],
           gapDays: 0
@@ -94,13 +94,17 @@
   // Elapsed time → vertical distance (log scale, capped).
   const gapH = (days) => Math.min(150, Math.round(26 + 26 * Math.log2(Math.max(days, 2))));
 
+  const nDays = (n) => m.count_days({ count: n, shown: formatNumber(n) });
+  const nWeeks = (n) => m.count_weeks({ count: n, shown: formatNumber(n) });
+  const nMonths = (n) => m.count_months({ count: n, shown: formatNumber(n) });
+  const nYears = (n) => m.count_years({ count: n, shown: formatNumber(n) });
   function fmtGap(days) {
-    if (days < 14) return `${days} days`;
-    if (days < 70) return `${Math.round(days / 7)} weeks`;
-    if (days < 420) return `${Math.round(days / 30.44)} months`;
+    if (days < 14) return nDays(days);
+    if (days < 70) return nWeeks(Math.round(days / 7));
+    if (days < 420) return nMonths(Math.round(days / 30.44));
     const y = Math.floor(days / 365);
-    const m = Math.round((days - y * 365) / 30.44);
-    return `${y} ${y > 1 ? 'years' : 'year'}${m ? ` ${m} months` : ''}`;
+    const mon = Math.round((days - y * 365) / 30.44);
+    return mon ? m.timeline_gap({ years: nYears(y), months: nMonths(mon) }) : nYears(y);
   }
 
   // ---- flat order for keyboard navigation: cards and cluster headers, plus
@@ -137,12 +141,16 @@
     if (e.key === 'j' || e.key === 'k') {
       e.preventDefault();
       sel = e.key === 'j' ? Math.min(sel + 1, flat.length - 1) : Math.max(sel - 1, 0);
-      const el = document.querySelector(`[data-eid="${flat[sel]?.id}"]`);
+      const el = document.querySelector(`[data-eid="${CSS.escape(flat[sel]?.id || '')}"]`);
       el?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+      // The keyboard focus goes where the selection goes: Enter then acts on
+      // what is highlighted, and Tab continues from there.
+      el?.querySelector('.open, .hd')?.focus({ preventScroll: true });
     } else if (
-      (e.key === 'Enter' || e.key === 'o') &&
       sel >= 0 &&
-      document.activeElement?.tagName !== 'BUTTON'
+      // Enter on a control is that control's own (a card's title opens it, a link goes).
+      (e.key === 'o' ||
+        (e.key === 'Enter' && !document.activeElement?.closest('a, button, summary, [tabindex]')))
     ) {
       const it = flat[sel];
       if (!it) return;
@@ -184,9 +192,9 @@
     onScroll();
   }
 
-  function jump(m) {
+  function jump(month) {
     menuOpen = false;
-    sectionEls[m.idx]?.scrollIntoView({
+    sectionEls[month.idx]?.scrollIntoView({
       block: 'start',
       behavior: reduceMotion() ? 'auto' : 'smooth'
     });
@@ -335,10 +343,14 @@
         </button>
         {#if menuOpen}
           <div class="menu" role="menu">
-            {#each months as m (m.label)}
-              <button role="menuitem" class:on={m.label === currentMonth} on:click={() => jump(m)}
-                >{m.label}</button
+            {#each months as month (month.label)}
+              <button
+                role="menuitem"
+                class:on={month.label === currentMonth}
+                on:click={() => jump(month)}
               >
+                {month.label}
+              </button>
             {/each}
           </div>
         {/if}
@@ -388,12 +400,12 @@
   {#if undated.length}
     <div class="gap" style="height:56px">
       <div class="punch"></div>
-      <span class="glabel">undated</span>
+      <span class="glabel">{m.event_undated()}</span>
     </div>
     <section class="day">
       <div class="rail">
         <div class="dow">—</div>
-        <div class="dmy">NO DATE</div>
+        <div class="dmy">{m.timeline_no_date()}</div>
       </div>
       <div class="spine"></div>
       <div class="cards">
@@ -419,18 +431,18 @@
 
   <div class="sentinel" bind:this={sentinel}>
     {#if loading}
-      <span class="muted mono">loading…</span>
+      <span class="muted mono">{m.timeline_loading()}</span>
     {:else if cursor}
-      <button on:click={loadMore}>Load more</button>
+      <button on:click={loadMore}>{m.timeline_more()}</button>
     {:else if groups.length || undated.length}
-      <span class="muted mono">· beginning of archive ·</span>
+      <span class="muted mono">{m.timeline_end()}</span>
     {/if}
   </div>
 
   {#if flat.length}
     <div class="keys muted mono">
-      {#if nClustered}{nClustered.toLocaleString()} repetitive events grouped ·
-      {/if}drag dates to filter · j / k navigate · enter opens / toggles a group
+      {#if nClustered}{m.timeline_grouped({ count: nClustered, shown: formatNumber(nClustered) })} ·
+      {/if}{m.timeline_keys()}
     </div>
   {/if}
 </div>

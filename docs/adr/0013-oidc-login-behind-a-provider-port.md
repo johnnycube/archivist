@@ -1,6 +1,6 @@
 # OpenID Connect login behind a provider port, identities linked to users
 
-- Status: accepted; the email-linking rule is amended by [0014](0014-oidc-email-linking-needs-a-verified-account.md)
+- Status: accepted; the email-linking rule is amended by [0014](0014-oidc-email-linking-needs-a-verified-account.md), listing, unlinking and confirmation by [0019](0019-sensitive-account-changes-are-confirmed.md)
 - Date: 2026-10-21
 
 ## Context
@@ -36,5 +36,5 @@ their owner sets one. The existing session creation is reused unchanged.
   that shares the address.
 - `ALLOW_SIGNUP=0` governs the password signup only; a provider's
   `AUTO_SIGNUP=0` restricts it to existing accounts.
-- A user may hold several identities; there is no UI yet to list or unlink
-  them, and no login through a provider without an email claim.
+- A user may hold several identities (listed and removed on the account
+  page since ADR 0019); there is no login through a provider without an email claim.

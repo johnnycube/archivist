@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -160,6 +162,19 @@ func (j *Jobs) Usage(ctx context.Context, userID string) (app.JobUsage, error) {
 	return u, err
 }
 
+// LastClaim reads the number Claim gave the user.
+func (j *Jobs) LastClaim(ctx context.Context, userID string) (int64, error) {
+	if !isUUID(userID) {
+		return 0, nil
+	}
+	var n int64
+	err := j.db.QueryRowContext(ctx, `SELECT coalesce(last_import_claim, 0) FROM users WHERE id=$1`, userID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
 // Stats counts queued and running jobs (the queue index covers queued ones).
 func (j *Jobs) Stats(ctx context.Context) (app.JobStats, error) {
 	var st app.JobStats
@@ -171,58 +186,154 @@ FROM import_jobs WHERE status IN ('queued','running')`).Scan(&st.Queued, &st.Run
 
 // RecordBlobs upserts the entries in one statement (one jsonb parameter),
 // only if the job is the user's, inside a transaction that first reads the
-// keys the entries replace and afterwards reports those now unreferenced.
-func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]string, error) {
-	orphaned := []string{}
+// keys the entries replace and afterwards reports those now unreferenced,
+// which it records as undeleted. Of
+// entries with the same path (an archive may name two members alike) the last
+// one counts, and the keys of the others are replaced like recorded ones.
+func (j *Jobs) RecordBlobs(ctx context.Context, userID, jobID string, blobs []app.JobBlob) ([]app.JobBlob, error) {
+	orphaned := []app.JobBlob{}
 	if len(blobs) == 0 || !isUUID(userID) || !isUUID(jobID) {
 		return orphaned, nil
 	}
-	type entry struct {
-		Path  string `json:"path"`
-		Key   string `json:"key"`
-		Bytes int64  `json:"bytes"`
-	}
-	rows := make([]entry, len(blobs))
-	for i, b := range blobs {
-		rows[i] = entry{Path: clean(b.Path), Key: clean(b.Key), Bytes: b.Bytes}
+	rows := make([]ledgerRow, 0, len(blobs))
+	at := make(map[string]int, len(blobs)) // path → its row
+	replaced := map[string]int64{}         // key → size, of the entries that are
+	for _, b := range blobs {
+		// Compared as the database will: JSON replaces what is no UTF-8.
+		e := ledgerRow{Path: string([]rune(clean(b.Path))), Key: clean(b.Key), Bytes: b.Bytes}
+		if i, dup := at[e.Path]; dup {
+			replaced[rows[i].Key] = rows[i].Bytes
+			rows[i] = e
+			continue
+		}
+		at[e.Path] = len(rows)
+		rows = append(rows, e)
 	}
 	payload, err := json.Marshal(rows)
 	if err != nil {
 		return nil, err
 	}
-	tx, err := j.db.BeginTx(ctx, nil)
+	tx, err := j.beginLedger(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op after Commit
-	// The keys this upsert replaces (an entry of the same path, another key).
-	replaced, err := queryStrings(ctx, tx, `
-SELECT DISTINCT b.key FROM import_job_blobs b, jsonb_to_recordset($3::jsonb) AS x(path text, key text)
-WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, jobID, payload)
-	if err != nil {
+	// The entries this upsert replaces: of the same path, with another key.
+	if err := replacedKeys(ctx, tx, userID, jobID, payload, replaced); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO import_job_blobs (job_id, user_id, path, key, bytes)
-SELECT j.id, j.user_id, x.path, x.key, x.bytes
-FROM import_jobs j, (SELECT DISTINCT ON (path) * FROM jsonb_to_recordset($3::jsonb) AS r(path text, key text, bytes bigint)) AS x
-WHERE j.id=$2 AND j.user_id=$1
-ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload); err != nil {
+	if n, err := upsertLedger(ctx, tx, userID, jobID, payload); err != nil {
+		return nil, err
+	} else if n == 0 { // not the user's job: nothing recorded, nothing replaced
+		return orphaned, tx.Commit()
+	}
+	if orphaned, err = unreferenced(ctx, tx, userID, replaced); err != nil {
 		return nil, err
 	}
-	if len(replaced) > 0 {
-		if orphaned, err = queryStrings(ctx, tx, `
-SELECT k FROM unnest($2::text[]) AS k
-WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs b WHERE b.user_id=$1 AND b.key=k)`, userID, pq.Array(replaced)); err != nil {
-			return nil, err
-		}
+	if len(orphaned) == 0 {
+		return orphaned, tx.Commit()
+	}
+	rows = rows[:0]
+	for _, b := range orphaned {
+		rows = append(rows, ledgerRow{Path: app.UndeletedPath(b.Key), Key: b.Key, Bytes: b.Bytes})
+	}
+	if payload, err = json.Marshal(rows); err != nil {
+		return nil, err
+	}
+	if _, err := upsertLedger(ctx, tx, userID, jobID, payload); err != nil {
+		return nil, err
 	}
 	return orphaned, tx.Commit()
 }
 
-// MediaKey looks the path up in the job's ledger, then in the user's most
-// recent job that recorded it.
-func (j *Jobs) MediaKey(ctx context.Context, userID, jobID, path string) (string, bool, error) {
+// ledgerRow is an entry of the ledger as upsertLedger's payload has it.
+type ledgerRow struct {
+	Path  string `json:"path"`
+	Key   string `json:"key"`
+	Bytes int64  `json:"bytes"`
+}
+
+// upsertLedger writes the entries (a JSON array of ledgerRow, each path once)
+// if the job is the user's, and returns how many.
+func upsertLedger(ctx context.Context, tx *sql.Tx, userID, jobID string, payload []byte) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO import_job_blobs (job_id, user_id, path, key, bytes)
+SELECT j.id, j.user_id, x.path, x.key, x.bytes
+FROM import_jobs j, jsonb_to_recordset($3::jsonb) AS x(path text, key text, bytes bigint)
+WHERE j.id=$2 AND j.user_id=$1
+ON CONFLICT (job_id, path) DO UPDATE SET (key, bytes) = (EXCLUDED.key, EXCLUDED.bytes)`, userID, jobID, payload)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ForgetBlobs removes the entries of blobs that are deleted. Not in the middle
+// of a Delete, which would write back what it had read of them.
+func (j *Jobs) ForgetBlobs(ctx context.Context, userID, jobID string, keys []string) error {
+	if len(keys) == 0 || !isUUID(userID) || !isUUID(jobID) {
+		return nil
+	}
+	paths := make([]string, len(keys))
+	for i, k := range keys {
+		paths[i] = app.UndeletedPath(k)
+	}
+	tx, err := j.beginLedger(ctx, userID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND path = ANY($3::text[])`, userID, jobID, pq.Array(paths)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// unreferenced are those of the keys (with their sizes) no ledger entry of the
+// user refers to, sorted; never nil.
+func unreferenced(ctx context.Context, tx *sql.Tx, userID string, keys map[string]int64) ([]app.JobBlob, error) {
+	out := []app.JobBlob{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	unused, err := queryStrings(ctx, tx, `
+SELECT k FROM unnest($2::text[]) AS k
+WHERE NOT EXISTS (SELECT 1 FROM import_job_blobs o WHERE o.user_id=$1 AND o.key=k AND `+referring+`)
+ORDER BY k COLLATE "C"`, userID, pq.Array(slices.Collect(maps.Keys(keys))))
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range unused {
+		out = append(out, app.JobBlob{Key: k, Bytes: keys[k]})
+	}
+	return out, nil
+}
+
+// replacedKeys adds the key and size of every recorded entry the payload has
+// another key for.
+func replacedKeys(ctx context.Context, tx *sql.Tx, userID, jobID string, payload []byte, into map[string]int64) error {
+	rows, err := tx.QueryContext(ctx, `
+SELECT b.key, b.bytes FROM import_job_blobs b, jsonb_to_recordset($3::jsonb) AS x(path text, key text)
+WHERE b.user_id=$1 AND b.job_id=$2 AND b.path=x.path AND b.key<>x.key`, userID, jobID, payload)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	for rows.Next() {
+		var key string
+		var size int64
+		if err := rows.Scan(&key, &size); err != nil {
+			return err
+		}
+		into[key] = size
+	}
+	return rows.Err()
+}
+
+// MediaKey looks the paths up in the job's ledger, then in the user's most
+// recent job that recorded one.
+func (j *Jobs) MediaKey(ctx context.Context, userID, jobID string, paths ...string) (string, bool, error) {
 	if !isUUID(userID) {
 		return "", false, nil
 	}
@@ -232,9 +343,9 @@ func (j *Jobs) MediaKey(ctx context.Context, userID, jobID, path string) (string
 	var key string
 	err := j.db.QueryRowContext(ctx, `
 SELECT b.key FROM import_job_blobs b JOIN import_jobs j ON j.id = b.job_id
-WHERE b.user_id=$1 AND b.path=$3
-ORDER BY (b.job_id::text = $2) DESC, j.created_at DESC, j.id DESC
-LIMIT 1`, userID, jobID, path).Scan(&key)
+WHERE b.user_id=$1 AND b.path = ANY($3::text[])
+ORDER BY (b.job_id::text = $2) DESC, j.created_at DESC, j.id DESC, array_position($3::text[], b.path)
+LIMIT 1`, userID, jobID, pq.Array(paths)).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -307,30 +418,52 @@ ORDER BY b.path`, userID, jobID); err != nil {
 	return paths, tx.Commit()
 }
 
-// ExclusiveBlobs lists the job's keys no other job of the user recorded.
-func (j *Jobs) ExclusiveBlobs(ctx context.Context, userID, jobID string) ([]string, error) {
-	keys := []string{}
-	if !isUUID(userID) || !isUUID(jobID) {
-		return keys, nil
-	}
-	rows, err := j.db.QueryContext(ctx, `
-SELECT DISTINCT b.key FROM import_job_blobs b
-WHERE b.user_id=$1 AND b.job_id=$2
-  AND NOT EXISTS (SELECT 1 FROM import_job_blobs o WHERE o.user_id=$1 AND o.key=b.key AND o.job_id<>$2)
-ORDER BY b.key`, userID, jobID)
+// takeMedia moves the job's entries of blobs no other job of the user refers to
+// under their UndeletedPath and returns their keys, sorted: takeAtOnce of them at
+// most, since nothing else gets at the user's ledgers meanwhile. For the same
+// reason it reads the user's ledgers once, and joins nothing: with statistics
+// from before the import, a join compares every entry with every other.
+func takeMedia(ctx context.Context, tx *sql.Tx, userID, jobID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT o.key, max(o.bytes) FILTER (WHERE o.job_id=$2)
+FROM import_job_blobs o WHERE o.user_id=$1
+GROUP BY o.key
+HAVING bool_or(o.job_id=$2) AND NOT bool_or(o.job_id<>$2 AND `+referring+`)
+ORDER BY o.key COLLATE "C" LIMIT $3`, userID, jobID, takeAtOnce)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }() // read errors surface through rows.Err
+	var keys []string
+	var taken []ledgerRow
 	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
+		var r ledgerRow
+		if err := rows.Scan(&r.Key, &r.Bytes); err != nil {
 			return nil, err
 		}
-		keys = append(keys, k)
+		r.Path = app.UndeletedPath(r.Key)
+		taken, keys = append(taken, r), append(keys, r.Key)
 	}
-	return keys, rows.Err()
+	if err := rows.Err(); err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM import_job_blobs WHERE user_id=$1 AND job_id=$2 AND key = ANY($3::text[])`, userID, jobID, pq.Array(keys)); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(taken)
+	if err != nil {
+		return nil, err
+	}
+	_, err = upsertLedger(ctx, tx, userID, jobID, payload)
+	return keys, err
 }
+
+const takeAtOnce = 10_000
+
+// referring is the condition for an entry o of a ledger to refer to its blob:
+// not one that is being deleted.
+const referring = `o.path NOT LIKE '` + app.UndeletedPrefix + `%'`
 
 func (j *Jobs) StagedRefs(ctx context.Context) ([]string, error) {
 	rows, err := j.db.QueryContext(ctx,
@@ -408,15 +541,28 @@ func (j *Jobs) Requeue(ctx context.Context, userID, id string) (domain.ImportJob
 	if !isUUID(id) {
 		return domain.ImportJob{}, false, nil
 	}
+	if !isUUID(userID) {
+		return domain.ImportJob{}, false, nil
+	}
+	// The user's row is locked first: an account being deleted gets no new work
+	// (Users.DeleteIdle).
+	tx, err := beginForUser(ctx, j.db, userID)
+	if err != nil {
+		return domain.ImportJob{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
 	// The WHERE clause is domain.ImportJob.CanRequeue, evaluated atomically.
 	// attempts is deliberately kept: only a recorded outcome resets it.
-	row := j.db.QueryRowContext(ctx, `
+	row := tx.QueryRowContext(ctx, `
 UPDATE import_jobs SET status='queued', error=NULL, cancel_requested=false, updated_at=now()
 WHERE user_id=$1 AND id=$2 AND status IN ('done','error')
 RETURNING `+jobCols, userID, id)
 	job, err := scanJob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Either no such job, or it is not finished.
+		if err := tx.Rollback(); err != nil { // Get takes a connection of its own
+			return domain.ImportJob{}, false, err
+		}
 		cur, ok, err := j.Get(ctx, userID, id)
 		if err != nil || !ok {
 			return domain.ImportJob{}, false, err
@@ -426,30 +572,74 @@ RETURNING `+jobCols, userID, id)
 	if err != nil {
 		return domain.ImportJob{}, false, err
 	}
-	return job, true, nil
+	return job, true, tx.Commit()
 }
 
-// Delete removes the job unless it is running. The status guard (the SQL form
-// of domain.ImportJob.CanDelete) is part of the DELETE itself, so a worker
-// claiming the job concurrently either wins (busy) or loses (row gone before
-// its Claim sees it) — never both.
-func (j *Jobs) Delete(ctx context.Context, userID, id string) (app.JobDeletion, error) {
-	if !isUUID(id) {
-		return app.JobNotFound, nil
+// Delete removes the job unless it is running, changed or has media of its own. The
+// job's row is locked while its status and its ledger are looked at, so a worker
+// claiming the job concurrently either wins (busy) or loses (row gone before its
+// Claim sees it) — never both; beginLedger keeps the user's other jobs from
+// changing what they have meanwhile.
+func (j *Jobs) Delete(ctx context.Context, userID, id string, seen time.Time) (app.JobDeletion, []string, error) {
+	if !isUUID(userID) || !isUUID(id) {
+		return app.JobNotFound, nil, nil
 	}
-	res, err := j.db.ExecContext(ctx,
-		`DELETE FROM import_jobs WHERE user_id=$1 AND id=$2 AND status <> 'running'`, userID, id)
+	tx, err := j.beginLedger(ctx, userID)
 	if err != nil {
-		return app.JobNotFound, err
+		return app.JobNotFound, nil, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		return app.JobDeleted, nil
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	var status string
+	var updated time.Time
+	err = tx.QueryRowContext(ctx, `SELECT status, updated_at FROM import_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&status, &updated)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return app.JobNotFound, nil, nil
+	case err != nil:
+		return app.JobNotFound, nil, err
+	case !(domain.ImportJob{Status: domain.JobStatus(status)}).CanDelete(), !updated.Equal(seen):
+		return app.JobBusy, nil, nil
 	}
-	// Nothing deleted: tell "no such job" from "running".
-	if _, ok, err := j.Get(ctx, userID, id); err != nil || !ok {
-		return app.JobNotFound, err
+	left, err := takeMedia(ctx, tx, userID, id)
+	if err != nil {
+		return app.JobNotFound, nil, err
 	}
-	return app.JobBusy, nil
+	if len(left) > 0 {
+		return app.JobHasMedia, left, tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM import_jobs WHERE user_id=$1 AND id=$2`, userID, id); err != nil {
+		return app.JobNotFound, nil, err
+	}
+	return app.JobDeleted, nil, tx.Commit()
+}
+
+// beginLedger begins a transaction that is the only one to change the ledgers of
+// the user's jobs, or to delete one, until it ends: whether a blob is still
+// referred to is a question about all of them.
+func (j *Jobs) beginLedger(ctx context.Context, userID string) (*sql.Tx, error) {
+	tx, err := beginForUser(ctx, j.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('import_job_blobs:' || $1, 0))`, userID); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
+	}
+	return tx, nil
+}
+
+// beginForUser begins a transaction that locks many rows of the user, or some
+// in more than one table. It keeps the user from being deleted, and that
+// deletion, which locks the user's row and then all there is of theirs in an
+// order of its own, waits for it or is over: in between lies a deadlock.
+func beginForUser(ctx context.Context, db *sql.DB, userID string) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id=$1::uuid FOR KEY SHARE`, userID); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
+	}
+	return tx, nil
 }
 
 // RequestCancel is one statement guarded by the status: a queued job is

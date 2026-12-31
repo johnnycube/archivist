@@ -27,7 +27,7 @@ from the import form).
 | [Twitter / X](#twitter) | Settings → Your account → Download an archive of your data | ZIP (no choice) | 24 hours or more |
 | [Instagram](#instagram) | Accounts Center → Your information and permissions → Export your information | JSON (default is HTML), date range "All time" | hours to 2 days |
 | [Facebook](#facebook) | Settings & privacy → Accounts Center → Export your information | JSON (default is HTML), date range "All time" | minutes to a few days |
-| [Google Takeout (YouTube, Search, Maps, Chrome, Keep, Chat, Photos…)](#google) | takeout.google.com | ZIP (multi-part); "My Activity" and YouTube "History" as JSON (default is HTML) | minutes to a few days |
+| [Google Takeout (YouTube, Search, Maps, Chrome, Keep, Chat, Photos…)](#google) | takeout.google.com | ZIP (multi-part); "My Activity" and YouTube "History" better as JSON (default is HTML) | minutes to a few days |
 | [WhatsApp](#whatsapp) | In the phone app, per chat: Export chat | one ZIP per chat, with or without media | immediate |
 | [TikTok](#tiktok) | Settings and privacy → Account → Download your data | JSON (default is TXT), all data | 1–4 days |
 | [Telegram](#telegram) | Telegram DESKTOP → Settings → Advanced → Export Telegram data | "Machine-readable JSON"; zip the folder yourself | minutes to hours (24 h wait on a new login) |
@@ -35,6 +35,8 @@ from the import form).
 | [Spotify](#spotify) | spotify.com/account/privacy → Download your data | "Extended streaming history" (whole lifetime) and/or "Account data" (last year) | Account data ≈ 5 days · Extended history up to 30 days |
 | [LinkedIn](#linkedin) | Settings & Privacy → Data privacy → Get a copy of your data | "Download larger data archive" (ZIP of CSV) | 10 minutes (first part) · 24 hours (complete) |
 | [Discord](#discord) | User Settings → Data & Privacy → Request all of my data | data package ZIP; keep "Messages" ticked | up to 30 days (often a few days) |
+| [Mastodon](#mastodon) | Preferences → Import and export → Data export → Request your archive | ZIP (no choice) | minutes to hours |
+| [Bluesky](#bluesky) | Settings → Account → Export my data | one `.car` file (no choice) | at once |
 
 ## Uploading to Archivist (all services)
 
@@ -188,7 +190,7 @@ Meta e-mails you and shows the export under "Current activity / Available downlo
 - Source: Instagram (`instagram`).
 - Select ALL parts of a split export in one upload — messages and media are spread across them.
 
-**What you get:** `instagram.post`, `instagram.thread_post`, `instagram.comment`, `instagram.story`, `instagram.message`, `instagram.like`, `instagram.save`, `instagram.follow`, `instagram.follower`, `instagram.follow_request`, `instagram.unfollow`, `instagram.search`, `instagram.login` — everything else as `instagram.unknown`.
+**What you get:** `instagram.post`, `instagram.thread_post`, `instagram.comment`, `instagram.story`, `instagram.message`, `instagram.like`, `instagram.save`, `instagram.collection`, `instagram.follow`, `instagram.follower`, `instagram.follow_request`, `instagram.unfollow`, `instagram.search`, `instagram.login` — everything else as `instagram.unknown`.
 
 <a id="facebook"></a>
 
@@ -230,7 +232,7 @@ Source id: `google` · Request page: <https://takeout.google.com> · [Official h
 ### Where to request it
 
 1. Open `https://takeout.google.com` and check that the right Google account is active (top right).
-2. Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Google Chat", "Hangouts", "Google Photos". Anything else is kept as `google.unknown`.
+2. Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Mail", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos", "Google Play Store" (purchases, orders, installs, subscriptions, reviews). Anything else is kept as `google.unknown`.
 3. On "My Activity" click "Multiple formats" and change "Activity records" from HTML to JSON. On "YouTube and YouTube Music" click "Multiple formats" and change "History" from HTML to JSON. Confirm with OK.
 4. Optional: under "YouTube…" → "All YouTube data included" untick "videos"; under "Google Photos" pick only the albums you want — media makes the export take days and tens of GB.
 5. Click "Next step". Destination: "Send download link via email"; Frequency: "Export once"; File type: .zip (not .tgz); File size: any — 2 GB parts are fine.
@@ -239,7 +241,7 @@ Source id: `google` · Request page: <https://takeout.google.com> · [Official h
 
 ### Choose these options
 
-- My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. With the HTML default these arrive as `MyActivity.html` / `watch-history.html` and import as one `google.unknown` event each — you would have to request the export again.
+- My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. The HTML default (`MyActivity.html`, `watch-history.html`) is read too, but its times have no fraction of a second, an abbreviated time zone and the language of the account. Do not import both: each entry would appear twice.
 - File type: .zip. Archivist does not read .tgz.
 - Account language: folder and file names are localized. English and German are recognized (some French/Spanish/Italian); if a product does not show up, switch the Google account language to English and export again.
 - "Location History (Timeline)" → Records.json holds every raw location fix — often millions of events. Leave it out if you only want places and trips.
@@ -253,7 +255,7 @@ Google e-mails a link to the "Manage exports" page — minutes for history only,
 - Source: Google Takeout (`google`).
 - Select ALL `takeout-…-NNN.zip` parts in one upload; they are imported as one archive.
 
-**What you get:** `google.youtube.watch`, `google.youtube.search`, `google.youtube.comment`, `google.youtube.subscribe`, `google.youtube.playlist_item`, `google.youtube.like`, `google.search`, `google.visit`, `google.chrome.search`, `google.chrome.visit`, `google.maps.activity`, `google.play.activity`, `google.assistant.query`, `google.gemini.prompt`, `google.discover.view`, `google.ads.view`, `google.shopping.activity`, `google.books.activity`, `google.activity`, `google.chrome.bookmark`, `google.location.visit`, `google.location.trip`, `google.location.point`, `google.maps.saved`, `google.maps.review`, `google.keep.note`, `google.chat.message`, `google.hangouts.message`, `google.photos.photo` — everything else as `google.unknown`.
+**What you get:** `google.youtube.watch`, `google.youtube.search`, `google.youtube.comment`, `google.youtube.subscribe`, `google.youtube.playlist_item`, `google.youtube.like`, `google.search`, `google.visit`, `google.chrome.search`, `google.chrome.visit`, `google.calendar.event`, `google.contacts.contact`, `google.mail.message`, `google.maps.activity`, `google.play.activity`, `google.assistant.query`, `google.gemini.prompt`, `google.discover.view`, `google.ads.view`, `google.shopping.activity`, `google.books.activity`, `google.activity`, `google.chrome.bookmark`, `google.location.visit`, `google.location.trip`, `google.location.point`, `google.maps.saved`, `google.maps.review`, `google.play.purchase`, `google.play.order`, `google.play.install`, `google.play.library`, `google.play.subscription`, `google.play.review`, `google.keep.note`, `google.chat.message`, `google.hangouts.message`, `google.photos.photo` — everything else as `google.unknown`.
 
 <a id="whatsapp"></a>
 
@@ -470,6 +472,65 @@ Discord e-mails a download link to the account's verified address — by its own
 - Source: Discord (`discord`). Upload `package.zip` unchanged.
 
 **What you get:** `discord.message`, `discord.channel`, `discord.server`, `discord.friend` — everything else as `discord.unknown`.
+
+<a id="mastodon"></a>
+
+## Mastodon
+
+Source id: `mastodon` · [Official help article](https://docs.joinmastodon.org/user/moving/#export)
+
+### Where to request it
+
+1. Log in to your Mastodon server in a browser (the apps do not offer the archive).
+2. Open Preferences → "Import and export" → "Data export" (`https://<your server>/settings/export`).
+3. Under "Request your archive" click the button.
+
+### Choose these options
+
+- No options to pick. The ZIP holds your posts with their media (`outbox.json`), likes, bookmarks and your profile.
+- An archive can be requested once every 7 days.
+- The CSV files offered on the same page (follows, lists, mutes, blocks, bookmarks) are separate downloads; Archivist does not read them.
+- Servers older than Mastodon 4.2 deliver a `.tar.gz`: unpack it and pack its files into a ZIP.
+
+### How long it takes, how it arrives
+
+The server e-mails you when the archive is ready and lists it on the same page, usually within minutes to hours.
+
+### Upload to Archivist
+
+- Source: Mastodon (`mastodon`). Upload the ZIP unchanged.
+
+**What you get:** `mastodon.post`, `mastodon.reply`, `mastodon.direct`, `mastodon.boost`, `mastodon.like`, `mastodon.bookmark`, `mastodon.profile` — everything else as `mastodon.unknown`.
+
+<a id="bluesky"></a>
+
+## Bluesky
+
+Source id: `bluesky` · Request page: <https://bsky.app/settings/account> · [Official help article](https://bsky.network/blog/repo-export/)
+
+### Where to request it
+
+1. Log in to Bluesky in a browser or open the app.
+2. Open Settings → "Account" → "Export my data".
+3. Under "Export my profile data" click "Download profile data". You get a file called `repo.car`.
+4. Pack it into a ZIP: right-click it and choose "Compress" (macOS), "Send to → Compressed folder" (Windows) or the like.
+
+### Choose these options
+
+- No options to pick. The file holds the public records of your account: posts, replies, reposts, likes, follows, blocks, lists and your profile.
+- Pictures and videos are not in it, only their descriptions. Nor are bookmarks, mutes and followers.
+- The same dialog offers your chat data (`chat.jsonl`, only the messages you sent). Archivist does not read it yet.
+- Accounts are named by their permanent id (`did:plc:…`), as the file does not know their handles.
+
+### How long it takes, how it arrives
+
+The download starts at once.
+
+### Upload to Archivist
+
+- Source: Bluesky (`bluesky`). Upload the ZIP with the `.car` file in it.
+
+**What you get:** `bluesky.post`, `bluesky.reply`, `bluesky.repost`, `bluesky.like`, `bluesky.follow`, `bluesky.block`, `bluesky.list`, `bluesky.profile` — everything else as `bluesky.unknown`.
 
 ## See also
 

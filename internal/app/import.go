@@ -202,27 +202,33 @@ func (s ImportService) ReprocessJob(ctx context.Context, userID, id string) (dom
 // refreshed), its preserved archive, its staged uploads, and the job itself.
 // The user having no such job yields ErrNotFound; a running job, ErrJobBusy.
 // deleted counts the events removed, also when a later step failed. Extracted
-// media is shared between imports of the same account data and is
-// kept.
+// media goes too, but for what another import of the user has.
 //
 // Order, and why — the job row goes LAST:
 //
 //  1. Events the import owns.
 //  2. Preserved archive parts and staged uploads.
-//  3. The job row, atomically guarded against a running job.
+//  3. Media no other import of the user has, and with none left the job row:
+//     one step of the store, repeated until nothing is left (Jobs.Delete).
 //
 // The job row is the only handle to the rest: the archive keys derive from its
-// id, the staging refs live on it, and events point at it (the store nulls
-// that pointer when the row goes, after which they could never be attributed
-// to an import again). Removing it first and then failing on the blob store
-// would leave an archive — private data — that no user action can reach. With
-// the row last, every partial failure leaves the import listed; steps 1 and 2
-// are idempotent, so deleting again finishes the job.
+// id, the staging refs and the ledger of its media live on it, and events point
+// at it (the store nulls that pointer when the row goes, after which they could
+// never be attributed to an import again). Removing it first and then failing on
+// the blob store would leave an archive — private data — that no user action can
+// reach. With the row last, every partial failure leaves the import listed; the
+// other steps are idempotent, so deleting again finishes the job.
 //
-// A queued job can still be claimed by a worker between the check below and
-// step 3. Step 3 then reports the job busy and nothing is orphaned: the worker
-// may re-create the archive or events, but the row is still there, and
-// deleting once more after the run removes them.
+// A queued job can still be claimed by a worker meanwhile, which may store the
+// archive, media and events again. Step 3 then reports the job busy, also when
+// that run has ended: the row is still there, and deleting once more removes
+// them.
+//
+// Two gaps are left. ANOTHER import can lose a file that it found in place or
+// stored afresh, if a deletion takes the file before the import has recorded
+// it, or two deletions of the same import run at once; reprocessing that import
+// stores it again. And a file can stay behind that a run of THIS import stores
+// during the deletion without getting an answer from the store.
 func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (deleted int, err error) {
 	job, err := s.GetJob(ctx, userID, id)
 	if err != nil {
@@ -233,20 +239,6 @@ func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (delete
 	}
 	if deleted, err = s.Events.DeleteByImport(ctx, userID, id); err != nil {
 		return 0, err
-	}
-	// Media this import stored that no other import of the user did. (A run of
-	// another import that started meanwhile and found such a blob already in
-	// place would lose it; reprocessing that import stores it again.)
-	if s.Blobs != nil {
-		keys, err := s.Jobs.ExclusiveBlobs(ctx, userID, id)
-		if err != nil {
-			return deleted, err
-		}
-		for _, key := range keys {
-			if err := s.Blobs.Delete(ctx, userID, key); err != nil {
-				return deleted, fmt.Errorf("delete media: %w", err)
-			}
-		}
 	}
 	for i, ref := range job.ZipPaths {
 		if s.Blobs != nil {
@@ -260,16 +252,33 @@ func (s ImportService) DeleteJob(ctx context.Context, userID, id string) (delete
 			}
 		}
 	}
-	switch outcome, err := s.Jobs.Delete(ctx, userID, id); {
-	case err != nil:
-		return deleted, err
-	case outcome == JobBusy:
-		return deleted, ErrJobBusy
-	default:
-		// JobNotFound here means a concurrent delete won; the import is gone
-		// either way.
-		return deleted, nil
+	for {
+		outcome, left, err := s.Jobs.Delete(ctx, userID, id, job.UpdatedAt)
+		switch {
+		case err != nil:
+			return deleted, err
+		case outcome == JobBusy:
+			return deleted, ErrJobBusy
+		case outcome != JobHasMedia:
+			// JobNotFound here means a concurrent delete won; the import is
+			// gone either way.
+			return deleted, nil
+		}
+		if err := s.deleteMedia(ctx, job, left); err != nil {
+			return deleted, err
+		}
 	}
+}
+
+func (s ImportService) deleteMedia(ctx context.Context, job domain.ImportJob, keys []string) error {
+	if s.Blobs != nil {
+		for _, key := range keys {
+			if err := s.Blobs.Delete(ctx, job.UserID, key); err != nil {
+				return fmt.Errorf("delete media: %w", err)
+			}
+		}
+	}
+	return s.Jobs.ForgetBlobs(ctx, job.UserID, job.ID, keys)
 }
 
 // GetJob returns one job of the user, or ErrNotFound.
@@ -403,6 +412,96 @@ const (
 // ledgerBatch is how many stored blobs the worker records per round trip.
 const ledgerBatch = 1000
 
+// mediaQuota holds the media a run stores against the user's storage limit.
+// used is what the user's imports occupy (JobUsage.Stored) as far as the run
+// knows: read from the store, plus the bytes the run has written since. That
+// is an estimate — other uploads of the user are admitted and imports
+// deleted meanwhile — so it is read again every mediaQuotaRefresh, and
+// before a file that would not fit by the estimate is refused, unless it was
+// read within mediaQuotaFloor: reading it is a query over the user's whole
+// ledger, and an archive decides how many files do not fit. Uploads still
+// arriving are not in it (admission counts those): a run can use up room one
+// of them was admitted against, which is then refused when it is enqueued.
+// And admission does not see what a run has written but not yet recorded: an
+// upload enqueued just then can leave the user over the limit by about one
+// file and mediaQuotaRefresh of writing — once; after that both refuse.
+type mediaQuota struct {
+	limit  int64 // 0 = unlimited
+	jobs   Jobs
+	userID string
+	clock  func() time.Time
+
+	known bool // used was read at least once
+	used  int64
+	read  time.Time
+}
+
+// mediaQuotaRefresh is how old the usage read from the store may get;
+// mediaQuotaFloor is how old it must be to be read again for a file that
+// does not fit.
+const (
+	mediaQuotaRefresh = 10 * time.Second
+	mediaQuotaFloor   = time.Second
+)
+
+// room is how many more bytes the user may store, asked for a file of size
+// bytes. To read the usage afresh, the run's ledger is recorded first
+// (record): the ledger is what the usage counts.
+func (q *mediaQuota) room(ctx context.Context, size int64, record func(context.Context) error) (int64, error) {
+	if q.limit <= 0 {
+		return 0, nil
+	}
+	now := clockOrNow(q.clock)
+	age := now.Sub(q.read)
+	if !q.known || age >= mediaQuotaRefresh || age >= mediaQuotaFloor && size > q.limit-q.used {
+		if err := record(ctx); err != nil {
+			return 0, err
+		}
+		usage, err := q.jobs.Usage(ctx, q.userID)
+		if err != nil {
+			return 0, serverFault{fmt.Errorf("read storage usage: %w", err)}
+		}
+		q.used, q.read, q.known = usage.Stored(), now, true
+	}
+	return max(q.limit-q.used, 0), nil
+}
+
+// add notes n bytes written to the store.
+func (q *mediaQuota) add(n int64) {
+	if n > 0 {
+		q.used += n
+	}
+}
+
+// quotaReader fails the read that takes more than left bytes through it.
+type quotaReader struct {
+	r         io.Reader
+	left      int64
+	unlimited bool
+	exceeded  bool
+}
+
+func (q *quotaReader) Read(p []byte) (int, error) {
+	n, err := q.r.Read(p)
+	if q.unlimited {
+		return n, err
+	}
+	q.left -= int64(n)
+	if q.left < 0 {
+		q.exceeded = true
+		return 0, ErrStorageQuota
+	}
+	return n, err
+}
+
+// humanBytes renders a limit for a job message: whole GiB, else MiB.
+func humanBytes(n int64) string {
+	if n >= 1<<30 && n%(1<<30) == 0 {
+		return fmt.Sprintf("%d GB", n>>30)
+	}
+	return fmt.Sprintf("%d MB", n>>20)
+}
+
 // countingReader counts the bytes read through it and remembers the first
 // read error other than EOF.
 type countingReader struct {
@@ -433,53 +532,6 @@ func (f serverFault) Unwrap() error { return f.err }
 const serverFaultMessage = "The import failed because of a problem on the server, not with your archive. " +
 	"The details are in the server log. Reprocess the import to try again."
 
-// approxEventBytes estimates the size of an event as the store will encode
-// it — for batching only, so cheap beats exact. Event.Capped bounds every
-// part of it.
-func approxEventBytes(ev domain.Event) int {
-	n := 256 + len(ev.ExternalID) + len(ev.Type) + len(ev.Actor) + len(ev.Title) + len(ev.Body) +
-		len(ev.ThreadExternalID) + len(ev.ParentExternalID)
-	for _, t := range ev.Targets {
-		n += 64 + len(t.TargetSource) + len(t.TargetExternalID) + len(t.TargetURL)
-	}
-	for _, m := range ev.Media {
-		n += 64 + len(m.BlobKey) + len(m.MIME) + len(m.URL)
-	}
-	return n + approxJSONBytes(ev.Metadata, 0)
-}
-
-// approxJSONBytes estimates the encoded size of a metadata value.
-func approxJSONBytes(v any, depth int) int {
-	if depth > 16 {
-		return 64
-	}
-	switch x := v.(type) {
-	case string:
-		return len(x) + 2
-	case []byte:
-		return len(x)*4/3 + 2
-	case map[string]any:
-		n := 2
-		for k, e := range x {
-			n += len(k) + 4 + approxJSONBytes(e, depth+1)
-		}
-		return n
-	case []any:
-		n := 2
-		for _, e := range x {
-			n += 1 + approxJSONBytes(e, depth+1)
-		}
-		return n
-	case []string:
-		n := 2
-		for _, e := range x {
-			n += len(e) + 3
-		}
-		return n
-	}
-	return 24
-}
-
 // progressInterval is the least time between two progress writes of a job.
 const progressInterval = time.Second
 
@@ -504,6 +556,12 @@ type Worker struct {
 	Budget ImportBudget
 	// Observer is told how each run ended (nil = nobody).
 	Observer ImportObserver
+	// StorageLimit is Limits.MaxArchiveBytes: what a user's imports may
+	// occupy in the blob store (0 = unlimited). Admission holds an upload
+	// against it by the archive's size; the worker holds the media a run
+	// extracts against it (mediaQuota), which admission cannot know — a ZIP
+	// of a few MiB can unpack to gigabytes.
+	StorageLimit int64
 }
 
 func (w Worker) log() *slog.Logger {
@@ -618,6 +676,8 @@ func outcome(err error) string {
 		return "timeout"
 	case errors.Is(err, ErrImportTooManyEvents):
 		return "too_many_events"
+	case errors.Is(err, ErrStorageQuota):
+		return "storage_quota"
 	case errors.As(err, new(serverFault)):
 		return "server_fault"
 	}
@@ -636,22 +696,35 @@ func (w Worker) budgetMessage(err error) string {
 	case errors.Is(err, ErrImportTooManyEvents):
 		return fmt.Sprintf("Stopped after %d events: the archive holds more than this server allows (MAX_IMPORT_EVENTS). "+
 			"Events saved so far are kept; delete the import to remove them.", w.Budget.MaxEvents)
+	case errors.Is(err, ErrStorageQuota):
+		return fmt.Sprintf("Stopped: the files in this archive would take what you store over this server's limit of %s "+
+			"(MAX_USER_ARCHIVE_GB). What was saved so far is kept; delete an import to free space.", humanBytes(w.StorageLimit))
 	case errors.As(err, new(serverFault)):
 		return serverFaultMessage
 	}
 	return err.Error()
 }
 
-// runGuarded is run with a panic turned into a job failure. Providers parse
-// untrusted uploads; a bug in one must fail that import, not take the server
-// (and every other tenant's imports) down with it.
+// runGuarded is run with a panic turned into a job failure: one import must
+// not take the server (and every other tenant's imports) down with it.
 func (w Worker) runGuarded(ctx context.Context, job domain.ImportJob, st *staged) (saved int, cov *domain.Coverage, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("import crashed while parsing the archive: %v", r)
-		}
-	}()
+	defer crashed(&err)
 	return w.run(ctx, job, st)
+}
+
+// parse is Engine.Import with a panic turned into its error: providers parse
+// untrusted uploads, and after a bug in one the run still has to record what
+// it stored.
+func (w Worker) parse(ctx context.Context, source string, in ArchiveInput) (cov *domain.Coverage, err error) {
+	defer crashed(&err)
+	return w.Engine.Import(ctx, source, in)
+}
+
+// crashed, deferred, turns a panic into err.
+func crashed(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("import crashed while parsing the archive: %v", r)
+	}
 }
 
 // staged tracks a job's opened archive parts. Restored copies are disposable;
@@ -769,53 +842,45 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 		st.preserved = true
 	}
-	// Every blob the run stores goes into the job's ledger (Jobs.RecordBlobs),
-	// which the storage quota counts and DeleteJob cleans up after; recorded
-	// in batches as the run goes, so a crash loses at most one batch.
-	var ledger []JobBlob
-	recordLedger := func(ctx context.Context) error {
-		if len(ledger) == 0 {
-			return nil
-		}
-		orphaned, err := w.Jobs.RecordBlobs(ctx, job.UserID, job.ID, ledger)
-		ledger = ledger[:0]
-		if err != nil {
-			return serverFault{err}
-		}
-		// Media this job had recorded under another key (its path, before
-		// content addressing) that nothing refers to any more.
-		for _, key := range orphaned {
-			if err := w.Blobs.Delete(ctx, job.UserID, key); err != nil {
-				return serverFault{fmt.Errorf("delete superseded media: %w", err)}
-			}
-		}
-		return nil
-	}
-	var putBlob func(path, sha256 string, r io.Reader) error
+	ledger := &mediaLedger{jobs: w.Jobs, blobs: w.Blobs, job: job}
+	quota := &mediaQuota{limit: w.StorageLimit, jobs: w.Jobs, userID: job.UserID, clock: w.Clock}
+	var putBlob func(path, sha256 string, size int64, r io.Reader) error
 	if w.Blobs != nil {
 		// Media is stored under its content (MediaKey): blobs are write-once,
 		// so under its path the first export with a file of that name would
 		// decide what every later one shows. The ledger maps the path events
 		// use to the key.
-		putBlob = func(path, sum string, r io.Reader) error {
+		putBlob = func(path, sum string, size int64, r io.Reader) error {
+			if err := ctx.Err(); err != nil {
+				return err // cancelled while the member was hashed
+			}
 			key := MediaKey(job.Source, sum)
 			cr := &countingReader{r: r}
-			if err := w.Blobs.Put(ctx, job.UserID, key, cr); err != nil {
-				if cr.err != nil {
+			// The store reads only what it writes (write-once: a blob that is
+			// there already is not read), so what passes through qr is new,
+			// and qr stops it at the room the user has left.
+			room, err := quota.room(ctx, size, ledger.record)
+			if err != nil {
+				return err
+			}
+			qr := &quotaReader{r: cr, left: room, unlimited: quota.limit <= 0}
+			if err := w.Blobs.Put(ctx, job.UserID, key, qr); err != nil {
+				switch {
+				case qr.exceeded:
+					return ErrStorageQuota
+				case cr.err != nil:
 					return err // the member could not be read: the archive's fault
 				}
+				ledger.addUnsure(key, size)
 				return serverFault{fmt.Errorf("store media: %w", err)}
 			}
+			quota.add(cr.n)
 			// A blob that already existed was not read (write-once): read the
 			// member through to learn its size for the ledger.
 			if _, err := io.Copy(io.Discard, cr); err != nil {
 				return err
 			}
-			ledger = append(ledger, JobBlob{Path: job.Source + "/" + path, Key: key, Bytes: cr.n})
-			if len(ledger) >= ledgerBatch {
-				return recordLedger(ctx)
-			}
-			return nil
+			return ledger.add(ctx, JobBlob{Path: LedgerPath(job.Source, path), Key: key, Bytes: cr.n})
 		}
 	}
 
@@ -852,14 +917,15 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		}
 	}
 
-	cov, err := w.Engine.Import(ctx, job.Source, ArchiveInput{
+	cov, err := w.parse(ctx, job.Source, ArchiveInput{
 		Parts: st.parts(),
 		Emit: func(ev domain.Event) error {
 			if w.Budget.MaxEvents > 0 && saved+len(batch) >= w.Budget.MaxEvents {
 				return ErrImportTooManyEvents
 			}
+			ev, size := ev.Detached()
 			batch = append(batch, ev)
-			batchBytes += approxEventBytes(ev)
+			batchBytes += size
 			if len(batch) >= saveBatchSize || batchBytes >= saveBatchBytes {
 				return flush()
 			}
@@ -869,16 +935,21 @@ func (w Worker) run(ctx context.Context, job domain.ImportJob, st *staged) (int,
 		Progress: progress,
 	})
 	// What was stored is recorded whatever the outcome — also when the run was
-	// cancelled — so a failed import's media is deleted with it too.
-	if lerr := recordLedger(context.WithoutCancel(ctx)); lerr != nil && err == nil {
-		err = fmt.Errorf("record stored media: %w", lerr)
+	// cancelled or the provider crashed — so a failed import's media is deleted
+	// with it too.
+	if lerr := ledger.settle(ctx); lerr != nil {
+		w.log().Error("stored media not recorded: the import must be reprocessed for it to count", "job", job.ID, "files", len(ledger.pending), "err", lerr)
+		if err == nil {
+			err = fmt.Errorf("record stored media: %w", lerr)
+		}
 	}
 	switch {
 	case err == nil:
 		err = flush()
-	case errors.Is(err, ErrImportTooManyEvents):
+	case errors.Is(err, ErrImportTooManyEvents), errors.Is(err, ErrStorageQuota):
 		// Keep exactly MaxEvents: the events before the cap are as good as
-		// any import's, and the message says how many there are.
+		// any import's, and the message says how many there are. Likewise
+		// what came before the storage limit.
 		if ferr := flush(); ferr != nil {
 			err = ferr
 		}

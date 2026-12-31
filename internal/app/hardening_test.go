@@ -42,6 +42,75 @@ func stagedGone(t *testing.T, a *app.App, ref string) bool {
 
 // ---- account deletion (privacy) ----
 
+// lateBlobs does something once the user's blobs are deleted.
+type lateBlobs struct {
+	*memBlobs
+	meanwhile func()
+}
+
+func (b *lateBlobs) DeleteUser(ctx context.Context, userID string) error {
+	err := b.memBlobs.DeleteUser(ctx, userID)
+	if b.meanwhile != nil {
+		b.meanwhile()
+	}
+	return err
+}
+
+// An import that gets in while the account is being deleted keeps the account,
+// and so what it stored can still be deleted: by deleting the account again.
+func TestAnImportDuringTheDeletionOfItsAccountLeavesNoFile(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"queued", "run", "run and deleted"} {
+		t.Run(name, func(t *testing.T) {
+			blobs := &lateBlobs{memBlobs: newMemBlobs()}
+			a := newImportApp(t, blobs)
+			u, _, err := a.Auth.SignUp(ctx, "me@x.com", "password123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := name != "queued"
+			// Both have the same picture, which the deletion of one leaves to the other.
+			upload := func() domain.ImportJob {
+				job, err := a.Import.Enqueue(ctx, app.ImportSpec{UserID: u.ID, Source: "reddit", Parts: stageZips(t, a, u.ID, buildZipOf(t, map[string]string{"shared.jpg": "PHOTO"}))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return job
+			}
+			first := upload()
+			runJob(t, a, u.ID, first.ID)
+			var late domain.ImportJob
+			blobs.meanwhile = func() {
+				if late = upload(); run {
+					runJob(t, a, u.ID, late.ID)
+				}
+				if name == "run and deleted" {
+					if _, err := a.Import.DeleteJob(ctx, u.ID, late.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			confirm := app.Confirmation{Password: "password123"}
+			if err := a.Auth.DeleteAccount(ctx, u.ID, confirm); !errors.Is(err, app.ErrJobBusy) {
+				t.Fatalf("DeleteAccount = %v; want ErrJobBusy", err)
+			}
+			blobs.meanwhile = nil
+			if !run {
+				runJob(t, a, u.ID, late.ID)
+			}
+			if len(blobs.m) == 0 {
+				t.Fatal("the late import stored nothing; the test shows nothing")
+			}
+			if err := a.Auth.DeleteAccount(ctx, u.ID, confirm); err != nil {
+				t.Fatalf("deleting the account again: %v", err)
+			}
+			if len(blobs.m) != 0 {
+				t.Errorf("%d files are left of a deleted account", len(blobs.m))
+			}
+		})
+	}
+}
+
 func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 	ctx := context.Background()
 	blobs := newMemBlobs()
@@ -63,7 +132,7 @@ func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 	// blobs for a user who no longer exists. The refusal has no side effects.
 	queued := enqueue(t, a, u.ID)
 	_, tok, _ := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", "")
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.Is(err, app.ErrJobBusy) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.Is(err, app.ErrJobBusy) {
 		t.Fatalf("delete with a queued import err = %v, want ErrJobBusy", err)
 	}
 	if _, ok, _ := a.Auth.Authenticate(ctx, tok); !ok {
@@ -73,14 +142,14 @@ func TestDeleteAccountRemovesBlobsAndStagedUploads(t *testing.T) {
 
 	// A blob-store failure must leave the account intact and deletable.
 	blobs.failDelete = errors.New("object store down")
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err == nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err == nil {
 		t.Fatal("delete succeeded although the blobs could not be removed")
 	}
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", ""); err != nil {
 		t.Fatalf("account is gone after a failed deletion (not retryable): %v", err)
 	}
 	blobs.failDelete = nil
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err != nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 
@@ -149,10 +218,10 @@ func TestDeleteImportRunningIsBusyQueuedIsCancelled(t *testing.T) {
 		t.Error("delete of a running job removed its upload")
 	}
 	// The port itself is atomic about it, whatever the caller checked before.
-	if out, err := a.Worker.Jobs.Delete(ctx, "u1", running.ID); err != nil || out != app.JobBusy {
+	if out, _, err := a.Worker.Jobs.Delete(ctx, "u1", running.ID, running.UpdatedAt); err != nil || out != app.JobBusy {
 		t.Errorf("Jobs.Delete(running) = %v, %v; want JobBusy", out, err)
 	}
-	if out, _ := a.Worker.Jobs.Delete(ctx, "u2", running.ID); out != app.JobNotFound {
+	if out, _, _ := a.Worker.Jobs.Delete(ctx, "u2", running.ID, running.UpdatedAt); out != app.JobNotFound {
 		t.Errorf("Jobs.Delete(other user) = %v, want JobNotFound", out)
 	}
 
@@ -510,15 +579,15 @@ func TestPasswordRechecksAreThrottled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < app.MaxReauthFailures; i++ {
-		if _, err := a.Auth.ChangePassword(ctx, u.ID, "wrong", "new-password-1"); !errors.Is(err, app.ErrInvalidCredentials) {
+		if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "wrong"}, "new-password-1"); !errors.Is(err, app.ErrInvalidCredentials) {
 			t.Fatalf("attempt %d = %v; want ErrInvalidCredentials", i, err)
 		}
 	}
 	var throttled *app.TooManyAttemptsError
-	if _, err := a.Auth.ChangePassword(ctx, u.ID, "password123", "new-password-1"); !errors.As(err, &throttled) || throttled.RetryAfter <= 0 {
+	if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, "new-password-1"); !errors.As(err, &throttled) || throttled.RetryAfter <= 0 {
 		t.Errorf("after %d wrong passwords, even the right one = %v; want TooManyAttemptsError", app.MaxReauthFailures, err)
 	}
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.As(err, &throttled) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.As(err, &throttled) {
 		t.Errorf("account deletion shares the throttle: %v", err)
 	}
 	// Logging in is a different budget.
@@ -540,11 +609,11 @@ func TestAccountDeletionWaitsForUploadsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); !errors.Is(err, app.ErrJobBusy) {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); !errors.Is(err, app.ErrJobBusy) {
 		t.Errorf("deleting during an upload = %v; want ErrJobBusy", err)
 	}
 	release()
-	if err := a.Auth.DeleteAccount(ctx, u.ID, "password123"); err != nil {
+	if err := a.Auth.DeleteAccount(ctx, u.ID, app.Confirmation{Password: "password123"}); err != nil {
 		t.Errorf("deleting after the upload ended = %v", err)
 	}
 }

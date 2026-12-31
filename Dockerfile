@@ -9,7 +9,7 @@
 #    Static files: the same for every target platform.
 #    Same Node major as mise.toml (what CI builds and tests the UI with);
 #    scripts/check-toolchain.sh, run by `make lint`, fails when they drift.
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN cd frontend && npm ci
@@ -20,18 +20,22 @@ RUN cd frontend && npm run build   # adapter-static → /src/internal/webui/dist
 #    their own layer (pinned by go.sum), so it is cached until go.mod/go.sum
 #    change. Same Go major.minor as mise.toml (scripts/check-toolchain.sh).
 #    -trimpath keeps build-machine paths out of the binaries (reproducible builds).
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
+# What the binary says about itself (.git is not in the build context). The date
+# is the commit's, so that the same source still gives the same binary.
 ARG VERSION=docker
+ARG COMMIT=
+ARG COMMIT_DATE=
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
-RUN go build -trimpath -mod=readonly -ldflags "-X main.version=${VERSION}" -o /out/archivist ./cmd/server
+RUN go build -trimpath -mod=readonly -ldflags "-X main.version=${VERSION} -X main.commit=${COMMIT} -X main.commitDate=${COMMIT_DATE}" -o /out/archivist ./cmd/server
 # archivist-blobs moves an existing /data/blobs filesystem store into S3:
-#   docker compose run --rm app /app/archivist-blobs migrate-to-s3 -from /data/blobs
+#   docker compose run --rm --entrypoint /app/archivist-blobs app migrate-to-s3 -from /data/blobs
 RUN go build -trimpath -mod=readonly -o /out/archivist-blobs ./cmd/archivist-blobs
 # The data directory, owned by the runtime user (the runtime stage cannot RUN).
 RUN mkdir -p /out/data
@@ -41,7 +45,7 @@ RUN mkdir -p /out/data
 #    No tzdata package is needed: the server imports time/tzdata, so the IANA
 #    zone database (~410 KiB) is embedded in the binary and ?tz=Europe/Berlin
 #    resolves here exactly as it does on a developer's machine.
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 COPY --from=build --chown=10001:10001 /out/data /data
 WORKDIR /app
 COPY --from=build /out/archivist /out/archivist-blobs /app/

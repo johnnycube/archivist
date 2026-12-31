@@ -1,0 +1,73 @@
+---
+title: Accounts and admin commands
+linkTitle: Accounts
+description: Create Archivist users, reset passwords, list and cancel imports and delete accounts with the admin command; what users can do themselves.
+weight: 50
+---
+
+Archivist is multi-user: each account has its own archive, and no account sees another one's. As the operator you create
+accounts with `archivist admin` on the server, unless people log in through [OpenID Connect](/docs/oidc/) or you open the
+sign-up.
+
+There is no administrator role in the web interface. Whoever can run commands in the container is the administrator.
+
+## Commands
+
+Run them in the app container:
+
+```sh
+docker compose exec app /app/archivist admin list-users
+```
+
+| Command | Options | What it does |
+|---|---|---|
+| `create-user` | `-email`, `-password-stdin` | Creates an account and prints a password once. |
+| `reset-password` | `-email`, `-password-stdin` | Sets a new password and ends the account's sessions. |
+| `list-users` | | Lists the accounts with their logins, waiting imports and the space they use. |
+| `list-imports` | `-email`, `-n` (20) | Lists the newest imports of an account with their ids. |
+| `cancel-import` | `-email`, `-id` | Cancels a waiting or running import. |
+| `delete-user` | `-email`, `-yes` | Deletes an account with its events, files and imports. Refused while an import waits or runs. |
+
+```console
+$ docker compose exec app /app/archivist admin list-users
+EMAIL              PASSWORD  PROVIDERS  IMPORTS ACTIVE  STORED
+mira@example.org   no        dex        0               0 B
+other@example.org  yes       -          0               209.8 KiB
+```
+
+With `-password-stdin` the command reads the password from its input instead of inventing one:
+
+```sh
+docker compose exec -T app /app/archivist admin create-user -email you@example.org -password-stdin < password.txt
+```
+
+The commands need PostgreSQL and use the configuration of the server. They print log lines along with their result and
+return 0 on success, 1 on an error and 2 for a wrong call.
+
+## Passwords
+
+A password has 8 to 1,024 bytes, is not the email address and does not consist of one repeated character. Archivist does
+not compare it with lists of leaked passwords and does not know a second factor. If you need one, use
+[OpenID Connect](/docs/oidc/) with a provider that has it.
+
+There is no "forgot password" mail, because the server sends no mail at all. The operator resets passwords.
+
+Blocking a person at your identity provider leaves their password and their open sessions in Archivist as they are. What
+to do then is under [What the provider does not control](/docs/oidc/#what-the-provider-does-not-control).
+
+## What users do themselves
+
+On the **Account** page people change their password, which signs out all their other sessions, link a login of an
+identity provider, and delete their account with everything in it. Deleting asks for the password and for the sentence
+`delete my archive`.
+
+An account that was made through a provider has no password. There the page asks for none: whoever has the open session
+can delete the archive, or set a first password and log in with it later. Log out on computers you share.
+
+A login ends 30 days after it began or after 14 days without use. Both times are
+[settings](/docs/configuration/#logins).
+
+## Open the sign-up
+
+`ALLOW_SIGNUP=1` in `.env` lets everyone who reaches the server create an account, each with a storage quota of 50 GiB.
+Addresses are not verified. This is meant for a server in a private network. Run `docker compose up -d` after the change.

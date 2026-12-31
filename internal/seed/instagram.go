@@ -126,13 +126,33 @@ func instagram(g *gen) {
 		}
 		g.add(ev)
 	}
-	for i := 0; i < 40; i++ {
+	savedOf := make([]domain.Event, 40)
+	for i := range savedOf {
 		acc := g.pick(igAccounts)
 		href := "https://www.instagram.com/p/" + short(fmt.Sprint("save", i))[:11] + "/"
 		ev := base("instagram.save", domain.CategorySave, g.since(2018))
 		ev.ExternalID, ev.Title = "save:"+href, "Saved "+acc
 		ev.Targets = []domain.Target{{Relation: domain.RelationSaved, TargetSource: src, TargetExternalID: acc, TargetURL: href}}
+		savedOf[i] = ev
 		g.add(ev)
+	}
+	for _, name := range []string{"Recipes", "Places to go", "Workshop"} {
+		created := g.sinceBefore(2019, 40)
+		ev := base("instagram.collection", domain.CategorySave, created)
+		ev.ExternalID, ev.Title = "collection:"+short(name), "Created the collection "+name
+		ev.Metadata["collection"] = name
+		g.add(ev)
+		for i := range 5 {
+			acc, at := savedOf[i].Targets[0].TargetExternalID, created.AddDate(0, 0, 9*i+1)
+			if savedOf[i].OccurredAt.After(at) {
+				at = savedOf[i].OccurredAt
+			}
+			ev := base("instagram.collection", domain.CategorySave, at)
+			ev.ExternalID, ev.Title = "collected:"+short(fmt.Sprint(name, i)), "Added a post by "+acc+" to "+name
+			ev.Metadata["collection"] = name
+			ev.Targets = savedOf[i].Targets
+			g.add(ev)
+		}
 	}
 
 	// graph

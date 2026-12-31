@@ -5,13 +5,24 @@
 import js from '@eslint/js';
 import svelte from 'eslint-plugin-svelte';
 import globals from 'globals';
+import noHardcodedText from './lint/no-hardcoded-text.js';
 
 // Violations that predate the linter are frozen in eslint-suppressions.json
 // (`npx eslint --suppress-all`): they do not fail the build, new ones do, and
 // `npx eslint --prune-suppressions` drops entries as the code is cleaned up.
 
 export default [
-  { ignores: ['.svelte-kit/', 'node_modules/', 'coverage/'] },
+  {
+    ignores: [
+      '.svelte-kit/',
+      'src/lib/paraglide/',
+      'node_modules/',
+      'coverage/',
+      'test-results/',
+      'playwright-report/',
+      '.e2e-data/'
+    ]
+  },
   js.configs.recommended,
   ...svelte.configs.recommended,
   {
@@ -25,6 +36,11 @@ export default [
       'max-lines-per-function': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
       'no-warning-comments': ['error', { terms: ['todo', 'fixme', 'xxx'] }]
     }
+  },
+  {
+    files: ['src/**/*.svelte'],
+    plugins: { archivist: { rules: { 'no-hardcoded-text': noHardcodedText } } },
+    rules: { 'archivist/no-hardcoded-text': 'error' }
   },
   // CLI scripts print their output.
   { files: ['scripts/**'], rules: { 'no-console': 'off' } }

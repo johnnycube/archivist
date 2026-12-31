@@ -2,8 +2,8 @@
 
 For maintainers: how a version gets out, and the repository settings it relies
 on. Versions follow [Semantic Versioning](https://semver.org/); while the
-major version is 0, a minor release may break things, and its release notes
-and [`upgrading.md`](./upgrading.md) say how.
+major version is 0, a minor release may break things, and the
+[upgrade page](../site/content/docs/upgrade.md) of the docs says what to do.
 
 ## Cutting a release
 
@@ -20,11 +20,13 @@ and [`upgrading.md`](./upgrading.md) say how.
    ```bash
    git cliff --unreleased --tag v0.2.0 --prepend CHANGELOG.md   # the new section, from the commits
    # frontend/package.json "version": "0.2.0", then: make web
+   # deploy/helm/archivist/Chart.yaml appVersion: "0.2.0" (make lint fails otherwise),
+   #   and its version if the chart changed since the last release
    git commit -am "chore(release): v0.2.0"
    ```
    Read the generated changelog: every `BREAKING` entry needs a line in
-   `docs/upgrading.md`, and a change to how a provider derives its
-   `ExternalID`s needs "reprocess your <source> imports" in the notes
+   `site/content/docs/upgrade.md`, and a change to how a provider derives its
+   `ExternalID`s needs "reprocess your <source> imports" there
    ([ADR 0016](./adr/0016-reprocess-replaces-and-external-id-stability.md)).
 4. **Signed tag on the merged commit**, pushed:
    ```bash
@@ -32,8 +34,8 @@ and [`upgrading.md`](./upgrading.md) say how.
    ```
    The release workflow builds `linux/amd64` + `linux/arm64`, pushes
    `:0.2.0`, `:latest` and `:sha-…`, signs the image and creates the release
-   with notes from `git-cliff`.
-5. **Check the result**: the release notes, and the signature:
+   with the list of changes from `git-cliff`.
+5. **Check the result**: the list of changes, and the signature:
    ```bash
    cosign verify ghcr.io/johnnycube/archivist:0.2.0 \
      --certificate-identity-regexp '^https://github.com/johnnycube/archivist/\.github/workflows/release\.yml@' \

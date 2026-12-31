@@ -56,7 +56,7 @@ func New(version string, queue QueueStats) *Metrics {
 		}, []string{"route"}),
 		imports: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "archivist_imports_total",
-			Help: "Import runs, by source and outcome (done, cancelled, timeout, too_many_events, archive_error, server_fault).",
+			Help: "Import runs, by source and outcome (done, cancelled, timeout, too_many_events, storage_quota, archive_error, server_fault).",
 		}, []string{"source", "outcome"}),
 		importDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "archivist_import_duration_seconds", Help: "Time one import run took, by source.",

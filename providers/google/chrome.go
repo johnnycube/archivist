@@ -89,6 +89,9 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 
 const maxBookmarkLine = 1 << 20
 
+// maxBookmarkFolders is how many levels of folders a bookmark names.
+const maxBookmarkFolders = 100
+
 var (
 	bookmarkLinkRe   = regexp.MustCompile(`(?i)<A\s+([^>]*)>(.*?)</A>`)
 	bookmarkFolderRe = regexp.MustCompile(`(?i)<H3\b[^>]*>(.*?)</H3>`)
@@ -111,15 +114,21 @@ func (bookmarksEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxBookmarkLine)
 	var folders []string
+	deeper := 0   // open levels below maxBookmarkFolders, whose names are not kept
 	pending := "" // folder named by the last <H3>, pushed when its <DL> opens
 	n := 0
 	for sc.Scan() {
 		line := sc.Text()
 		if m := bookmarkFolderRe.FindStringSubmatch(line); m != nil {
-			pending = html.UnescapeString(strings.TrimSpace(m[1]))
+			// A copy: the name is kept, not the line it is part of.
+			pending = strings.Clone(bundle.RepeatedName(html.UnescapeString(strings.TrimSpace(m[1]))))
 		}
 		if bookmarkDLOpen.MatchString(line) {
-			folders = append(folders, pending)
+			if len(folders) < maxBookmarkFolders {
+				folders = append(folders, pending)
+			} else {
+				deeper++
+			}
 			pending = ""
 		}
 		for _, m := range bookmarkLinkRe.FindAllStringSubmatch(line, -1) {
@@ -146,7 +155,9 @@ func (bookmarksEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) 
 			}
 		}
 		for range bookmarkDLClose.FindAllStringIndex(line, -1) {
-			if len(folders) > 0 {
+			if deeper > 0 {
+				deeper--
+			} else if len(folders) > 0 {
 				folders = folders[:len(folders)-1]
 			}
 		}

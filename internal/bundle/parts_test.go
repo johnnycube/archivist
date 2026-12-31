@@ -100,7 +100,7 @@ func TestAttachmentMatcherStoresNonMediaMembers(t *testing.T) {
 		stored := map[string]string{}
 		im := NewImporter(p)
 		if store {
-			im.PutBlob = func(key, _ string, r io.Reader) error {
+			im.PutBlob = func(key, _ string, _ int64, r io.Reader) error {
 				b, err := io.ReadAll(r)
 				stored[key] = string(b)
 				return err
@@ -228,5 +228,40 @@ func BenchmarkDedupeSetHexStrings(b *testing.B) {
 			}
 			return seen
 		}), "retained-MB")
+	}
+}
+
+type patherProvider struct{ attachmentProvider }
+
+func (patherProvider) IsAttachment(member string) bool { return strings.Contains(member, "files/") }
+
+func (patherProvider) AttachmentPath(member string) string {
+	return member[strings.Index(member, "files/"):]
+}
+
+// A member is stored under the path the provider's events carry — once, and
+// never under the name of another member, so that every file is recorded.
+func TestAttachmentPatherNamesStoredMembers(t *testing.T) {
+	data := zipBytes(t, map[string]string{
+		"p/files/a.pdf": "a",                       // free
+		"p/files/b.pdf": "b1", "files/b.pdf": "b2", // the name of a member
+		"p/files/c.pdf": "c1", "q/files/c.pdf": "c2", // asked for twice
+	})
+	stored := map[string]string{}
+	im := NewImporter(patherProvider{})
+	im.PutBlob = func(path, _ string, _ int64, r io.Reader) error {
+		b, err := io.ReadAll(r)
+		if _, dup := stored[path]; dup {
+			t.Errorf("%q stored twice", path)
+		}
+		stored[path] = string(b)
+		return err
+	}
+	if _, err := im.ImportParts(context.Background(), []Part{memPart(data, "a.zip")}, func(domain.Event) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"files/a.pdf": "a", "p/files/b.pdf": "b1", "files/b.pdf": "b2", "files/c.pdf": "c1", "q/files/c.pdf": "c2"}
+	if fmt.Sprint(stored) != fmt.Sprint(want) {
+		t.Errorf("stored = %v, want %v", stored, want)
 	}
 }

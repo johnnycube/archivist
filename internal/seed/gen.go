@@ -94,6 +94,16 @@ func (g *gen) chance(p float64) bool { return g.rng.Float64() < p }
 // than the median one.
 const yearlyGrowth = 1.6
 
+// sinceBefore is since, for something that goes on for some days: they end
+// before now.
+func (g *gen) sinceBefore(year, days int) time.Time {
+	at, last := g.since(year), g.now.AddDate(0, 0, -days)
+	if at.After(last) {
+		return last
+	}
+	return at
+}
+
 // since draws an instant between January 1 of year and now: a calendar year
 // is picked with weight yearlyGrowth^(years since the start), scaled by how
 // much of it lies before now, and the instant is uniform within that year —

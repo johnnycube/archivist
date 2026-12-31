@@ -1,0 +1,8 @@
+{
+  "version": "1.2.3",
+  "commit": "2220aa1f00000000000000000000000000000000",
+  "commit_date": "2024-03-09T14:30:00.123Z",
+  "modified": true,
+  "go_version": "go1.27.5",
+  "platform": "linux/amd64"
+}

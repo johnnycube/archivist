@@ -183,3 +183,22 @@ func checkDirectoryErr(r io.ReaderAt, size int64, lim Limits) error {
 	_, _, err := checkDirectory(r, size, lim)
 	return err
 }
+
+// No file has a longer path than a system could unpack.
+func TestCheckDirectoryRefusesLongNames(t *testing.T) {
+	for n, fail := range map[int]bool{maxNameBytes: false, maxNameBytes + 1: true} {
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		if _, err := zw.Create(strings.Repeat("n", n)); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := checkDirectory(bytes.NewReader(b.Bytes()), int64(b.Len()), DefaultLimits())
+		var limit *LimitError
+		if errors.As(err, &limit) != fail || fail && limit.Limit != "MaxNameBytes" {
+			t.Errorf("a path of %d bytes: %v", n, err)
+		}
+	}
+}

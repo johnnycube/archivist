@@ -217,7 +217,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		ev.Title = "Facebook post"
 		disc := ev.Body
 		for _, m := range attachedMedia(e) {
-			ev.Media = append(ev.Media, domain.Media{BlobKey: m.URI})
+			ev.AddMedia(domain.Media{BlobKey: m.URI})
 		}
 		if dataPost(e.Data) == "" && len(ev.Media) > 0 {
 			// Photo-only posts have no text of their own, only a generic title
@@ -320,7 +320,7 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		ev.Type, ev.Category = "facebook.profile_update", domain.CategoryProfile
 		ev.Title = meta.FirstNonEmpty(title, "Updated profile")
 		for _, m := range attachedMedia(e) {
-			ev.Media = append(ev.Media, domain.Media{BlobKey: m.URI})
+			ev.AddMedia(domain.Media{BlobKey: m.URI})
 		}
 		ev.ExternalID = meta.ID("profile_update", e.Timestamp, title)
 		return meta.One(ev), nil

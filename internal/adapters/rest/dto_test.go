@@ -85,6 +85,9 @@ func TestWireFormat(t *testing.T) {
 		"jobs_none":           toJobDTOs(nil),
 		"event":               toEventDTO(event),
 		"event_zero":          toEventDTO(domain.StoredEvent{}),
+		"event_annotated":     toEventDTO(domain.StoredEvent{ID: "55555555-5555-4555-8555-555555555555", UserID: "SECRET-USER", AccountID: "SECRET-ACCOUNT", Annotation: domain.Annotation{Tags: []string{"holiday"}, Favourite: true, Note: "keep this", UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}}),
+		"annotation":          toAnnotationDTO(domain.Annotation{Favourite: true, Note: "keep this", Tags: []string{"holiday", "to read"}, UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3600))}),
+		"annotation_none":     toAnnotationDTO(domain.Annotation{}),
 		"page":                toPageDTO(page),
 		"page_zero":           toPageDTO(app.Page{}),
 		"cluster":             toClusterDTO(cluster),
@@ -95,6 +98,18 @@ func TestWireFormat(t *testing.T) {
 		"histogram_none":      toBucketDTOs(nil),
 		"histogram_category":  toCategoryBucketDTOs([]app.HistogramBucket{{Day: "2024-03-09", Counts: map[string]int{"consumption": 40, "message": 5}}}),
 		"sources":             toSourceDTOs(sources),
+		"connections":         toConnectionDTOs([]app.SourceAccount{{ID: "77777777-7777-4777-8777-777777777777", Source: "reddit", Label: "work", CreatedAt: at, Events: 12}, {}}),
+		"connections_none":    toConnectionDTOs(nil),
+		"passkeys": toPasskeyDTOs([]app.Passkey{
+			{ID: "88888888-8888-4888-8888-888888888888", UserID: "SECRET-USER-ID", CredentialID: []byte("SECRET-CREDENTIAL"), Record: []byte(`{"publicKey":"SECRET-KEY"}`), Name: "Laptop <1>", CreatedAt: at, LastUsedAt: at.Add(time.Hour)},
+			{},
+		}),
+		"passkeys_none": toPasskeyDTOs(nil),
+		"about": toAboutDTO(BuildInfo{
+			Version: "1.2.3", Commit: "2220aa1f00000000000000000000000000000000", CommitDate: at, Modified: true,
+			GoVersion: "go1.27.5", Platform: "linux/amd64",
+		}),
+		"about_unknown": toAboutDTO(BuildInfo{Version: "dev"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()

@@ -56,11 +56,19 @@ func toCoverageDTO(c *domain.Coverage) *coverageDTO {
 	if c == nil {
 		return nil
 	}
+	// Never null on the wire: no unread files is [], no events is {}.
+	perType, generic := c.PerType, c.GenericMembers
+	if perType == nil {
+		perType = map[string]int{}
+	}
+	if generic == nil {
+		generic = []string{}
+	}
 	return &coverageDTO{
 		Members: c.Members, Mapped: c.Mapped, Generic: c.Generic, Skipped: c.Skipped,
 		Events: c.Events, Duplicates: c.Duplicates, DedupeTruncated: c.DedupeTruncated,
 		New: c.New, Reimported: c.Reimported, MediaStored: c.MediaStored, Truncated: c.Truncated, Superseded: c.Superseded, Bytes: c.Bytes,
-		PerType: c.PerType, GenericMembers: c.GenericMembers,
+		PerType: perType, GenericMembers: generic,
 	}
 }
 
@@ -145,6 +153,12 @@ type eventDTO struct {
 	Media            []mediaDTO  `json:"media,omitempty"`
 
 	Metadata map[string]any `json:"metadata,omitempty"`
+
+	// What the user added (POST /api/events/{id}/annotation); absent when
+	// nothing was.
+	Favourite bool     `json:"favourite,omitempty"`
+	Note      string   `json:"note,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 func toEventDTO(e domain.StoredEvent) eventDTO {
@@ -153,7 +167,8 @@ func toEventDTO(e domain.StoredEvent) eventDTO {
 		SourceID: e.SourceID, ExternalID: e.ExternalID, Type: e.Type, Category: string(e.Category),
 		OccurredAt: e.OccurredAt, Actor: e.Actor, Title: e.Title, Body: e.Body,
 		ThreadExternalID: e.ThreadExternalID, ParentExternalID: e.ParentExternalID,
-		Metadata: e.Metadata,
+		Metadata: e.Metadata, Favourite: e.Annotation.Favourite, Note: e.Annotation.Note,
+		Tags: e.Annotation.Tags,
 	}
 	for _, t := range e.Targets {
 		out.Targets = append(out.Targets, targetDTO{

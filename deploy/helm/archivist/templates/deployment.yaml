@@ -1,0 +1,137 @@
+{{- if not .Values.database.existingSecret -}}
+{{- fail "database.existingSecret is required: the name of a Secret with the PostgreSQL connection string under the key DATABASE_URL (see values.yaml)" -}}
+{{- end -}}
+{{- if and (include "archivist.published" .) (not .Values.metrics.existingSecret) (not .Values.metrics.allowOpen) -}}
+{{- fail "metrics.existingSecret is required with an Ingress or a Service that is not ClusterIP: /metrics would be open to everybody. Name a Secret with METRICS_TOKEN, or set metrics.allowOpen=true if you block the path yourself (see values.yaml)" -}}
+{{- end -}}
+{{- range $name := list "podSecurityContext" "securityContext" "resources" -}}
+{{- if not (kindIs "map" (index $.Values $name)) -}}
+{{- fail (printf "%s: must be a map; an empty key would drop what the chart sets there" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $label := list "app.kubernetes.io/name" "app.kubernetes.io/instance" -}}
+{{- if hasKey (default dict $.Values.podLabels) $label -}}
+{{- fail (printf "podLabels: %s is the chart's own (the Service selects the pod by it)" $label) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "archivist.fullname" . }}
+  labels:
+    {{- include "archivist.labels" . | nindent 4 }}
+spec:
+  # One pod, never two: uploads are staged on its volume, and the limits on
+  # logins and requests are counted in its memory. A new version replaces the
+  # old pod instead of starting beside it (the volume attaches to one).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "archivist.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "archivist.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "archivist.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ default 60 .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: archivist
+          image: {{ include "archivist.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: ADDR
+              value: ":8080"
+            - name: DATA_DIR
+              value: /data
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret | quote }}
+                  key: {{ .Values.database.key | quote }}
+            {{- with .Values.metrics.existingSecret }}
+            - name: METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.metrics.key | quote }}
+            {{- end }}
+            {{- include "archivist.env" . | trim | nindent 12 }}
+          {{- with .Values.envFromSecrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          # Migrations run before the server listens: give a first start time.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "archivist.claim" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

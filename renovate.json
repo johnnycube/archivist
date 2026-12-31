@@ -7,6 +7,7 @@
     "customManagers:makefileVersions",
     "customManagers:githubActionsVersions"
   ],
+  "automerge": true,
   "postUpdateOptions": [
     "gomodTidy"
   ],
@@ -20,7 +21,15 @@
     "enabled": true
   },
   "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
   "packageRules": [
+    {
+      "description": "Docs site: the theme is vendored and updated together with its overrides",
+      "matchFileNames": [
+        "site/**"
+      ],
+      "enabled": false
+    },
     {
       "description": "Go: mise.toml and the Dockerfile's golang image move together (scripts/check-toolchain.sh fails when they differ)",
       "matchDepNames": [
@@ -35,6 +44,16 @@
         "node"
       ],
       "groupName": "node toolchain"
+    },
+    {
+      "description": "PostgreSQL: a new major version does not start on an existing volume. It needs a dump, a restore and upgrade notes, so a person starts it",
+      "matchDepNames": [
+        "postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     },
     {
       "description": "Frontend packages in one PR: every lockfile change moves the UI version hash, so each update needs a rebuilt internal/webui/dist (ADR 0011); grouping makes that one `make web` per batch",

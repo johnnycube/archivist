@@ -1,0 +1,1 @@
+{"@context": "https://www.w3.org/ns/activitystreams", "id": "likes.json", "type": "OrderedCollection", "orderedItems": ["https://other.example/users/bob/statuses/9001", "https://third.example/users/eve/statuses/5"]}

@@ -1,9 +1,15 @@
 <script>
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import { page } from '$app/state';
+  import { m } from '#lib/paraglide/messages.js';
+  import { loadBuild } from '#lib/about.js';
 
   export let user;
   const dispatch = createEventDispatcher();
+
+  onMount(() => {
+    loadBuild(); // for the footer and the About page
+  });
 </script>
 
 <header class="top">
@@ -12,14 +18,14 @@
     <span class="kicker">Archivist</span>
   </span>
   <nav>
-    <a href="/" class:active={page.url.pathname === '/'}>Timeline</a>
-    <a href="/import" class:active={page.url.pathname.startsWith('/import')}>Import</a>
-    <a href="/account" class:active={page.url.pathname.startsWith('/account')}>Account</a>
-    <a href="/help/exports" class:active={page.url.pathname.startsWith('/help')}>Help</a>
+    <a href="/" class:active={page.url.pathname === '/'}>{m.nav_timeline()}</a>
+    <a href="/import" class:active={page.url.pathname.startsWith('/import')}>{m.nav_import()}</a>
+    <a href="/account" class:active={page.url.pathname.startsWith('/account')}>{m.nav_account()}</a>
+    <a href="/help/exports" class:active={page.url.pathname.startsWith('/help')}>{m.nav_help()}</a>
   </nav>
   <span style="flex:1"></span>
   <span class="muted email">{user.email}</span>
-  <button on:click={() => dispatch('logout')}>Log out</button>
+  <button on:click={() => dispatch('logout')}>{m.action_log_out()}</button>
 </header>
 
 <style>

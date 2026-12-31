@@ -1,6 +1,7 @@
 package memory_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -54,6 +55,92 @@ func TestUserDeletionContract(t *testing.T) {
 	porttest.RunUserDeletion(t, func(*testing.T) porttest.Store {
 		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
 		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestIdleUserDeletionContract(t *testing.T) {
+	porttest.RunIdleUserDeletion(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+// ... and replacing a password ends the user's sessions.
+func TestPasswordReplacementContract(t *testing.T) {
+	porttest.RunPasswordReplacement(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestSecondFactorsContract(t *testing.T) {
+	porttest.RunSecondFactors(t, func(*testing.T) (app.SecondFactors, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.SecondFactors, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestConnectionsContract(t *testing.T) {
+	porttest.RunConnections(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestConnectionRenameContract(t *testing.T) {
+	porttest.RunConnectionRename(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestThreadsContract(t *testing.T) {
+	porttest.RunThreads(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestAnnotationsContract(t *testing.T) {
+	porttest.RunAnnotations(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestTagsContract(t *testing.T) {
+	porttest.RunTags(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
+func TestPasskeysContract(t *testing.T) {
+	porttest.RunPasskeys(t, func(*testing.T) (app.Passkeys, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.Passkeys, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestAuditLogContract(t *testing.T) {
+	porttest.RunAuditLog(t, func(*testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
+		s := memory.NewStore(memory.Options{})
+		return s.Audit, porttest.EnvFrom(s.Users, s.Accounts, s.Jobs), func(t *testing.T, id string) {
+			t.Helper()
+			if err := s.Users.Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
 }
 

@@ -35,12 +35,10 @@ import (
 	"github.com/johnnycube/archivist/internal/adapters/postgres"
 	"github.com/johnnycube/archivist/internal/adapters/rest"
 	"github.com/johnnycube/archivist/internal/adapters/staging"
+	"github.com/johnnycube/archivist/internal/adapters/webauthn"
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/seed"
 )
-
-// version is stamped at build time via -ldflags "-X main.version=…".
-var version = "dev"
 
 const (
 	// workerDrain is how long shutdown waits for the in-flight import before
@@ -71,6 +69,7 @@ func main() {
 	}
 
 	deps, dbReady, blobsReady := wire(cfg)
+	build := buildInfo()
 	stats := metrics.New(version, deps.Jobs.Stats)
 	deps.ImportObserver = stats
 
@@ -111,11 +110,16 @@ func main() {
 	srv.MaxAge = int(cfg.SessionTTL / time.Second)
 	srv.TrustedProxies = cfg.TrustedProxies
 	srv.TrustedOrigins = cfg.TrustedOrigins
+	srv.APIRate = cfg.APIRate
 	srv.Metrics = stats
 	srv.MetricsToken = cfg.MetricsToken
-	srv.Version = version
-	// /readyz: the database ping (a pool round trip) plus the blob store's
-	// cached probe (one HEAD per probeTTL at most, however often it is asked).
+	srv.Build = build
+	// /readyz is open to anybody: both probes are cached, so however often it
+	// is asked, the database sees one ping per dbProbeTTL and the blob store
+	// one HEAD per probeTTL.
+	if dbReady != nil {
+		dbReady = newCachedProbe("database", dbProbeTTL, dbReady).check
+	}
 	srv.Ready = readiness(dbReady, blobsReady)
 
 	httpSrv := &http.Server{
@@ -123,13 +127,14 @@ func main() {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10, // the default is 1 MiB per connection; nothing here needs it
 		// No ReadTimeout/WriteTimeout: they would cut off multi-GB uploads and
 		// media streams. Request bodies get their deadline per route instead
 		// (rest.Server.BodyTimeout / UploadIdleTimeout).
 	}
 
 	go func() {
-		slog.Info("Archivist listening", "addr", cfg.Addr, "version", version,
+		slog.Info("Archivist listening", "addr", cfg.Addr, "version", version, "commit", build.Commit,
 			"secure_cookies", cfg.CookieSecure, "trusted_proxies", cfg.TrustedProxies,
 			"metrics_token", cfg.MetricsToken != "", "max_upload_mb", cfg.MaxUploadBytes>>20,
 			"signup", cfg.AllowSignup, "session_ttl", cfg.SessionTTL.String(), "session_idle_ttl", cfg.SessionIdleTTL.String(), "max_active_imports", cfg.MaxActiveImports,
@@ -190,6 +195,7 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 	cat := catalog.New()
 	deps = app.Deps{
 		Hasher:         crypto.Hasher{},
+		Codes:          crypto.TOTP{},
 		Catalog:        cat,
 		Engine:         engine.NewWith(cat.Bundler),
 		Staging:        stage,
@@ -208,7 +214,42 @@ func wire(cfg config) (deps app.Deps, dbReady, blobsReady func(ctx context.Conte
 	} else {
 		memoryStores(cfg, &deps)
 	}
+	deps.PasskeyVerifier = passkeyVerifier(cfg.PublicURL)
+	deps.PublicURL = cfg.PublicURL
+	if cfg.Mailer != nil { // not a nil *smtp.Mailer inside the interface
+		deps.Mailer = cfg.Mailer
+	}
+	if deps.Mailer != nil && deps.PublicURL != "" {
+		slog.Info("password reset by email: on")
+	} else {
+		slog.Info("password reset by email: off (set SMTP_HOST, SMTP_FROM and PUBLIC_URL)")
+	}
+	// Whatever the store: the two-factor secret is sealed on its way in.
+	deps.SecondFactors = crypto.SealedSecondFactors{Inner: deps.SecondFactors, Sealer: cfg.Secrets, Log: slog.Default()}
+	if cfg.Secrets.Enabled() {
+		slog.Info("stored secrets: sealed with SECRETS_KEY", "key_id", cfg.Secrets.KeyID())
+	} else {
+		slog.Info("stored secrets: kept as they are (set SECRETS_KEY to encrypt the secrets of two-factor logins)")
+	}
 	return deps, dbReady, blobsReady
+}
+
+// passkeyVerifier returns the WebAuthn verifier for the server's public
+// address, or nil — passkeys are then off, which is logged and no reason not
+// to start: a passkey is bound to the address it was made at, so there are
+// none without PUBLIC_URL, and browsers offer WebAuthn on https only.
+func passkeyVerifier(publicURL string) app.PasskeyVerifier {
+	if publicURL == "" {
+		slog.Info("passkeys: off (set PUBLIC_URL to the address users reach the server at)")
+		return nil
+	}
+	v, err := webauthn.New(publicURL, "Archivist")
+	if err != nil {
+		slog.Warn("passkeys: off", "err", err)
+		return nil
+	}
+	slog.Info("passkeys: on", "address", publicURL)
+	return v
 }
 
 // postgresStores opens (and with MIGRATE=1 migrates) the database and puts
@@ -237,6 +278,9 @@ func postgresStores(cfg config, deps *app.Deps) func(ctx context.Context) error 
 	sessions.IdleTTL = cfg.SessionIdleTTL
 	deps.Sessions = sessions
 	deps.Attempts = postgres.NewAttempts(db)
+	deps.Audit = postgres.NewAudit(db)
+	deps.SecondFactors = postgres.NewSecondFactors(db)
+	deps.Passkeys = postgres.NewPasskeys(db)
 	slog.Info("store: postgres")
 	return db.PingContext
 }
@@ -251,6 +295,9 @@ func memoryStores(cfg config, deps *app.Deps) {
 	deps.Jobs = store.Jobs
 	deps.Sessions = store.Sessions
 	deps.Attempts = store.Attempts
+	deps.Audit = store.Audit
+	deps.SecondFactors = store.SecondFactors
+	deps.Passkeys = store.Passkeys
 	slog.Info("store: in-memory (set DATABASE_URL for postgres)")
 }
 
@@ -290,7 +337,13 @@ func newBlobs(cfg config) (app.Blobs, func(ctx context.Context) error) {
 	if cfg.S3.Endpoint == "" {
 		dir := filepath.Join(cfg.DataDir, "blobs")
 		slog.Info("blob store: filesystem (set BLOB_S3_ENDPOINT for S3/MinIO)", "dir", dir)
-		return blob.NewFS(dir), nil
+		store := blob.NewFS(dir)
+		if err := store.Protect(); err != nil {
+			// Not fatal: the directory may belong to another user and still be
+			// writable through its group.
+			slog.Warn("blob store: cannot restrict the directory to this user; others on the host may be able to read exports", "dir", dir, "err", err)
+		}
+		return store, nil
 	}
 	s3, err := blob.NewS3(blob.S3Config{
 		Endpoint:  cfg.S3.Endpoint,

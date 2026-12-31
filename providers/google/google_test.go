@@ -57,7 +57,7 @@ func checkCoverage(t *testing.T, events []domain.Event, cov *domain.Coverage, wa
 		}
 		switch ev.Type {
 		case "google.unknown":
-		case "google.chat.message", "google.hangouts.message":
+		case "google.chat.message", "google.hangouts.message", "google.mail.message":
 			if ev.Actor == "" || ev.ThreadExternalID == "" {
 				t.Errorf("message without actor or thread: %+v", ev)
 			}
@@ -82,12 +82,13 @@ func TestImportTakeoutYouTube(t *testing.T) {
 
 	checkCoverage(t, events, cov, enPerType)
 	// search-history.json and My Activity/YouTube/MyActivity.json each repeat a
-	// watch record verbatim.
-	if cov.Duplicates != 2 {
-		t.Errorf("Duplicates = %d, want 2", cov.Duplicates)
+	// watch record verbatim; My Contacts repeats a card of All Contacts,
+	// Sent.mbox a message of the other one.
+	if cov.Duplicates != 4 {
+		t.Errorf("Duplicates = %d, want 4", cov.Duplicates)
 	}
-	if cov.Mapped != 35 || cov.Generic != 6 {
-		t.Errorf("Mapped/Generic members = %d/%d, want 35/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
+	if cov.Mapped != 48 || cov.Generic != 6 {
+		t.Errorf("Mapped/Generic members = %d/%d, want 48/6 (%v)", cov.Mapped, cov.Generic, cov.GenericMembers)
 	}
 
 	// Watch history: prefix stripped, channel kept, re-watch is its own event.
@@ -186,11 +187,14 @@ func TestImportTakeoutYouTube(t *testing.T) {
 }
 
 // A German export: localized folders, file names, CSV headers and sentences, and
-// the search history in Takeout's default HTML format.
+// the YouTube search history in Takeout's default HTML format.
 func TestImportLocalizedTakeout(t *testing.T) {
 	events, cov := importFixture(t, "de")
 
 	checkCoverage(t, events, cov, map[string]int{
+		"google.calendar.event":        1,
+		"google.contacts.contact":      1,
+		"google.mail.message":          1,
 		"google.youtube.watch":         2,
 		"google.youtube.comment":       1,
 		"google.youtube.subscribe":     1,
@@ -200,10 +204,13 @@ func TestImportLocalizedTakeout(t *testing.T) {
 		"google.location.point":        1, // Standortverlauf (Zeitachse)/Records.json
 		"google.keep.note":             1,
 		"google.maps.saved":            1, // Maps (Meine Orte)/Gespeicherte Orte.json
-		"google.unknown":               1, // Suchverlauf.html is not parsed
+		"google.youtube.search":        1, // Suchverlauf.html
 	})
-	if len(cov.GenericMembers) != 1 || filepath.Base(cov.GenericMembers[0]) != "Suchverlauf.html" {
-		t.Errorf("GenericMembers = %v, want only the HTML history", cov.GenericMembers)
+	if len(cov.GenericMembers) != 0 {
+		t.Errorf("GenericMembers = %v, want none", cov.GenericMembers)
+	}
+	if s := byBody(events, "google.youtube.search", "kettenpflege"); s == nil || !s.OccurredAt.Equal(time.Date(2016, 7, 14, 17, 4, 34, 0, time.UTC)) {
+		t.Errorf("HTML search not mapped: %+v", s)
 	}
 
 	w := byTitle(events, "google.youtube.watch", "Fahrrad richtig putzen")
@@ -246,14 +253,14 @@ func TestMatch(t *testing.T) {
 	cases := map[string]bool{
 		"Takeout/YouTube and YouTube Music/history/watch-history.json":                         true,
 		"Takeout/YouTube/history/search-history.json":                                          true,
-		"Takeout/YouTube and YouTube Music/history/watch-history.html":                         false,
+		"Takeout/YouTube and YouTube Music/history/watch-history.html":                         true,
 		"Takeout/YouTube and YouTube Music/playlists/playlists.csv":                            false,
 		"Takeout/YouTube and YouTube Music/playlists/Favs-videos.csv":                          true,
 		"Takeout/YouTube and YouTube Music/comments/comments(1).csv":                           true,
 		"Takeout/YouTube and YouTube Music/channels/channel.csv":                               false,
 		"Takeout/My Activity/YouTube/MyActivity.json":                                          true,
 		"Takeout/My Activity/Search/MyActivity.json":                                           true,
-		"Takeout/My Activity/Search/MyActivity.html":                                           false,
+		"Takeout/My Activity/Search/MyActivity.html":                                           true,
 		"Takeout/Meine Aktivitäten/Google Suche/MeineAktivitäten.json":                         true,
 		"Takeout/My Activity/Assistant/2024-01-01_recording.mp3":                               false,
 		"Takeout/Chrome/History.json":                                                          true,
@@ -283,9 +290,22 @@ func TestMatch(t *testing.T) {
 		"Takeout/Google Photos/Photos from 2024/IMG_0001.jpg.supplemental-metad.json":          true,
 		"Takeout/Google Photos/Photos from 2024/metadata.json":                                 false,
 		"Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                                  false,
-		"Takeout/Mail/All mail Including Spam and Trash.mbox":                                  false,
-		"Takeout/Calendar/Personal.ics":                                                        false,
+		"Takeout/Mail/All mail Including Spam and Trash.mbox":                                  true,
+		"Takeout/Drive/old.mbox":                                                               false,
+		"Takeout/Mail/User Settings/Filters.json":                                              false,
+		"Takeout/Calendar/Personal.ics":                                                        true,
 		"Takeout/Google Play Store/subscriptions/subscriptions.csv":                            false,
+		"Takeout/Google Play Store/Purchase History.json":                                      true,
+		"Takeout/Google Play 스토어/Order History.json":                                           true,
+		"Takeout/Google Play Маркет/Installs.json":                                             true,
+		"Takeout/Google Play/Installs.json":                                                    true,
+		"Takeout/Google Play Books/Some Book/Some Book.json":                                   false,
+		"Google Play Store/Library.json":                                                       true,
+		"takeout-1/Takeout/Google Play Store/Library.json":                                     true,
+		"Takeout/Drive/Google Play Store/x.json":                                               false,
+		"Takeout/Moja aktywność/Google Play Store/MojaAktywność.json":                          false,
+		"Takeout/Google Photos/Google Play Store/x.json":                                       false,
+		"Takeout/Google Play Store/icon.png":                                                   false,
 		"Takeout/YouTube und YouTube Music/Verlauf/Irgendwas.json":                             true,
 		"Takeout/YouTube and YouTube Music/video metadata/comments.json":                       false,
 	}

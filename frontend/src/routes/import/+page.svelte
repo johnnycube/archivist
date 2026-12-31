@@ -1,9 +1,13 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { formatDateTime, formatNumber } from '#lib/i18n.js';
   import { onMount, onDestroy } from 'svelte';
   import { api } from '#lib/api.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
   import ImportForm from '#lib/components/ImportForm.svelte';
+  import RichText from '#lib/components/RichText.svelte';
+  import Connections from '#lib/components/Connections.svelte';
 
   let user = null;
   let ready = false;
@@ -28,9 +32,26 @@
     sources = d.sources || [];
   }
 
+  // The connections change with the imports: one that ran created its own,
+  // a deleted one may have emptied it. A list that cannot be read stays.
+  // Only the answer to the latest question counts: one asked before a
+  // rename may arrive after the one asked after it.
+  let connections = [];
+  let asked = 0;
+  async function loadConnections() {
+    const mine = ++asked;
+    try {
+      const list = (await api.connections()).connections || [];
+      if (mine === asked) connections = list;
+    } catch {
+      /* the imports are what this page is for */
+    }
+  }
+
   async function refreshJobs() {
     const d = await api.imports();
     jobs = d.jobs || [];
+    loadConnections();
     clearTimeout(timer);
     // Keep polling while the background worker is busy.
     if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
@@ -76,16 +97,14 @@
       copied = j.id;
       setTimeout(() => (copied = copied === j.id ? '' : copied), 2000);
     } catch (e) {
-      actionErr = 'Could not copy: ' + e.message;
+      actionErr = m.import_copy_failed({ reason: e.message });
     }
   }
 
   async function cancel(j) {
     if (
       j.status === 'running' &&
-      !confirm(
-        `Stop this ${j.source} import?\n\nEvents it saved so far are kept; delete the import afterwards to remove them.`
-      )
+      !confirm(m.import_stop_question({ source: j.source }) + '\n\n' + m.import_stop_note())
     )
       return;
     actionErr = '';
@@ -98,11 +117,8 @@
   }
 
   async function remove(j) {
-    const what =
-      j.status === 'done'
-        ? 'This removes the import, its preserved archive, and the events it added. Events also contained in a later import are kept.'
-        : 'This removes the import and its uploaded archive.';
-    if (!confirm(`Delete this ${j.source} import?\n\n${what}`)) return;
+    const what = j.status === 'done' ? m.import_delete_done() : m.import_delete_other();
+    if (!confirm(`${m.import_delete_question({ source: j.source })}\n\n${what}`)) return;
     actionErr = '';
     try {
       await api.deleteImport(j.id);
@@ -112,107 +128,127 @@
     }
   }
 
-  const fmtDate = (s) => (s ? new Date(s).toLocaleString() : '');
+  // A state this page does not know (a newer server) is shown as it is.
+  const STATUS = {
+    queued: () => m.import_status_queued(),
+    running: () => m.import_status_running(),
+    done: () => m.import_status_done(),
+    error: () => m.import_status_error()
+  };
+  const statusName = (s) => (Object.hasOwn(STATUS, s) ? STATUS[s]() : s);
+
+  const fmtDate = (s) => (s ? formatDateTime(s) : '');
+  // new · already archived[ · superseded removed] · mapped, generic
+  const coverageLine = (c) =>
+    [
+      m.import_new({ count: c.new || 0, shown: formatNumber(c.new || 0) }),
+      m.import_known({ count: c.reimported || 0, shown: formatNumber(c.reimported || 0) }),
+      c.superseded &&
+        m.import_superseded({ count: c.superseded, shown: formatNumber(c.superseded) }),
+      `${m.import_mapped({ count: c.mapped || 0, shown: formatNumber(c.mapped || 0) })}, ${m.import_generic({ count: c.generic || 0, shown: formatNumber(c.generic || 0) })}`
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const pct = (j) => (j.bytes_total ? Math.floor((j.bytes_done / j.bytes_total) * 100) : 0);
 </script>
 
 {#if !ready}
-  <div class="center muted">Loading…</div>
+  <div class="center muted">{m.loading()}</div>
 {:else if !user}
   <Login on:authed={onAuthed} />
 {:else}
   <Header {user} on:logout={logout} />
 
   <main>
+    <h1 class="vh">{m.nav_import()}</h1>
     <div class="grid">
       <section>
         <ImportForm on:queued={refreshJobs} on:imported={refreshJobs} />
 
         <div class="card">
-          <h3>Supported sources</h3>
+          <h2>{m.import_sources()}</h2>
           <ul class="srcs">
             {#each sources as s}
               <li>
-                <strong>{s.display_name}</strong> <span class="type">{s.id}</span> — {s.event_types
-                  .length} event types
+                <strong>{s.display_name}</strong> <span class="type">{s.id}</span> — {m.count_event_types(
+                  { count: s.event_types.length, shown: formatNumber(s.event_types.length) }
+                )}
               </li>
             {/each}
           </ul>
           <p class="muted hint">
-            Request your archive from each service, then upload the .zip here unchanged. Anything
-            the importer can't map is kept as <span class="type">&lt;source&gt;.unknown</span> — nothing
-            is dropped. Re-importing the same archive is idempotent: events you already archived are refreshed
-            in place, never duplicated. Each import reports how many events were new versus already archived.
+            <RichText text={m.import_note({ type: '<source>.unknown' })} />
           </p>
         </div>
       </section>
 
       <section>
+        <Connections {connections} on:renamed={refreshJobs} />
         <div class="card">
-          <h3>Recent imports</h3>
+          <h2>{m.import_recent()}</h2>
           {#if actionErr}<div class="err">{actionErr}</div>{/if}
           {#if !jobs.length}
-            <div class="muted">No imports yet.</div>
+            <div class="muted">{m.import_none()}</div>
           {:else}
             <table>
               <thead>
-                <tr
-                  ><th>When</th><th>Source</th><th>Label</th><th>Status</th><th>Events</th><th
-                  ></th></tr
-                >
+                <tr>
+                  <th>{m.import_when()}</th><th>{m.import_source()}</th><th>
+                    {m.import_label_short()}
+                  </th><th>{m.import_status()}</th><th>{m.import_events()}</th><th></th>
+                </tr>
               </thead>
               <tbody>
                 {#each jobs as j (j.id)}
                   <tr>
                     <td class="muted">{fmtDate(j.created_at)}</td>
-                    <td
-                      >{j.source}{#if j.parts > 1}<div class="muted detail">
-                          {j.parts} parts
-                        </div>{/if}</td
-                    >
+                    <td>
+                      {j.source}{#if j.parts > 1}<div class="muted detail">
+                          {m.count_parts({ count: j.parts, shown: formatNumber(j.parts) })}
+                        </div>{/if}
+                    </td>
                     <td class="muted">{j.label}</td>
                     <td>
-                      <span class="badge st-{j.status}">{j.status}</span>
+                      <span class="badge st-{j.status}">{statusName(j.status)}</span>
                       {#if j.error}<div class="err">{j.error}</div>{/if}
                     </td>
                     <td>
                       {#if j.status === 'done'}
-                        {j.saved.toLocaleString()}
+                        {formatNumber(j.saved)}
                         {#if j.coverage}
                           <div class="muted detail">
-                            {j.coverage.new || 0} new · {j.coverage.reimported || 0} already archived{#if j.coverage.superseded}
-                              · {j.coverage.superseded} superseded removed{/if}
-                            · {j.coverage.mapped || 0} mapped, {j.coverage.generic || 0} generic
+                            {coverageLine(j.coverage)}
                           </div>
                         {/if}
                       {:else if j.status === 'running'}
-                        {j.saved.toLocaleString()}
-                        {#if j.cancel_requested}<div class="muted detail">Stopping…</div>{/if}
+                        {formatNumber(j.saved)}
+                        {#if j.cancel_requested}<div class="muted detail">
+                            {m.import_stopping()}
+                          </div>{/if}
                         <div class="bar"><div style="width:{pct(j)}%"></div></div>
-                        <div class="muted detail">{pct(j)}% of archive read</div>
+                        <div class="muted detail">{m.import_read({ percent: pct(j) })}</div>
                       {:else}
                         <span class="muted">—</span>
                       {/if}
                     </td>
                     <td class="actions">
                       {#if j.coverage || j.error}
-                        <button
-                          title="Copy the coverage report (counts and file names, no content) for an issue"
-                          on:click={() => copyReport(j)}
-                          >{copied === j.id ? 'Copied' : 'Copy report'}</button
-                        >
+                        <button title={m.import_copy_note()} on:click={() => copyReport(j)}>
+                          {copied === j.id ? m.action_copied() : m.import_copy()}
+                        </button>
                       {/if}
                       {#if j.status === 'done' || j.status === 'error'}
-                        <button
-                          title="Re-derive this import's events from the preserved archive"
-                          on:click={() => reprocess(j)}>Reprocess</button
-                        >
+                        <button title={m.import_reprocess_note()} on:click={() => reprocess(j)}>
+                          {m.action_reprocess()}
+                        </button>
                       {/if}
                       {#if (j.status === 'queued' || j.status === 'running') && !j.cancel_requested}
-                        <button title="Stop this import" on:click={() => cancel(j)}>Cancel</button>
+                        <button title={m.import_stop()} on:click={() => cancel(j)}>
+                          {m.action_cancel()}
+                        </button>
                       {/if}
                       {#if j.status !== 'running'}
-                        <button class="del" on:click={() => remove(j)}>Delete</button>
+                        <button class="del" on:click={() => remove(j)}>{m.action_delete()}</button>
                       {/if}
                     </td>
                   </tr>
@@ -247,7 +283,7 @@
       grid-template-columns: 1fr;
     }
   }
-  h3 {
+  h2 {
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;

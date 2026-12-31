@@ -16,6 +16,8 @@ const (
 	MaxCSVRecordBytes = 4 << 20
 	// MaxCSVColumns caps the header: every row becomes a map of its width.
 	MaxCSVColumns = 1024
+	// MaxCSVHeaderBytes caps the names of the columns, which every row repeats.
+	MaxCSVHeaderBytes = 16 << 10
 )
 
 // ErrCSVTooLarge is returned (wrapped) when a CSV record or header exceeds the
@@ -25,7 +27,8 @@ var ErrCSVTooLarge = errors.New("csv record too large")
 // ReadCSV reads a CSV with a header row and invokes fn once per data row with a
 // header->value map. It tolerates ragged rows (missing trailing fields map to
 // ""). This is the shared adapter Reddit's extractors build on. Records are
-// bounded by MaxCSVRecordBytes and the header by MaxCSVColumns.
+// bounded by MaxCSVRecordBytes and the header by MaxCSVColumns and
+// MaxCSVHeaderBytes.
 func ReadCSV(r io.Reader, fn func(row map[string]string) error) error {
 	budget := &csvBudget{r: r, max: MaxCSVRecordBytes}
 	cr := csv.NewReader(budget)
@@ -44,6 +47,14 @@ func ReadCSV(r io.Reader, fn func(row map[string]string) error) error {
 		return fmt.Errorf("%w: %d columns in the header (at most %d)", ErrCSVTooLarge, len(header), MaxCSVColumns)
 	}
 	header = append([]string(nil), header...) // ReuseRecord: keep our own copy
+	size := 0
+	for i, name := range header {
+		header[i] = RepeatedName(name)
+		size += len(header[i])
+	}
+	if size > MaxCSVHeaderBytes {
+		return fmt.Errorf("%w: names of %d bytes in the header (at most %d)", ErrCSVTooLarge, size, MaxCSVHeaderBytes)
+	}
 	budget.next()
 
 	for {

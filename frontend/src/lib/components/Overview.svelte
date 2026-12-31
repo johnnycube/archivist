@@ -1,4 +1,6 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { calendarCaps, formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { platform, chartColor, CHART_STACK } from '#lib/platform.js';
 
@@ -15,7 +17,6 @@
   export let to = '';
 
   const DAY = 86400000;
-  const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
   let scaleMode = 'auto'; // auto | linear | log  (see useLog below)
 
@@ -48,11 +49,12 @@
           ? weekStart(day)
           : day;
 
+  const year4 = (y) => String(y).padStart(4, '0');
   function nextKey(key, g) {
-    if (g === 'year') return String(+key + 1);
+    if (g === 'year') return year4(+key + 1);
     if (g === 'month') {
-      const [y, m] = key.split('-').map(Number);
-      return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+      const [y, mon] = key.split('-').map(Number);
+      return mon === 12 ? `${year4(y + 1)}-01` : `${year4(y)}-${String(mon + 1).padStart(2, '0')}`;
     }
     return new Date(Date.parse(key) + (g === 'week' ? 7 : 1) * DAY).toISOString().slice(0, 10);
   }
@@ -62,8 +64,8 @@
   function bucketEnd(key, g) {
     if (g === 'year') return key + '-12-31';
     if (g === 'month') {
-      const [y, m] = key.split('-').map(Number);
-      return `${key}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+      const [y, mon] = key.split('-').map(Number);
+      return `${key}-${String(new Date(Date.UTC(y, mon, 0)).getUTCDate()).padStart(2, '0')}`;
     }
     if (g === 'week') return new Date(Date.parse(key) + 6 * DAY).toISOString().slice(0, 10);
     return key;
@@ -71,12 +73,9 @@
 
   function labelOf(key, g) {
     if (g === 'year') return key;
-    if (g === 'month') {
-      const [y, m] = key.split('-');
-      return `${MON[+m - 1]} ${y.slice(2)}`;
-    }
-    const [, m, d] = key.split('-');
-    return `${MON[+m - 1]} ${d}`;
+    const options =
+      g === 'month' ? { month: 'short', year: '2-digit' } : { month: 'short', day: '2-digit' };
+    return calendarCaps(bucketStart(key, g), { ...options, timeZone: 'UTC' });
   }
 
   $: buckets = buildBuckets(domainDays, gran, domFrom, domTo);
@@ -263,38 +262,56 @@
   $: hovered = hoverIdx >= 0 ? buckets[hoverIdx] : null;
   $: tipX = Math.max(70, Math.min(plotW - 70, hoverX));
 
-  const scaleTitle = {
-    auto: 'Auto: log scale when one bucket or source dwarfs the rest (≥ 20× the median bucket, or ≥ 90 % of all events)',
-    linear: 'Linear stacked bars — segments add up to the bucket total',
-    log: 'Log scale — one row per source on a shared log1p axis; true counts in the tooltip'
+  // What one bar stands for, as "peak 5 / day" and "events per day" say it.
+  const UNIT = {
+    day: () => m.overview_day(),
+    week: () => m.overview_week(),
+    month: () => m.overview_month(),
+    year: () => m.overview_year()
   };
+  const PER_UNIT = {
+    day: () => m.overview_per_day(),
+    week: () => m.overview_per_week(),
+    month: () => m.overview_per_month(),
+    year: () => m.overview_per_year()
+  };
+  const peak = (n, g) => m.overview_peak({ shown: formatNumber(n), unit: UNIT[g]() });
+
+  const SCALES = [
+    { id: 'auto', label: () => m.overview_auto(), title: () => m.overview_auto_note() },
+    { id: 'linear', label: () => m.overview_linear(), title: () => m.overview_linear_note() },
+    { id: 'log', label: () => m.overview_log(), title: () => m.overview_log_note() }
+  ];
+  function logReason(mode, source) {
+    if (mode !== 'auto') return m.overview_log_chosen();
+    return source
+      ? m.overview_log_source({ source: platform(source).label })
+      : m.overview_log_bucket();
+  }
 </script>
 
 {#if buckets.length}
-  <section class="ov" aria-label="Archive overview: events over time by source">
+  <section class="ov" aria-label={m.overview_title()}>
     <div class="head">
-      <span class="mono muted"
-        >ARCHIVE · {domFrom} → {domTo} · peak {maxTotal.toLocaleString()} / {gran}</span
-      >
+      <span class="mono muted">
+        {m.overview_range({ from: domFrom, to: domTo })} · {peak(maxTotal, gran)}
+      </span>
       {#if useLog}
-        <span
-          class="lgbadge mono"
-          title={scaleMode === 'auto'
-            ? `Switched to a log scale automatically: ${dominant ? platform(dominant).label + ' is ≥ 90 % of all events' : 'the busiest bucket is ≥ 20× the median bucket'}. Rows are not stacked; heights are log1p(count) on a shared axis.`
-            : 'Log scale: one row per source, heights are log1p(count) on a shared axis.'}
-        >
-          LOG SCALE{scaleMode === 'auto' ? ' · auto' : ''}
+        <span class="lgbadge mono" title={logReason(scaleMode, dominant)}>
+          {m.overview_log_scale()}{scaleMode === 'auto' ? ` · ${m.overview_automatic()}` : ''}
         </span>
       {/if}
       <span class="grow"></span>
-      <div class="seg" role="group" aria-label="Value scale">
-        {#each [['auto', 'AUTO'], ['linear', 'LIN'], ['log', 'LOG']] as [m, lbl] (m)}
+      <div class="seg" role="group" aria-label={m.overview_scale()}>
+        {#each SCALES as scale (scale.id)}
           <button
-            class:on={scaleMode === m}
-            on:click={() => (scaleMode = m)}
-            title={scaleTitle[m]}
-            aria-pressed={scaleMode === m}>{lbl}</button
+            class:on={scaleMode === scale.id}
+            on:click={() => (scaleMode = scale.id)}
+            title={scale.title()}
+            aria-pressed={scaleMode === scale.id}
           >
+            {scale.label()}
+          </button>
         {/each}
       </div>
     </div>
@@ -306,13 +323,16 @@
             <div
               class="rowlabel"
               style="height:{rowH + ROWGAP}px"
-              title="{platform(s).label}: {perSource[
-                s
-              ].toLocaleString()} events in range, peak {rowPeak[s].toLocaleString()} / {gran}"
+              title={m.overview_row({
+                count: perSource[s],
+                shown: formatNumber(perSource[s]),
+                source: platform(s).label,
+                peak: peak(rowPeak[s], gran)
+              })}
             >
               <i style="background:{chartColor(s)}"></i>
               <span class="rl-name">{platform(s).label}</span>
-              <span class="rl-peak mono">{rowPeak[s].toLocaleString()}</span>
+              <span class="rl-peak mono">{formatNumber(rowPeak[s])}</span>
             </div>
           {/each}
         </div>
@@ -329,8 +349,11 @@
           on:pointerleave={leave}
           role="img"
           aria-label={useLog
-            ? `Small multiples: one bar chart row per source (${sources.map((s) => platform(s).label).join(', ')}) of archived events per ${gran}, log scale, shared time axis. Drag or click to narrow the date range.`
-            : `Stacked bar chart of archived events per ${gran}, colored by source. Drag or click to narrow the date range.`}
+            ? m.overview_chart_rows({
+                sources: sources.map((s) => platform(s).label).join(', '),
+                per: PER_UNIT[gran]()
+              })
+            : m.overview_chart_stacked({ per: PER_UNIT[gran]() })}
         >
           {#if useLog}
             {#each sources as s, r (s)}
@@ -379,9 +402,9 @@
               {/if}
             </g>
             {#if i % tickEvery === 0}
-              <text x={i === 0 ? 2 : i * bw + bw / 2} y={H + 13} class="tick" class:first={i === 0}
-                >{labelOf(b.key, gran)}</text
-              >
+              <text x={i === 0 ? 2 : i * bw + bw / 2} y={H + 13} class="tick" class:first={i === 0}>
+                {labelOf(b.key, gran)}
+              </text>
             {/if}
           {/each}
           {#if dragging}
@@ -398,13 +421,16 @@
         {#if hovered && !dragging}
           <div class="tip" style="left:{tipX}px">
             <div class="mono tiplabel">
-              {labelOf(hovered.key, gran)} · {hovered.total.toLocaleString()} events
+              {labelOf(hovered.key, gran)} · {m.count_events({
+                count: hovered.total,
+                shown: formatNumber(hovered.total)
+              })}
             </div>
             {#each sources as s (s)}
               {#if hovered.by[s]}
                 <div class="tiprow">
                   <i style="background:{chartColor(s)}"></i>{platform(s).label}<span class="grow"
-                  ></span>{hovered.by[s].toLocaleString()}
+                  ></span>{formatNumber(hovered.by[s])}
                 </div>
               {/if}
             {/each}
@@ -418,9 +444,9 @@
         <span class="lg"><i style="background:{chartColor(s)}"></i>{platform(s).label}</span>
       {/each}
       <span class="grow"></span>
-      <span class="mono muted hint"
-        >drag or click to narrow the range{useLog ? ' · rows share a log axis' : ''}</span
-      >
+      <span class="mono muted hint">
+        {m.overview_hint()}{useLog ? ` · ${m.overview_hint_log()}` : ''}
+      </span>
     </div>
   </section>
 {/if}
@@ -608,7 +634,7 @@
     color: var(--muted);
   }
   .hint {
-    opacity: 0.7;
+    opacity: 0.8; /* 0.7 left the text at 4.3:1 */
   }
 
   @media (max-width: 900px) {

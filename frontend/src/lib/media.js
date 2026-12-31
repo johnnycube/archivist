@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { safeHref } from '#lib/url.js';
 
 // Which attachments the server serves inline (see internal/adapters/rest/media.go):
@@ -18,17 +19,17 @@ export function isImage(m) {
   return IMAGE_EXT.has(mediaExt(m));
 }
 
-export function attachmentName(m) {
-  const key = (m && m.blob_key) || '';
+export function attachmentName(file) {
+  const key = (file && file.blob_key) || '';
   const fromKey = key.slice(key.lastIndexOf('/') + 1);
   if (fromKey) return fromKey;
-  const url = (m && typeof m.url === 'string' && safeHref(m.url)) || '';
+  const url = (file && typeof file.url === 'string' && safeHref(file.url)) || '';
   if (url) {
     const path = new URL(url).pathname;
     const last = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
     if (last) return last;
   }
-  return 'attachment';
+  return m.attachment_unnamed();
 }
 
 // Raster images a page may show inline from a data: URL (no SVG: it can carry

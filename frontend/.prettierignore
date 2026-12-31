@@ -1,4 +1,9 @@
 .svelte-kit/
+src/lib/paraglide/
+project.inlang/cache/
 node_modules/
 coverage/
 package-lock.json
+test-results/
+playwright-report/
+.e2e-data/

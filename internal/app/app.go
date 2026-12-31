@@ -26,17 +26,41 @@ type App struct {
 
 // Deps bundles the driven ports needed to construct the App.
 type Deps struct {
-	Events   EventRepository
-	Users    Users
-	Accounts Accounts
-	Hasher   PasswordHasher
-	Sessions Sessions
+	Events EventRepository
+	// Annotations is what users add to their events (optional). When nil,
+	// Events is used if it implements the port too — the stores do.
+	Annotations Annotations
+	Users       Users
+	Accounts    Accounts
+	Hasher      PasswordHasher
+	Sessions    Sessions
 	// Attempts backs the login throttle (optional; nil = LogInGuarded does not
 	// throttle).
 	Attempts AttemptLimiter
-	Catalog  ProviderCatalog
-	Engine   ArchiveEngine
-	Jobs     Jobs
+	// Audit records security-relevant account activity (optional; nil =
+	// nothing is recorded and the activity list is empty).
+	Audit AuditLog
+	// SecondFactors and Codes are the second factor of the password login
+	// (optional, both or neither; nil = the login never asks for a code and
+	// none can be set up).
+	SecondFactors SecondFactors
+	Codes         OneTimeCodes
+	// Passkeys and PasskeyVerifier are the login with a passkey (optional,
+	// both or neither: without them the server offers no passkeys).
+	Passkeys        Passkeys
+	PasskeyVerifier PasskeyVerifier
+	// Mailer and PublicURL are the password reset by email (optional, both
+	// or neither; it also needs Passkeys, whose store keeps the one-time
+	// tokens). PublicURL is where users reach the server (scheme://host
+	// [:port], no trailing slash): what the links in a mail point at.
+	Mailer    Mailer
+	PublicURL string
+	// Background runs work that must not delay an answer (nil = a
+	// goroutine of its own). Tests pass a function that runs it at once.
+	Background func(task func())
+	Catalog    ProviderCatalog
+	Engine     ArchiveEngine
+	Jobs       Jobs
 	// Staging holds uploaded archive parts until the worker has imported them.
 	// Required for imports.
 	Staging Staging
@@ -81,14 +105,18 @@ func New(d Deps) *App {
 		Staging: d.Staging, Limits: d.Limits, Clock: clock, Gate: gate,
 	}
 	return &App{
-		Auth:     auth,
-		Import:   imports,
-		Admin:    AdminService{Auth: auth, Import: imports},
-		Timeline: TimelineService{Events: d.Events, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs},
+		Auth:   auth,
+		Import: imports,
+		Admin:  AdminService{Auth: auth, Import: imports},
+		Timeline: TimelineService{
+			Events: d.Events, Annotations: annotationsOf(d), Clock: clock,
+			Accounts: d.Accounts, Catalog: d.Catalog, Blobs: d.Blobs, Jobs: d.Jobs,
+		},
 		Worker: Worker{
 			Jobs: d.Jobs, Catalog: d.Catalog, Engine: d.Engine,
 			Events: d.Events, Accounts: d.Accounts, Blobs: d.Blobs,
 			Staging: d.Staging, Log: log, Clock: clock, Budget: d.ImportBudget, Observer: d.ImportObserver,
+			StorageLimit: d.Limits.MaxArchiveBytes,
 		},
 	}
 }
@@ -99,4 +127,16 @@ func clockOrNow(clock func() time.Time) time.Time {
 		return clock()
 	}
 	return time.Now()
+}
+
+// annotationsOf is the Annotations port of d: the one given, else the event
+// repository when it is one, else none.
+func annotationsOf(d Deps) Annotations {
+	if d.Annotations != nil {
+		return d.Annotations
+	}
+	if a, ok := d.Events.(Annotations); ok {
+		return a
+	}
+	return nil
 }

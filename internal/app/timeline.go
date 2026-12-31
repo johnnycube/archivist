@@ -31,9 +31,16 @@ func timedOut(ctx context.Context, err error) error {
 
 // TimelineService is the use case for reading the archive.
 type TimelineService struct {
-	Events  EventRepository
-	Catalog ProviderCatalog
-	Blobs   Blobs
+	Events EventRepository
+	// Annotations is what users add to their events (optional; nil = no
+	// favourites, no notes).
+	Annotations Annotations
+	// Clock is the time source (nil = time.Now).
+	Clock func() time.Time
+	// Accounts lists the user's connections (optional; nil = none).
+	Accounts Accounts
+	Catalog  ProviderCatalog
+	Blobs    Blobs
 	// Jobs resolves media paths to their blobs (the import ledgers); nil =
 	// media is looked up under its path.
 	Jobs Jobs
@@ -63,10 +70,63 @@ func (s TimelineService) Query(ctx context.Context, q Query) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	if q, err = s.inThread(ctx, q); err != nil {
+		return Page{}, err
+	}
 	q.SkipSummary = q.Cursor != ""
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	page, err := s.Events.Timeline(ctx, q)
+	if err == nil {
+		err = s.annotateEvents(ctx, q.UserID, page.Events)
+	}
+	return page, timedOut(ctx, err)
+}
+
+// Export walks every event the query matches, in timeline order, and hands
+// them to emit page by page (MaxPageLimit events each). It is the timeline's
+// own keyset pagination driven to the end, so it holds no cursor or
+// transaction open in the store and each page runs under the read timeout.
+// The query's cursor and limit are ignored. It is not a snapshot: events an
+// import or reprocess adds, moves or removes while the export runs may be
+// missing from it or, when their date changed, appear twice. emit's error ends the export and
+// is returned as it is.
+func (s TimelineService) Export(ctx context.Context, q Query, emit func([]domain.StoredEvent) error) error {
+	q.Cursor, q.Limit = "", MaxPageLimit
+	q, err := q.Normalize()
+	if err != nil {
+		return err
+	}
+	// Once, not per page: the conversation is the one the event was in when
+	// the export began.
+	if q, err = s.inThread(ctx, q); err != nil {
+		return err
+	}
+	q.SkipSummary = true
+	for {
+		page, err := s.exportPage(ctx, q)
+		if err != nil {
+			return err
+		}
+		if len(page.Events) > 0 {
+			if err := emit(page.Events); err != nil {
+				return err
+			}
+		}
+		if page.NextCursor == "" {
+			return nil
+		}
+		q.Cursor = page.NextCursor
+	}
+}
+
+func (s TimelineService) exportPage(ctx context.Context, q Query) (Page, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	page, err := s.Events.Timeline(ctx, q)
+	if err == nil {
+		err = s.annotateEvents(ctx, q.UserID, page.Events)
+	}
 	return page, timedOut(ctx, err)
 }
 
@@ -86,10 +146,22 @@ func (s TimelineService) QueryCollapsed(ctx context.Context, q Query, rule Colla
 	if err != nil {
 		return CollapsedPage{}, err
 	}
+	if q, err = s.inThread(ctx, q); err != nil {
+		return CollapsedPage{}, err
+	}
 	q.SkipSummary = q.Cursor != ""
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	page, err := s.Events.Collapsed(ctx, q, rule)
+	if err == nil {
+		var shown []*domain.StoredEvent
+		for _, it := range page.Items {
+			if it.Event != nil {
+				shown = append(shown, it.Event)
+			}
+		}
+		err = s.annotate(ctx, q.UserID, shown)
+	}
 	return page, timedOut(ctx, err)
 }
 
@@ -107,10 +179,13 @@ func (s TimelineService) Histogram(ctx context.Context, q Query, by HistogramKey
 	// A histogram is not paginated: only the filters matter.
 	q.Cursor, q.Limit = "", 0
 	q.Search = strings.TrimSpace(q.Search)
+	q, err := s.inThread(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	var buckets []HistogramBucket
-	var err error
 	if by == HistogramByCategory {
 		buckets, err = s.Events.HistogramByCategory(ctx, q)
 	} else {
@@ -121,6 +196,8 @@ func (s TimelineService) Histogram(ctx context.Context, q Query, by HistogramKey
 
 // Event returns a single Event of the user, or ErrNotFound.
 func (s TimelineService) Event(ctx context.Context, userID, id string) (domain.StoredEvent, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
 	ev, ok, err := s.Events.Get(ctx, userID, id)
 	if err == nil && !ok {
 		err = ErrNotFound
@@ -128,7 +205,11 @@ func (s TimelineService) Event(ctx context.Context, userID, id string) (domain.S
 	if err != nil {
 		return domain.StoredEvent{}, err
 	}
-	return ev, nil
+	one := []domain.StoredEvent{ev}
+	if err := s.annotateEvents(ctx, userID, one); err != nil {
+		return domain.StoredEvent{}, err
+	}
+	return one[0], nil
 }
 
 // Sources lists the available source descriptors.
@@ -156,7 +237,8 @@ func (s TimelineService) Media(ctx context.Context, userID, eventID string, idx 
 	path := ev.SourceID + "/" + ev.Media[idx].BlobKey
 	key := path
 	if s.Jobs != nil {
-		k, ok, err := s.Jobs.MediaKey(ctx, userID, ev.ImportJobID, path)
+		// Imports from before LedgerPath may have recorded a long path as it is.
+		k, ok, err := s.Jobs.MediaKey(ctx, userID, ev.ImportJobID, LedgerPath(ev.SourceID, ev.Media[idx].BlobKey), path)
 		if err != nil {
 			return nil, "", err
 		}
@@ -172,4 +254,17 @@ func (s TimelineService) Media(ctx context.Context, userID, eventID string, idx 
 		return nil, "", err
 	}
 	return rc, path, nil
+}
+
+// Connections returns the user's connections — the accounts at the sources
+// their imports went into — for the timeline's connection filter
+// (Query.Accounts).
+func (s TimelineService) Connections(ctx context.Context, userID string) ([]SourceAccount, error) {
+	if s.Accounts == nil {
+		return nil, nil
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	list, err := s.Accounts.List(ctx, userID)
+	return list, timedOut(ctx, err)
 }

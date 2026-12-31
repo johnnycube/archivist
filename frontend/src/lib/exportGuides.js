@@ -207,6 +207,7 @@ export const EXPORT_GUIDES = [
       'message',
       'like',
       'save',
+      'collection',
       'follow',
       'follower',
       'follow_request',
@@ -268,14 +269,15 @@ export const EXPORT_GUIDES = [
     requestUrl: 'https://takeout.google.com',
     helpUrl: 'https://support.google.com/accounts/answer/3024190',
     where: 'takeout.google.com',
-    format: 'ZIP (multi-part); "My Activity" and YouTube "History" as JSON (default is HTML)',
+    format:
+      'ZIP (multi-part); "My Activity" and YouTube "History" better as JSON (default is HTML)',
     wait: 'minutes to a few days',
-    hint: 'Set "My Activity" and YouTube "History" to JSON under "Multiple formats" — the HTML default cannot be imported.',
+    hint: 'Set "My Activity" and YouTube "History" to JSON under "Multiple formats". The HTML default works too, but its times are less exact.',
     steps: [
       {
         items: [
           'Open `https://takeout.google.com` and check that the right Google account is active (top right).',
-          'Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Google Chat", "Hangouts", "Google Photos". Anything else is kept as `google.unknown`.',
+          'Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Mail", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos", "Google Play Store" (purchases, orders, installs, subscriptions, reviews). Anything else is kept as `google.unknown`.',
           'On "My Activity" click "Multiple formats" and change "Activity records" from HTML to JSON. On "YouTube and YouTube Music" click "Multiple formats" and change "History" from HTML to JSON. Confirm with OK.',
           'Optional: under "YouTube…" → "All YouTube data included" untick "videos"; under "Google Photos" pick only the albums you want — media makes the export take days and tens of GB.',
           'Click "Next step". Destination: "Send download link via email"; Frequency: "Export once"; File type: .zip (not .tgz); File size: any — 2 GB parts are fine.',
@@ -285,7 +287,7 @@ export const EXPORT_GUIDES = [
       }
     ],
     choose: [
-      'My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. With the HTML default these arrive as `MyActivity.html` / `watch-history.html` and import as one `google.unknown` event each — you would have to request the export again.',
+      'My Activity → Multiple formats → Activity records: JSON. YouTube and YouTube Music → Multiple formats → History: JSON. The HTML default (`MyActivity.html`, `watch-history.html`) is read too, but its times have no fraction of a second, an abbreviated time zone and the language of the account. Do not import both: each entry would appear twice.',
       'File type: .zip. Archivist does not read .tgz.',
       'Account language: folder and file names are localized. English and German are recognized (some French/Spanish/Italian); if a product does not show up, switch the Google account language to English and export again.',
       '"Location History (Timeline)" → Records.json holds every raw location fix — often millions of events. Leave it out if you only want places and trips.'
@@ -307,6 +309,9 @@ export const EXPORT_GUIDES = [
       'visit',
       'chrome.search',
       'chrome.visit',
+      'calendar.event',
+      'contacts.contact',
+      'mail.message',
       'maps.activity',
       'play.activity',
       'assistant.query',
@@ -322,6 +327,12 @@ export const EXPORT_GUIDES = [
       'location.point',
       'maps.saved',
       'maps.review',
+      'play.purchase',
+      'play.order',
+      'play.install',
+      'play.library',
+      'play.subscription',
+      'play.review',
       'keep.note',
       'chat.message',
       'hangouts.message',
@@ -590,6 +601,64 @@ export const EXPORT_GUIDES = [
       "Discord e-mails a download link to the account's verified address — by its own account within up to 30 days, in practice usually a few days. Download `package.zip` promptly; the link expires.",
     upload: ['Source: Discord (`discord`). Upload `package.zip` unchanged.'],
     events: ['message', 'channel', 'server', 'friend']
+  },
+  {
+    id: 'mastodon',
+    name: 'Mastodon',
+    requestUrl: '',
+    helpUrl: 'https://docs.joinmastodon.org/user/moving/#export',
+    where: 'Preferences → Import and export → Data export → Request your archive',
+    format: 'ZIP (no choice)',
+    wait: 'minutes to hours',
+    hint: 'On your server: Preferences → Import and export → Data export → "Request your archive".',
+    steps: [
+      {
+        items: [
+          'Log in to your Mastodon server in a browser (the apps do not offer the archive).',
+          'Open Preferences → "Import and export" → "Data export" (`https://<your server>/settings/export`).',
+          'Under "Request your archive" click the button.'
+        ]
+      }
+    ],
+    choose: [
+      'No options to pick. The ZIP holds your posts with their media (`outbox.json`), likes, bookmarks and your profile.',
+      'An archive can be requested once every 7 days.',
+      'The CSV files offered on the same page (follows, lists, mutes, blocks, bookmarks) are separate downloads; Archivist does not read them.',
+      'Servers older than Mastodon 4.2 deliver a `.tar.gz`: unpack it and pack its files into a ZIP.'
+    ],
+    delivery:
+      'The server e-mails you when the archive is ready and lists it on the same page, usually within minutes to hours.',
+    upload: ['Source: Mastodon (`mastodon`). Upload the ZIP unchanged.'],
+    events: ['post', 'reply', 'direct', 'boost', 'like', 'bookmark', 'profile']
+  },
+  {
+    id: 'bluesky',
+    name: 'Bluesky',
+    requestUrl: 'https://bsky.app/settings/account',
+    helpUrl: 'https://bsky.network/blog/repo-export/',
+    where: 'Settings → Account → Export my data',
+    format: 'one `.car` file (no choice)',
+    wait: 'at once',
+    hint: 'Settings → Account → "Export my data" → "Download profile data". Pack the file into a ZIP.',
+    steps: [
+      {
+        items: [
+          'Log in to Bluesky in a browser or open the app.',
+          'Open Settings → "Account" → "Export my data".',
+          'Under "Export my profile data" click "Download profile data". You get a file called `repo.car`.',
+          'Pack it into a ZIP: right-click it and choose "Compress" (macOS), "Send to → Compressed folder" (Windows) or the like.'
+        ]
+      }
+    ],
+    choose: [
+      'No options to pick. The file holds the public records of your account: posts, replies, reposts, likes, follows, blocks, lists and your profile.',
+      'Pictures and videos are not in it, only their descriptions. Nor are bookmarks, mutes and followers.',
+      'The same dialog offers your chat data (`chat.jsonl`, only the messages you sent). Archivist does not read it yet.',
+      'Accounts are named by their permanent id (`did:plc:…`), as the file does not know their handles.'
+    ],
+    delivery: 'The download starts at once.',
+    upload: ['Source: Bluesky (`bluesky`). Upload the ZIP with the `.car` file in it.'],
+    events: ['post', 'reply', 'repost', 'like', 'follow', 'block', 'list', 'profile']
   }
 ];
 

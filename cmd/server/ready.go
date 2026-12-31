@@ -13,6 +13,14 @@ import (
 // blob store must not see a HEAD request for each of them.
 const probeTTL = 10 * time.Second
 
+// probeTimeout bounds one run of a probe, whoever asked for it.
+const probeTimeout = 5 * time.Second
+
+// dbProbeTTL is the same for the database ping: short, because a database
+// that went away should show within a probe interval, and long enough that
+// a flood of /readyz requests is one pool round trip a second.
+const dbProbeTTL = time.Second
+
 // cachedProbe rate-limits a health check: the underlying probe runs at most
 // once per ttl, its verdict (nil or the error) is served from the cache in
 // between, and concurrent callers share one run instead of stampeding.
@@ -38,7 +46,13 @@ func (p *cachedProbe) check(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.checkedAt.IsZero() || p.now().Sub(p.checkedAt) >= p.ttl {
-		p.err = p.probe(ctx)
+		// The verdict is everybody's for the next ttl, so it must not be
+		// the caller's: a client that hangs up mid-probe would otherwise
+		// leave "context canceled" as the dependency's health. The probe
+		// runs under its own deadline instead.
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
+		p.err = p.probe(pctx)
+		cancel()
 		p.checkedAt = p.now()
 	}
 	if p.err != nil {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/johnnycube/archivist/internal/app"
+	"github.com/johnnycube/archivist/internal/diskfree"
 )
 
 func newFS(t *testing.T) *FS {
@@ -152,7 +153,7 @@ func TestLegacyPathRef(t *testing.T) {
 func TestCheckSpace(t *testing.T) {
 	ctx := context.Background()
 	s := newFS(t)
-	if _, ok := freeBytes(s.dir); !ok {
+	if _, ok := diskfree.Bytes(s.dir); !ok {
 		t.Skip("no statfs on this platform")
 	}
 	s.MinFree = 0

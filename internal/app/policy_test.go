@@ -83,7 +83,7 @@ func TestPasswordPolicyIsEnforcedAtSignupAndPasswordChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"short", "ME@x.com", "zzzzzzzzzz", strings.Repeat("x1", 600)} {
-		_, err := a.Auth.ChangePassword(ctx, u.ID, "password123", bad)
+		_, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, bad)
 		if !errors.Is(err, app.ErrWeakPassword) {
 			t.Errorf("ChangePassword(%.12q…) err = %v, want ErrWeakPassword", bad, err)
 		}
@@ -91,7 +91,7 @@ func TestPasswordPolicyIsEnforcedAtSignupAndPasswordChange(t *testing.T) {
 	if _, _, err := a.Auth.LogInGuarded(ctx, "me@x.com", "password123", "", ""); err != nil {
 		t.Errorf("the old password stopped working after refused changes: %v", err)
 	}
-	if _, err := a.Auth.ChangePassword(ctx, u.ID, "password123", "password456"); err != nil {
+	if _, err := a.Auth.ChangePassword(ctx, u.ID, app.Confirmation{Password: "password123"}, "password456"); err != nil {
 		t.Errorf("a good new password: %v", err)
 	}
 }
@@ -705,7 +705,7 @@ func TestSweepStagingNeverTouchesWhatAJobPointsAt(t *testing.T) {
 			if removed, err := a.Import.SweepStaging(ctx, 0); err != nil || removed != 0 || !stagedExists(t, a, ref) {
 				t.Errorf("job ref %q: sweep = %d, %v; the upload it points at must stay", form, removed, err)
 			}
-			_, _ = deps.Jobs.Delete(ctx, "u1", job.ID)
+			_, _, _ = deps.Jobs.Delete(ctx, "u1", job.ID, job.UpdatedAt)
 		}
 		if removed, _ := a.Import.SweepStaging(ctx, 0); removed != 1 {
 			t.Errorf("after the jobs are gone: removed = %d, want 1", removed)

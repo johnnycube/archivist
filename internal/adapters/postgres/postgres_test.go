@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -147,6 +148,134 @@ func TestSessionsContract(t *testing.T) {
 	})
 }
 
+func TestSecondFactorsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunSecondFactors(t, func(t *testing.T) (app.SecondFactors, porttest.Env, func(*testing.T, string)) {
+		db := emptyDB(t)
+		return postgres.NewSecondFactors(db), envOf(db), func(t *testing.T, id string) {
+			t.Helper()
+			if err := postgres.NewUsers(db).Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestConnectionsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunConnections(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestConnectionRenameContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunConnectionRename(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+// A running import's batch holds FOR KEY SHARE on its job and its connection
+// (the events' foreign keys). A rename must not wait for it, let alone
+// deadlock with it: it sees the job running and says so.
+func TestRenameDoesNotWaitForARunningImportsLocks(t *testing.T) {
+	db := emptyDB(t)
+	env, accounts, jobs := envOf(db), postgres.NewAccounts(db), postgres.NewJobs(db)
+	ctx := context.Background()
+	user := env.NewUser(t)
+	account := env.NewLabeledAccount(t, user, "reddit", "main")
+	job, err := jobs.Create(ctx, domain.ImportJob{UserID: user, Source: "reddit", Label: "main", Status: domain.JobRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{`SELECT 1 FROM import_jobs WHERE id = $1 FOR KEY SHARE`, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`} {
+		id := job.ID
+		if strings.Contains(q, "accounts") {
+			id = account
+		}
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if ok, err := accounts.Rename(short, user, account, "work"); ok || !errors.Is(err, app.ErrJobBusy) {
+		t.Fatalf("Rename beside a batch's locks = %v, %v; want ErrJobBusy at once", ok, err)
+	}
+}
+
+func TestThreadsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunThreads(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestAnnotationsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunAnnotations(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestTagsContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunTags(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db), Events: postgres.NewEvents(db),
+			Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestPasskeysContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunPasskeys(t, func(t *testing.T) (app.Passkeys, porttest.Env, func(*testing.T, string)) {
+		db := emptyDB(t)
+		return postgres.NewPasskeys(db), envOf(db), func(t *testing.T, id string) {
+			t.Helper()
+			if err := postgres.NewUsers(db).Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestAuditLogContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunAuditLog(t, func(t *testing.T) (app.AuditLog, porttest.Env, func(*testing.T, string)) {
+		db := emptyDB(t)
+		return postgres.NewAudit(db), envOf(db), func(t *testing.T, id string) {
+			t.Helper()
+			if err := postgres.NewUsers(db).Delete(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAttemptLimiterContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunAttemptLimiter(t, func(t *testing.T) app.AttemptLimiter { return postgres.NewAttempts(emptyDB(t)) })
@@ -155,6 +284,28 @@ func TestAttemptLimiterContract(t *testing.T) {
 func TestUserDeletionContract(t *testing.T) {
 	openMigrated(t)
 	porttest.RunUserDeletion(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db),
+			Events: postgres.NewEvents(db), Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestIdleUserDeletionContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunIdleUserDeletion(t, func(t *testing.T) porttest.Store {
+		db := emptyDB(t)
+		return porttest.Store{
+			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db),
+			Events: postgres.NewEvents(db), Jobs: postgres.NewJobs(db), Sessions: postgres.NewSessions(db, time.Hour),
+		}
+	})
+}
+
+func TestPasswordReplacementContract(t *testing.T) {
+	openMigrated(t)
+	porttest.RunPasswordReplacement(t, func(t *testing.T) porttest.Store {
 		db := emptyDB(t)
 		return porttest.Store{
 			Users: postgres.NewUsers(db), Accounts: postgres.NewAccounts(db),
@@ -295,5 +446,63 @@ func TestDeleteUserCascades(t *testing.T) {
 		if n != 1 {
 			t.Errorf("%s has %d rows after deleting one of two users, want the other user's 1", table, n)
 		}
+	}
+}
+
+// PasswordHash is what a login reads after it created its session: it must
+// wait for a password replacement in flight and return what that committed,
+// or the session would pass its re-check on the old hash and outlive the
+// change (the replacement's DELETE had not seen it).
+func TestPasswordHashWaitsForAReplacementInFlight(t *testing.T) {
+	openMigrated(t)
+	db := emptyDB(t)
+	users := postgres.NewUsers(db)
+	ctx := context.Background()
+	u, err := users.Create(ctx, "me@example.com", "old-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What ReplacePassword does, held open before its commit.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash='new-hash' WHERE id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A login's session still goes in meanwhile (that is the race) ...
+	sessions := postgres.NewSessions(db, time.Hour)
+	if err := sessions.Create(ctx, "late-session", u.ID, time.Now()); err != nil {
+		t.Fatalf("session insert during a replacement: %v", err)
+	}
+	// ... but its re-check does not come back with the old hash.
+	type result struct {
+		hash string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		hash, _, err := users.PasswordHash(ctx, u.ID)
+		done <- result{hash, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("PasswordHash returned %q, %v while the replacement was in flight", r.hash, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || r.hash != "new-hash" {
+			t.Errorf("PasswordHash after the commit = %q, %v; want new-hash", r.hash, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("PasswordHash did not return after the commit")
 	}
 }

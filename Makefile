@@ -1,6 +1,6 @@
 # Archivist — developer tasks. See docs/development.md for context; `make help` lists targets.
 .DEFAULT_GOAL := help
-.PHONY: help setup tools web build run run-pg test test-pg test-s3 vet fmt lint cover audit mutate check check-fast \
+.PHONY: help setup tools web build run run-pg test e2e test-pg test-s3 vet fmt lint cover audit mutate check check-fast \
         tidy docker dev-db dev-db-podman dev-db-stop dev-s3 dev-s3-stop migrate-blobs clean distclean demo export-docs icons
 
 # Task-runner contract (fleetlint taskrunner/targets): fmt, lint, test, cover,
@@ -21,7 +21,7 @@ S3_TEST_ENV = BLOB_S3_TEST_ENDPOINT="$(BLOB_S3_ENDPOINT)" BLOB_S3_TEST_ACCESS_KE
 # Override with `make dev-db CONTAINER=docker`.
 CONTAINER ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
 # Keep in step with docker-compose.yml and deploy/compose.s3.yml.
-PG_IMAGE ?= docker.io/library/postgres:16.15-alpine
+PG_IMAGE ?= docker.io/library/postgres:16.16-alpine
 # SILO, the maintained MinIO fork (MinIO's community images ended in 2025).
 S3_IMAGE ?= docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
 
@@ -44,16 +44,20 @@ build: web ## Build UI + Go binaries (-trimpath: reproducible, no build-machine 
 	go build -trimpath ./...
 
 run: ## Run the server with the in-memory store + demo data (http://localhost:8080)
-	DATABASE_URL=memory ALLOW_SIGNUP=1 SEED_DEMO=$${SEED_DEMO:-1} COOKIE_SECURE=0 LOG_FORMAT=text go run ./cmd/server
+	DATABASE_URL=memory ALLOW_SIGNUP=1 SEED_DEMO=$${SEED_DEMO:-1} COOKIE_SECURE=0 LOG_FORMAT=text PUBLIC_URL=$${PUBLIC_URL:-http://localhost:8080} go run ./cmd/server
 
 run-pg: ## Run the server against $(DATABASE_URL) + the dev S3 blob store (make dev-db dev-s3 first)
-	DATABASE_URL="$(DATABASE_URL)" MIGRATE=1 ALLOW_SIGNUP=1 COOKIE_SECURE=0 LOG_FORMAT=text \
+	DATABASE_URL="$(DATABASE_URL)" MIGRATE=1 ALLOW_SIGNUP=1 COOKIE_SECURE=0 LOG_FORMAT=text PUBLIC_URL=$${PUBLIC_URL:-http://localhost:8080} \
 	  BLOB_S3_ENDPOINT="$(BLOB_S3_ENDPOINT)" BLOB_S3_ACCESS_KEY="$(BLOB_S3_ACCESS_KEY)" BLOB_S3_SECRET_KEY="$(BLOB_S3_SECRET_KEY)" \
 	  go run ./cmd/server
 
 test: ## All tests with the race detector (Postgres and S3 integration tests skip without their env)
 	go test -race -shuffle=on ./...
 	cd frontend && npx vitest run
+
+e2e: web ## Browser tests (Playwright + axe) against the real server with demo data; E2E_CHROMIUM=/path uses a browser of the machine
+	go build -o /dev/null ./cmd/server # compile here, not inside the time Playwright gives its server to start
+	cd frontend && npx playwright test
 
 test-pg: ## Run all Go tests including the Postgres AND S3 integration tests (make dev-db dev-s3)
 	DATABASE_URL="$(DATABASE_URL)" $(S3_TEST_ENV) go test ./...
@@ -68,7 +72,7 @@ fmt: ## Format in place: gofumpt + goimports (golangci-lint fmt), prettier (fron
 	golangci-lint fmt ./...
 	cd frontend && npx prettier --write .
 
-lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prettier, eslint, actionlint, zizmor, shellcheck, toolchain drift
+lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prettier, eslint, actionlint, zizmor, shellcheck, toolchain drift, the Helm chart
 	golangci-lint fmt --diff ./...
 	golangci-lint run ./...
 	cd frontend && npx prettier --check . && npx eslint --max-warnings=0 .
@@ -76,6 +80,7 @@ lint: ## Format check + linters: golangci-lint (ratcheted, .golangci.yml), prett
 	zizmor --offline --min-severity medium .github/workflows
 	shellcheck $$(git ls-files '*.sh')
 	scripts/check-toolchain.sh
+	scripts/check-chart.sh
 
 cover: ## Tests with coverage; fail below the floors (.testcoverage.yml, frontend/vitest.config.js)
 	go test -coverprofile=cover.out -coverpkg=./... ./...
@@ -104,7 +109,10 @@ tidy: ## go mod tidy + verify (dependencies are not vendored)
 	go mod tidy && go mod verify
 
 docker: ## Build and run the stack (app + postgres; S3: add deploy/compose.s3.yml) via Docker
-	docker compose up --build
+	@# With uncommitted changes it is not that commit, so none is named.
+	if [ -z "$$(git status --porcelain 2>&1)" ]; then \
+		export COMMIT="$$(git rev-parse HEAD)" COMMIT_DATE="$$(git log -1 --format=%cI)"; \
+	fi; docker compose up --build
 
 dev-db: ## Start a throwaway PostgreSQL 16 on 127.0.0.1:5432 (podman or docker)
 	@test -n "$(CONTAINER)" || { echo "dev-db: neither podman nor docker found in PATH — install one, or point DATABASE_URL at your own PostgreSQL"; exit 1; }
@@ -147,7 +155,7 @@ icons: ## Render the favicon/app icons in frontend/static from favicon.svg (resv
 	$(MAKE) web
 
 clean: ## Remove caches and local binaries (keeps the committed internal/webui/dist)
-	rm -rf frontend/.svelte-kit frontend/node_modules/.vite
+	rm -rf frontend/.svelte-kit frontend/node_modules/.vite frontend/test-results frontend/playwright-report frontend/.e2e-data
 	rm -f archivist server archivist-demo
 	go clean
 

@@ -1,0 +1,681 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "about_api": "API description",
+  "about_build": "This installation",
+  "about_commit": "Commit",
+  "about_commit_date": "Commit date",
+  "about_docs": "Documentation",
+  "about_failed": "The version could not be loaded: {error}",
+  "about_go_version": "Go version",
+  "about_lead": "A timeline of your own data, from the exports of your accounts, on your own server.",
+  "about_licence": "Open source under the MIT licence.",
+  "about_links": "Links",
+  "about_log_in": "[Log in] to see which version runs here.",
+  "about_modified": "with uncommitted changes",
+  "about_platform": "Platform",
+  "about_releases": "Release notes",
+  "about_report": "Report a problem",
+  "about_source": "Source code",
+  "about_title": "About Archivist",
+  "about_version": "Version",
+  "account_delete_button": "Delete my account and all data",
+  "account_delete_mistyped": "Type the confirmation phrase exactly",
+  "account_delete_note": "Deletes your account and your entire archive — every imported event, media file, and import record. There is no undo.",
+  "account_delete_phrase": "delete my archive",
+  "account_delete_title": "Delete account",
+  "account_delete_type": "Type **{phrase}** to confirm",
+  "account_signed_in_as": "Signed in as",
+  "action_add": "Add",
+  "action_back": "Back",
+  "action_back_to_login": "Back to the login",
+  "action_cancel": "Cancel",
+  "action_close": "Close",
+  "action_collapse_all": "Collapse all",
+  "action_copied": "Copied",
+  "action_create_account": "Create account",
+  "action_delete": "Delete",
+  "action_download_file": "Download as a file",
+  "action_expand_all": "Expand all",
+  "action_import": "Import",
+  "action_link": "Link",
+  "action_log_in": "Log in",
+  "action_log_out": "Log out",
+  "action_ok": "OK",
+  "action_opening": "Opening…",
+  "action_remove": "Remove",
+  "action_removing": "Removing…",
+  "action_rename": "Rename",
+  "action_reprocess": "Reprocess",
+  "action_save": "Save",
+  "action_set_up": "Set up",
+  "action_sign_out": "Sign out",
+  "action_sign_up": "Sign up",
+  "action_signing_out": "Signing out…",
+  "action_switch_off": "Switch off",
+  "action_switch_on": "Switch on",
+  "activity_logged_in": "Logged in with the password",
+  "activity_logged_in_passkey": "Logged in with the passkey",
+  "activity_logged_in_passkey_named": "Logged in with the passkey “{name}”",
+  "activity_logged_in_provider": "Logged in through {provider}",
+  "activity_logged_in_provider_unnamed": "Logged in through an identity provider",
+  "activity_login_linked": "Linked a login at {provider}",
+  "activity_login_linked_unnamed": "Linked a login at an identity provider",
+  "activity_login_unlinked": "Removed a login at {provider}",
+  "activity_login_unlinked_unnamed": "Removed a login at an identity provider",
+  "activity_logins_unlinked": "Linked logins removed by the operator",
+  "activity_note": "Logins and changes to this account, newest first. If something here was not you, change your password and sign out the other sessions.",
+  "activity_other_sessions_revoked": "Signed out all other sessions",
+  "activity_passkey_added": "Passkey added",
+  "activity_passkey_added_named": "Passkey “{name}” added",
+  "activity_passkey_cloned": "A login with the passkey was refused: a copy of it seems to be in use. Remove it.",
+  "activity_passkey_cloned_named": "A login with the passkey “{name}” was refused: a copy of it seems to be in use. Remove it.",
+  "activity_passkey_removed": "Passkey removed",
+  "activity_passkey_removed_named": "Passkey “{name}” removed",
+  "activity_passkeys_removed": "All passkeys removed by the operator",
+  "activity_password_changed": "Password changed",
+  "activity_password_reset": "Password reset by the operator",
+  "activity_password_reset_email": "Password reset through a link sent by email",
+  "activity_recovery_code_used": "A recovery code was used to log in",
+  "activity_recovery_codes_replaced": "New recovery codes created",
+  "activity_session_revoked": "Signed out a session",
+  "activity_signed_up": "Account created",
+  "activity_title": "Recent activity",
+  "activity_two_factor_disabled": "Two-factor login switched off",
+  "activity_two_factor_enabled": "Two-factor login switched on",
+  "activity_two_factor_reset": "Two-factor login switched off by the operator",
+  "activity_unknown": "Unknown activity",
+  "attachment_alt": "attached media",
+  "attachment_download": "Download {name}",
+  "attachment_external": "(external link)",
+  "attachment_not_stored": "(not stored)",
+  "attachment_not_stored_title": "Not stored with the import",
+  "attachment_open": "Open (external) {name}",
+  "attachment_unnamed": "attachment",
+  "category_connection": "connection",
+  "category_consumption": "consumption",
+  "category_content": "content",
+  "category_media": "media",
+  "category_message": "message",
+  "category_other": "other",
+  "category_profile": "profile",
+  "category_reaction": "reaction",
+  "category_save": "save",
+  "client_on": "{browser} on {system}",
+  "client_unknown": "Unknown device",
+  "cluster_collapse": "collapse {events}",
+  "cluster_failed": "could not load",
+  "cluster_loading": "loading {events}…",
+  "cluster_loading_more": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "loading {shown} more…",
+        "form=other": "loading {shown} more…"
+      }
+    }
+  ],
+  "cluster_members_failed": "could not load members ({reason})",
+  "cluster_no_match": "no members match the current filters",
+  "cluster_remaining": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} remaining",
+        "form=other": "{shown} remaining"
+      }
+    }
+  ],
+  "cluster_retry": "retry",
+  "cluster_show_more": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "show {shown} more",
+        "form=other": "show {shown} more"
+      }
+    }
+  ],
+  "connection_unknown": "unknown connection",
+  "connections_new_label": "New label of {connection}",
+  "connections_none": "An import creates the connection its label names.",
+  "connections_note": "A rename keeps the events and takes the connection's imports along. An import under a label no connection of the source has starts a new connection.",
+  "connections_rename": "Rename {connection}",
+  "connections_title": "Connections",
+  "count_days": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} day",
+        "form=other": "{shown} days"
+      }
+    }
+  ],
+  "count_event_types": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} event type",
+        "form=other": "{shown} event types"
+      }
+    }
+  ],
+  "count_events": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} event",
+        "form=other": "{shown} events"
+      }
+    }
+  ],
+  "count_events_of_type": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} {type} event",
+        "form=other": "{shown} {type} events"
+      }
+    }
+  ],
+  "count_location_points": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} location point",
+        "form=other": "{shown} location points"
+      }
+    }
+  ],
+  "count_months": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} month",
+        "form=other": "{shown} months"
+      }
+    }
+  ],
+  "count_pages_visited": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} page visited",
+        "form=other": "{shown} pages visited"
+      }
+    }
+  ],
+  "count_parts": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} part",
+        "form=other": "{shown} parts"
+      }
+    }
+  ],
+  "count_searches": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} search",
+        "form=other": "{shown} searches"
+      }
+    }
+  ],
+  "count_tracks_played": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} track played",
+        "form=other": "{shown} tracks played"
+      }
+    }
+  ],
+  "count_videos_watched": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} video watched",
+        "form=other": "{shown} videos watched"
+      }
+    }
+  ],
+  "count_weeks": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} week",
+        "form=other": "{shown} weeks"
+      }
+    }
+  ],
+  "count_years": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} year",
+        "form=other": "{shown} years"
+      }
+    }
+  ],
+  "event_by": "by {name}",
+  "event_discard_note": "Discard the note you have not saved?",
+  "event_favourite": "Favourite",
+  "event_favourite_add": "Mark as a favourite",
+  "event_favourite_remove": "Remove from your favourites",
+  "event_no_title": "(no title)",
+  "event_note_hint": "Only you see this. It is not part of the imported data.",
+  "event_note_save": "Save the note",
+  "event_open": "Open this {type} event",
+  "event_tag_hint": "Add a tag, then Enter",
+  "event_tag_remove": "Remove this tag",
+  "event_tag_remove_named": "Remove the tag {tag}",
+  "event_thread": "Show the conversation",
+  "event_thread_note": "Show only the events of this conversation",
+  "event_undated": "undated",
+  "event_your_note": "Your note",
+  "event_your_tags": "Your tags",
+  "export_download": "Download events",
+  "export_note": "Every event of your archive as one file, one JSON object per line, newest first. The last line says that the export is complete; a file without it was cut off. Photos and other media are not part of it — your original archives are kept on the server.",
+  "export_title": "Export",
+  "filter_category": "Category",
+  "filter_clear": "Clear filters",
+  "filter_connection": "Connection",
+  "filter_connection_note": "Accounts of one source, by the label given at import. Counts are of all events.",
+  "filter_connection_unknown": "The connections could not be loaded. Click to take this filter off.",
+  "filter_favourites": "Favourites only",
+  "filter_favourites_note": "Events you marked with a star. Open an event to mark it or add a note.",
+  "filter_from": "From",
+  "filter_group": "Group repetitive events",
+  "filter_group_note": "Runs of plays, watches and other repeats fold into one card.",
+  "filter_hide": "Hide consumption",
+  "filter_hide_note": "Leave out consumption events (plays, watches, visits) from the timeline and the chart",
+  "filter_high_category": "high-volume category",
+  "filter_high_source": "high-volume source",
+  "filter_high_type": "high-volume type",
+  "filter_search": "Search",
+  "filter_search_hint": "full-text…",
+  "filter_source": "Source",
+  "filter_tag": "Tag",
+  "filter_tag_note": "Your own tags. Several: events with any of them. Counts are of all events.",
+  "filter_to": "To",
+  "filter_type": "Type",
+  "filter_view": "View",
+  "footer_about": "About",
+  "footer_guides": "Export guides per service",
+  "footer_how_to": "How to get your data",
+  "footer_version": "Version {version}",
+  "help_cap": "One upload may be at most **{size}** by default, all parts together (the server operator can raise `MAX_UPLOAD_MB`).",
+  "help_delivery": "How long it takes, how it arrives",
+  "help_lead": "Every service below must hand you a copy of your data on request. Ask for it as described, **pick the options in the yellow boxes** — a wrong format usually means waiting days for a second export — then upload the ZIP on the [Import] page.",
+  "help_official": "Official help article ↗",
+  "help_open_request": "Open the request page ↗",
+  "help_options": "Choose these options",
+  "help_parts": "**Split exports** (Google Takeout, Facebook, Instagram, Snapchat, X): select *all* parts in the one file dialog; they are imported as one archive.",
+  "help_result": "What you get",
+  "help_unchanged": "Upload the ZIP **unchanged** — do not unpack or re-pack it (Telegram is the exception: you zip its folder yourself).",
+  "help_unknown": "Whatever Archivist does not recognise is kept as `{type}`; re-importing never duplicates events.",
+  "help_upload": "Upload to Archivist",
+  "help_uploading": "Uploading, for every service",
+  "help_verified": "Steps checked against the vendors' help pages as of {month}. Menus change — when in doubt, follow the linked official article.",
+  "help_where": "Where to request it",
+  "import_all_known": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "Already archived — the one event matched an earlier import and was refreshed.",
+        "form=other": "Already archived — all {shown} events matched an earlier import and were refreshed."
+      }
+    }
+  ],
+  "import_copy": "Copy report",
+  "import_copy_failed": "Could not copy: {reason}",
+  "import_copy_note": "Copy the coverage report (counts and file names, no content) for an issue",
+  "import_delete_done": "This removes the import, its preserved archive, and the events it added. Events also contained in a later import are kept.",
+  "import_delete_other": "This removes the import and its uploaded archive.",
+  "import_delete_question": "Delete this {source} import?",
+  "import_done": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "Imported {shown} event",
+        "form=other": "Imported {shown} events"
+      }
+    }
+  ],
+  "import_events": "Events",
+  "import_experimental": "Experimental: this importer was written from the documented export format and tested with synthetic exports only. Whatever it does not recognise is still kept (as `{type}`), and the archive is preserved, so a later fix reaches your data by reprocessing. Please [report what it gets wrong].",
+  "import_failed": "import failed",
+  "import_file": "Archive (.zip) — select all parts of a split export",
+  "import_generic": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} generic",
+        "form=other": "{shown} generic"
+      }
+    }
+  ],
+  "import_how_to_request": "How to request this export →",
+  "import_known": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} already archived",
+        "form=other": "{shown} already archived"
+      }
+    }
+  ],
+  "import_label": "Connection label",
+  "import_label_short": "Label",
+  "import_mapped": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} mapped",
+        "form=other": "{shown} mapped"
+      }
+    }
+  ],
+  "import_new": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} new",
+        "form=other": "{shown} new"
+      }
+    }
+  ],
+  "import_no_file": "Choose a .zip first",
+  "import_none": "No imports yet.",
+  "import_note": "Request your archive from each service, then upload the .zip here unchanged. Anything the importer can't map is kept as `{type}` — nothing is dropped. Re-importing the same archive is idempotent: events you already archived are refreshed in place, never duplicated. Each import reports how many events were new versus already archived.",
+  "import_parts_chosen": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} part, imported as one archive",
+        "form=other": "{shown} parts, imported as one archive"
+      }
+    }
+  ],
+  "import_queued": "Queued…",
+  "import_read": "{percent}% of archive read",
+  "import_recent": "Recent imports",
+  "import_reprocess_note": "Re-derive this import's events from the preserved archive",
+  "import_running": "Importing…",
+  "import_running_percent": "Importing… {percent}%",
+  "import_source": "Source",
+  "import_source_experimental": "{name} ({id}) — experimental",
+  "import_sources": "Supported sources",
+  "import_status": "Status",
+  "import_status_done": "done",
+  "import_status_error": "error",
+  "import_status_queued": "queued",
+  "import_status_running": "running",
+  "import_stop": "Stop this import",
+  "import_stop_note": "Events it saved so far are kept; delete the import afterwards to remove them.",
+  "import_stop_question": "Stop this {source} import?",
+  "import_stopping": "Stopping…",
+  "import_superseded": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} superseded removed",
+        "form=other": "{shown} superseded removed"
+      }
+    }
+  ],
+  "import_title": "Import an export",
+  "import_uploading": "Uploading…",
+  "import_uploading_percent": "Uploading… {percent}%",
+  "import_when": "When",
+  "label_control": "A label cannot contain control or invisible characters.",
+  "label_empty": "A label cannot be empty.",
+  "label_taken": "Another connection of this source has that label.",
+  "label_too_long": "The label is too long: {bytes} of {max} bytes.",
+  "loading": "Loading…",
+  "login_code": "Code",
+  "login_code_intro": "Enter the six-digit code from your authenticator app for {email}, or one of your recovery codes.",
+  "login_continue_with": "Continue with {provider}",
+  "login_email": "Email",
+  "login_email_example": "you@example.com",
+  "login_error_denied": "The identity provider refused the login.",
+  "login_error_email_in_use": "An account with this email already exists. Log in with its password, then link the provider on the account page.",
+  "login_error_email_unverified": "The identity provider has not verified your email address, so no account can be created from it.",
+  "login_error_expired": "The login attempt expired or did not match; try again.",
+  "login_error_failed": "Login with the identity provider failed; try again.",
+  "login_error_no_account": "There is no account for this login. Ask the operator to create one.",
+  "login_error_no_email": "The identity provider did not supply an email address.",
+  "login_forgot": "Forgot your password?",
+  "login_no_signup": "New accounts are created by the operator of this server.",
+  "login_or": "or",
+  "login_reset_intro": "Enter the email address of your account to get a link by mail.",
+  "login_reset_send": "Send the link",
+  "login_reset_sent": "If an account has the address {email}, a mail with a link is on its way. The link works once, for 30 minutes. Look in the spam folder too.",
+  "login_title": "Your personal archive",
+  "login_with_passkey": "Log in with a passkey",
+  "logins_another": "Another login at {provider}",
+  "logins_error_denied": "The identity provider refused the request.",
+  "logins_error_expired": "The link attempt expired or did not match; try again.",
+  "logins_error_failed": "Linking failed; try again.",
+  "logins_error_identity_taken": "That login already belongs to another account.",
+  "logins_linked": "Linked {provider}. You can now log in through it.",
+  "logins_linked_on": "linked {date}",
+  "logins_linked_unnamed": "The login is linked. You can now log in through it.",
+  "logins_note": "Each linked login can open this account, as your password does. Remove any you do not recognise; removing one signs out every other session. Linking takes you to the provider and back.",
+  "logins_password": "Password (confirms linking or removing a login)",
+  "logins_provider_gone": "provider no longer configured",
+  "logins_removed": "Removed the login. Other devices were signed out.",
+  "logins_title": "Linked logins",
+  "nav_account": "Account",
+  "nav_help": "Help",
+  "nav_import": "Import",
+  "nav_timeline": "Timeline",
+  "note_too_long": "The note is too long: {bytes} of {max} bytes.",
+  "overview_auto": "AUTO",
+  "overview_auto_note": "Auto: log scale when one bucket or source dwarfs the rest (≥ 20× the median bucket, or ≥ 90 % of all events)",
+  "overview_automatic": "auto",
+  "overview_chart_rows": "Small multiples: one bar chart row per source ({sources}) of archived events {per}, log scale, shared time axis. Drag or click to narrow the date range.",
+  "overview_chart_stacked": "Stacked bar chart of archived events {per}, colored by source. Drag or click to narrow the date range.",
+  "overview_day": "day",
+  "overview_hint": "drag or click to narrow the range",
+  "overview_hint_log": "rows share a log axis",
+  "overview_linear": "LIN",
+  "overview_linear_note": "Linear stacked bars — segments add up to the bucket total",
+  "overview_log": "LOG",
+  "overview_log_bucket": "Switched to a log scale automatically: the busiest bucket is ≥ 20× the median bucket. Rows are not stacked; heights are log1p(count) on a shared axis.",
+  "overview_log_chosen": "Log scale: one row per source, heights are log1p(count) on a shared axis.",
+  "overview_log_note": "Log scale — one row per source on a shared log1p axis; true counts in the tooltip",
+  "overview_log_scale": "LOG SCALE",
+  "overview_log_source": "Switched to a log scale automatically: {source} is ≥ 90 % of all events. Rows are not stacked; heights are log1p(count) on a shared axis.",
+  "overview_month": "month",
+  "overview_peak": "peak {shown} / {unit}",
+  "overview_per_day": "per day",
+  "overview_per_month": "per month",
+  "overview_per_week": "per week",
+  "overview_per_year": "per year",
+  "overview_range": "ARCHIVE · {from} → {to}",
+  "overview_row": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{source}: {shown} event in range, {peak}",
+        "form=other": "{source}: {shown} events in range, {peak}"
+      }
+    }
+  ],
+  "overview_scale": "Value scale",
+  "overview_title": "Archive overview: events over time by source",
+  "overview_week": "week",
+  "overview_year": "year",
+  "passkey_add": "Add a passkey",
+  "passkey_added": "Passkey added. You can log in with it from the login page.",
+  "passkey_error_address": "Passkeys do not work at this address. They need the address the server was set up for, over https.",
+  "passkey_error_cancelled": "Nothing was chosen: the request was cancelled or timed out.",
+  "passkey_error_exists": "This device already holds a passkey for this account.",
+  "passkey_error_failed": "The passkey could not be used.",
+  "passkey_error_unsupported": "This device cannot make the kind of passkey the server asks for.",
+  "passkey_intro": "A passkey logs you in with your fingerprint, face or device PIN instead of the password. It lives on your device or in your password manager, and works only at this server's address. Your password stays as another way in.",
+  "passkey_intro_provider": "A passkey logs you in with your fingerprint, face or device PIN instead of the password. It lives on your device or in your password manager, and works only at this server's address. Your password or provider login stays as another way in.",
+  "passkey_name": "Name for a new passkey (optional)",
+  "passkey_name_example": "e.g. Laptop",
+  "passkey_name_too_long": "That name is too long; use a shorter one.",
+  "passkey_password": "Password (confirms adding or removing)",
+  "passkey_removed": "Passkey removed.",
+  "passkey_title": "Passkeys",
+  "passkey_unsupported": "This browser cannot create passkeys.",
+  "passkey_unused": "added {added}, not used yet",
+  "passkey_used": "added {added}, last used {used}",
+  "password": "Password",
+  "password_change": "Change password",
+  "password_change_note": "Changing your password signs out every other session.",
+  "password_changed": "Password changed. Other devices were signed out.",
+  "password_confirms_change": "Password (confirms the change)",
+  "password_current": "Current password",
+  "password_different": "The two passwords are not the same.",
+  "password_first": "Enter your password below first",
+  "password_missing": "Enter a new password.",
+  "password_new": "New password",
+  "password_new_hint": "(min {min} chars)",
+  "password_new_long": "New password (min. {min} characters)",
+  "password_not_repeated": "New passwords do not match",
+  "password_repeat": "The same again",
+  "password_repeat_new": "Repeat new password",
+  "password_set": "Set the password",
+  "password_set_note": "This account logs in through an identity provider. A password lets you log in without it; setting one signs out every other session. You must have logged in within the last 10 minutes.",
+  "password_set_one": "Set a password",
+  "password_too_short": "A password has at least {min} characters.",
+  "range_all": "All time",
+  "range_all_note": "The whole archive",
+  "range_clear": "Clear the date range",
+  "range_clear_note": "Clear the date range (back to all time)",
+  "range_custom": "Custom range: {range}",
+  "range_days": "Weeks and days",
+  "range_from": "from {day}",
+  "range_label": "RANGE",
+  "range_months": "Months",
+  "range_no_events": "no events",
+  "range_title": "Date range navigator",
+  "range_until": "until {day}",
+  "range_week": "Week {week}, {from} – {to}",
+  "range_week_short": "W{week}",
+  "range_weekdays": "Mo Tu We Th Fr Sa Su",
+  "range_years": "Years",
+  "reauth_needed": "Log in again to confirm this (see below), then repeat it within 10 minutes.",
+  "reauth_no_provider": "Log out, log in again, and come back to this page.",
+  "reauth_note": "This account has no password, so changes like this one are confirmed by a recent login. Log in through your provider again, come back to this page and repeat the change within 10 minutes.",
+  "reauth_title": "Log in again to confirm",
+  "recovery_file_created": "Created {date}",
+  "recovery_file_keep": "Keep them where your password is not.",
+  "recovery_file_title": "Archivist recovery codes",
+  "recovery_file_title_for": "Archivist recovery codes for {email}",
+  "recovery_file_use": "Each code logs you in once, in place of the code from your authenticator app.",
+  "rename_failed": "The connection could not be renamed.",
+  "reset_done": "Your password is changed, and the account is logged out everywhere.",
+  "reset_expired": "This link does not work any more. A link works once, for 30 minutes, and only until the password is changed.",
+  "sessions_last_used": "last used {date}",
+  "sessions_note": "Where this account is signed in. Sign out any you do not recognise, then change your password. The device name is what the browser reported at login.",
+  "sessions_others_signed_out": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "Signed out one other session.",
+        "form=other": "Signed out {shown} other sessions."
+      }
+    }
+  ],
+  "sessions_sign_out_others": "Sign out all other sessions",
+  "sessions_signed_out": "Signed out {device}.",
+  "sessions_since": "signed in {date}",
+  "sessions_this_one": "{device} (this one)",
+  "sessions_title": "Sessions",
+  "sessions_unavailable": "The sessions could not be loaded.",
+  "source_unknown": "unknown",
+  "tag_comma": "A tag cannot contain a comma.",
+  "tag_control": "A tag cannot contain control or invisible formatting characters.",
+  "tag_empty": "A tag needs at least one character.",
+  "tag_too_long": "A tag is at most {max} bytes; this one has {bytes}.",
+  "tag_too_many": "An event has at most {max} tags.",
+  "thread_gone": "That conversation is not in your archive (any more).",
+  "thread_leave": "Show all events",
+  "thread_title": "Conversation",
+  "timeline_consumption": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} consumption",
+        "form=other": "{shown} consumption"
+      }
+    }
+  ],
+  "timeline_consumption_note": "high-volume consumption events (plays, watches, visits)",
+  "timeline_empty": "No events yet — [import an export].",
+  "timeline_end": "· beginning of archive ·",
+  "timeline_gap": "{years} {months}",
+  "timeline_grouped": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} repetitive event grouped",
+        "form=other": "{shown} repetitive events grouped"
+      }
+    }
+  ],
+  "timeline_keys": "drag dates to filter · j / k navigate · enter opens / toggles a group",
+  "timeline_loading": "loading…",
+  "timeline_more": "Load more",
+  "timeline_no_date": "NO DATE",
+  "twofactor_code": "Code from the app",
+  "twofactor_codes_left": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} recovery code is left.",
+        "form=other": "{shown} recovery codes are left."
+      }
+    }
+  ],
+  "twofactor_codes_replaced": "New recovery codes created. The old ones no longer work.",
+  "twofactor_key": "Key",
+  "twofactor_new_codes": "New recovery codes",
+  "twofactor_off": "Off. With it on, logging in with your password also asks for a six-digit code from an authenticator app on your phone, so a stolen password alone does not open your archive. Logins through an identity provider are not asked for the code.",
+  "twofactor_on": "On: logging in with your password also asks for a code from your authenticator app.",
+  "twofactor_on_since": "On since {date}: logging in with your password also asks for a code from your authenticator app.",
+  "twofactor_qr": "QR code for the authenticator app",
+  "twofactor_save_codes": "Save these recovery codes now.",
+  "twofactor_save_codes_why": "Each one logs you in once if you lose your phone; they are not shown again.",
+  "twofactor_scan": "Scan this with an authenticator app (or type the key into it), then enter the six-digit code the app shows, within 15 minutes. Nothing changes until you do.",
+  "twofactor_switched_off": "Two-factor login is off. Your password logs in alone again.",
+  "twofactor_switched_on": "Two-factor login is on.",
+  "twofactor_title": "Two-factor login",
+  "upload_failed": "upload failed — connection lost"
+}

@@ -611,3 +611,76 @@ func TestStalledUploadTimesOut(t *testing.T) {
 		t.Errorf("stalled upload left %d staged files behind", n)
 	}
 }
+
+// Nothing the API answers may be kept by a cache: not by a shared one, and
+// not by the browser's own for the back button after a logout.
+func TestAPIResponsesAreNotCached(t *testing.T) {
+	h := newHandler(t)
+	session := signup(t, h)
+	for _, tc := range []struct {
+		method, url string
+		cookies     []*http.Cookie
+	}{
+		{"GET", "/api/auth/me", []*http.Cookie{session}},
+		{"GET", "/api/auth/me", nil}, // errors too
+		{"GET", "/api/events", []*http.Cookie{session}},
+		{"GET", "/api/imports", []*http.Cookie{session}},
+		{"GET", "/api/sources", nil},
+		{"GET", "/api/no-such-route", nil},
+	} {
+		rec := request(h, tc.method, tc.url, "", nil, tc.cookies...)
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s %s (%d): Cache-Control = %q; want no-store", tc.method, tc.url, rec.Code, got)
+		}
+	}
+	// A request the CSRF check refuses is answered with the same headers.
+	rec := request(h, "POST", "/api/auth/logout", "", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("cross-site POST = %d, Cache-Control %q, nosniff %q; want 403 with the common headers",
+			rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("X-Content-Type-Options"))
+	}
+	// The app's own files are not the API's business.
+	if got := request(h, "GET", "/healthz", "", nil).Header().Get("Cache-Control"); got == "no-store" {
+		t.Errorf("/healthz: Cache-Control = %q; the rule is for /api/ only", got)
+	}
+}
+
+// One client's requests to the API are bounded over all routes: each costs a
+// session lookup, whoever sends it.
+func TestAPIHasAnOverallRateLimitPerClient(t *testing.T) {
+	srv := rest.New(newApp(t), false)
+	srv.APIRate = 5
+	h := srv.Handler()
+	get := func(url, addr string) *httptest.ResponseRecorder {
+		return request(h, "GET", url, "", map[string]string{"RemoteAddr": addr})
+	}
+	for i := range 5 {
+		if rec := get("/api/auth/me", "198.51.100.7:1000"); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("request %d was limited; want 5 allowed", i+1)
+		}
+	}
+	rec := get("/api/sources", "198.51.100.7:1001") // another route and port, the same client
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("6th request = %d, Retry-After %q; want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	// Another client has a budget of its own; probes and the app's files are
+	// not counted.
+	if rec := get("/api/sources", "198.51.100.8:1000"); rec.Code != http.StatusOK {
+		t.Errorf("another client = %d; want 200", rec.Code)
+	}
+	for _, url := range []string{"/healthz", "/readyz", "/"} {
+		if rec := get(url, "198.51.100.7:1000"); rec.Code == http.StatusTooManyRequests {
+			t.Errorf("%s was limited; the limit is for /api/", url)
+		}
+	}
+
+	// 0 switches it off.
+	off := rest.New(newApp(t), false)
+	off.APIRate = 0
+	oh := off.Handler()
+	for range 50 {
+		if rec := request(oh, "GET", "/api/sources", "", nil); rec.Code != http.StatusOK {
+			t.Fatalf("APIRate 0: %d; want no limit", rec.Code)
+		}
+	}
+}

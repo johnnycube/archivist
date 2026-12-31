@@ -25,3 +25,15 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0016](0016-reprocess-replaces-and-external-id-stability.md) | A reprocess replaces an import's events; ExternalIDs are stable per provider version |
 | [0017](0017-content-addressed-media.md) | Media is stored under its content's hash; each import maps its paths to it |
 | [0018](0018-per-user-search-index-with-optional-btree-gin.md) | Search reads one user's postings where btree_gin is available |
+| [0019](0019-sensitive-account-changes-are-confirmed.md) | Sensitive account changes are confirmed; linked logins can be listed and removed |
+| [0020](0020-an-audit-log-the-owner-reads.md) | An audit log of account activity that the owner reads |
+| [0021](0021-a-second-factor-for-the-password-login.md) | A second factor (TOTP) for the password login |
+| [0022](0022-passkeys.md) | Passkeys (WebAuthn) as another way to log in |
+| [0023](0023-sealing-stored-secrets.md) | Sealing the secrets the server stores (`SECRETS_KEY`) |
+| [0024](0024-password-reset-by-email.md) | Password reset by email (`SMTP_*`) |
+| [0025](0025-annotations.md) | Favourites and notes on events |
+| [0026](0026-conversations.md) | A conversation is a timeline filter named by one of its events |
+| [0027](0027-tags.md) | Tags on events |
+| [0028](0028-helm-chart.md) | A Helm chart: one pod, your database |
+| [0029](0029-high-volume-events-are-folded.md) | High-volume events are folded on the timeline, not hidden |
+| [0030](0030-interface-languages.md) | The interface's texts are messages compiled by Paraglide |

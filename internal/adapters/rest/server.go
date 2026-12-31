@@ -21,6 +21,8 @@ import (
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/webui"
+
+	"github.com/google/uuid"
 )
 
 // CookieName is the session cookie on plain-HTTP (dev) deployments. On HTTPS
@@ -49,13 +51,15 @@ const maxParts = 64
 
 // Server is the HTTP adapter.
 type Server struct {
-	App     *app.App
-	Secure  bool
-	MaxZip  int64 // cap on one upload request, all parts together (bytes)
-	MaxAge  int   // session cookie lifetime (seconds); keep equal to the session store's TTL
-	Version string
-	Ready   func(ctx context.Context) error // readiness probe (e.g. DB ping)
-	Log     *slog.Logger                    // server-side error log (nil = slog.Default())
+	routes []string // what Handler registered (Routes)
+
+	App    *app.App
+	Secure bool
+	MaxZip int64                           // cap on one upload request, all parts together (bytes)
+	MaxAge int                             // session cookie lifetime (seconds); keep equal to the session store's TTL
+	Build  BuildInfo                       // what GET /api/about says
+	Ready  func(ctx context.Context) error // readiness probe (e.g. DB ping)
+	Log    *slog.Logger                    // server-side error log (nil = slog.Default())
 
 	// TrustedProxies is how many reverse proxies in front of the server append
 	// to X-Forwarded-For. 0 = the header is ignored.
@@ -71,10 +75,16 @@ type Server struct {
 	// after UploadIdleTimeout without progress. 0 = no deadline.
 	BodyTimeout       time.Duration
 	UploadIdleTimeout time.Duration
+	// APIRate is how many requests to /api/ one client (IP, IPv6 /64) may
+	// make per minute, over all routes; 0 = no limit. It is the backstop
+	// under the per-route limits: every request with a session cookie costs
+	// a session lookup, signed in or not, and nothing else bounds those.
+	APIRate int
 
 	ipLimiter *limiterStore // keyed by route group + client IP
 	csp       string        // Content-Security-Policy header, see buildCSP
 	cspWarned sync.Once
+	exports   exportGate
 }
 
 // New builds an HTTP adapter over the application.
@@ -82,8 +92,9 @@ func New(a *app.App, secure bool) *Server {
 	return &Server{
 		App: a, Secure: secure, MaxZip: DefaultMaxZip,
 		MaxAge:      int(app.DefaultSessionTTL / time.Second),
-		Version:     "dev",
+		Build:       BuildInfo{Version: "dev"},
 		BodyTimeout: DefaultBodyTimeout, UploadIdleTimeout: DefaultUploadIdleTimeout,
+		APIRate:   DefaultAPIRate,
 		ipLimiter: newLimiterStore(maxLimiterKeys),
 	}
 }
@@ -93,7 +104,8 @@ type ctxKey int
 const userKey ctxKey = 1
 
 // Handler wires all routes and the middleware chain
-// (observability → CSRF → security headers → body deadline → mux).
+// (observability → security headers → CSRF → API rate limit → body deadline → mux;
+// the headers come first so that a CSRF rejection carries them too).
 // It panics on a malformed TrustedOrigins entry: that is a configuration
 // error, and serving without the origin the operator asked for would only
 // fail later and less clearly.
@@ -107,7 +119,7 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic("rest: TrustedOrigins: " + err.Error())
 	}
-	mux := http.NewServeMux()
+	mux := &routeMux{ServeMux: http.NewServeMux()}
 	// Credential endpoints are brute-forceable: rate-limit them per IP.
 	mux.HandleFunc("POST /api/auth/signup", s.rateLimit("auth", 10, time.Minute, s.handleSignup))
 	mux.HandleFunc("POST /api/auth/login", s.rateLimit("auth", 10, time.Minute, s.handleLogin))
@@ -118,6 +130,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/oidc/{id}/start", s.rateLimit("auth", 10, time.Minute, s.handleOIDCStart))
 	mux.HandleFunc("GET /api/auth/oidc/{id}/callback", s.rateLimit("auth", 10, time.Minute, s.handleOIDCCallback))
 	mux.Handle("POST /api/auth/oidc/{id}/link", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleOIDCLinkStart)))
+	mux.Handle("GET /api/auth/logins", s.requireUser(s.handleLogins))
+	mux.Handle("POST /api/auth/logins/unlink", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleLoginUnlink)))
+	mux.Handle("GET /api/auth/activity", s.requireUser(s.handleActivity))
+	mux.Handle("GET /api/auth/sessions", s.requireUser(s.handleSessions))
+	mux.Handle("POST /api/auth/sessions/revoke", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevoke)))
+	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireUser(s.rateLimit("sessions", 60, time.Minute, s.handleSessionRevokeOthers)))
+	mux.HandleFunc("POST /api/auth/passkey/login/options", s.rateLimit("auth", 10, time.Minute, s.handlePasskeyLoginOptions))
+	mux.HandleFunc("POST /api/auth/passkey/login", s.rateLimit("auth", 10, time.Minute, s.handlePasskeyLogin))
+	mux.Handle("GET /api/auth/passkeys", s.requireUser(s.handlePasskeys))
+	mux.Handle("POST /api/auth/passkeys/options", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasskeyRegisterOptions)))
+	mux.Handle("POST /api/auth/passkeys", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasskeyRegister)))
+	mux.Handle("POST /api/auth/passkeys/remove", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasskeyRemove)))
+	mux.Handle("GET /api/auth/two-factor", s.requireUser(s.handleTwoFactor))
+	mux.Handle("POST /api/auth/two-factor/setup", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorSetup)))
+	mux.Handle("POST /api/auth/two-factor/enable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorEnable)))
+	mux.Handle("POST /api/auth/two-factor/cancel", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorCancel)))
+	mux.Handle("POST /api/auth/two-factor/disable", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorDisable)))
+	mux.Handle("POST /api/auth/two-factor/recovery-codes", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleTwoFactorRecoveryCodes)))
+	mux.HandleFunc("POST /api/auth/password-reset/request", s.rateLimit("auth", 10, time.Minute, s.handlePasswordResetRequest))
+	mux.HandleFunc("POST /api/auth/password-reset", s.rateLimit("auth", 10, time.Minute, s.handlePasswordReset))
 	mux.Handle("POST /api/auth/password", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handlePasswordChange)))
 	mux.Handle("POST /api/auth/delete", s.requireUser(s.rateLimit("auth", 10, time.Minute, s.handleAccountDelete)))
 
@@ -128,17 +160,33 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/{id}/reprocess", s.requireUser(s.handleImportReprocess))
 	mux.Handle("POST /api/imports/{id}/cancel", s.requireUser(s.handleImportCancel))
 	mux.Handle("DELETE /api/imports/{id}", s.requireUser(s.handleImportDelete))
+	mux.Handle("GET /api/connections", s.requireUser(s.handleConnections))
+	mux.Handle("POST /api/connections/{id}/rename", s.requireUser(s.rateLimit("rename", 60, time.Minute, s.handleRenameConnection)))
+	mux.Handle("GET /api/tags", s.requireUser(s.handleTags))
 	mux.Handle("GET /api/events", s.requireUser(s.handleEvents))
 	mux.Handle("GET /api/events/histogram", s.requireUser(s.handleHistogram))
 	mux.Handle("GET /api/events/{id}", s.requireUser(s.handleEvent))
+	mux.Handle("POST /api/events/{id}/annotation", s.requireUser(s.rateLimit("annotate", 120, time.Minute, s.handleAnnotate)))
+	mux.Handle("GET /api/export/events", s.requireUser(s.rateLimit("export", 6, time.Minute, s.handleExportEvents)))
 	mux.Handle("GET /api/events/{id}/media/{idx}", s.requireUser(s.handleMedia))
 
+	mux.Handle("GET /api/about", s.requireUser(s.handleAbout))
+	mux.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
+	// Everything else under /api/ is not there: a JSON 404, not the web
+	// interface's page with a 200 (which is what "/" answers).
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		httpError(w, http.StatusNotFound, "no such API endpoint, or not with this method")
+	})
 	mux.Handle("/", webui.Handler())
-	return s.withObservability(csrf.Handler(s.withCommonHeaders(s.withBodyDeadline(mux))))
+	s.routes = mux.patterns
+	// withClient is outermost: it replaces the request (a new context), and
+	// the mux records the matched pattern on the request it is handed — which
+	// has to be the one withObservability holds.
+	return s.withClient(s.withObservability(s.withCommonHeaders(csrf.Handler(s.withAPILimit(s.withBodyDeadline(mux))))))
 }
 
 // ---- auth ----
@@ -187,7 +235,12 @@ func weakPasswordReason(err error) string {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req credsReq
+	var req struct {
+		credsReq
+		// Code is the second factor of an account that has one: what the
+		// authenticator app shows, or a recovery code.
+		Code string `json:"code"`
+	}
 	if !decode(w, r, &req) {
 		return
 	}
@@ -196,8 +249,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// the per-IP limiter uses. It also replaces the session the browser already
 	// holds, atomically with creating the new one.
 	previous := s.sessionToken(r)
-	u, token, err := s.App.Auth.LogInGuarded(r.Context(), req.Email, req.Password, previous, ipRateKey(s.clientIP(r)))
+	u, token, err := s.App.Auth.LogInWithCode(r.Context(), req.Email, req.Password, req.Code, previous, ipRateKey(s.clientIP(r)))
 	switch {
+	case errors.Is(err, app.ErrSecondFactorRequired):
+		// The password was right. That is what any second step tells; the
+		// client now asks for the code and sends all three.
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "enter the code from your authenticator app",
+			"code":  secondFactorRequiredCode,
+		})
+		return
+	case errors.Is(err, app.ErrInvalidSecondFactor):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "that code is not right, or was used already",
+			"code":  secondFactorInvalidCode,
+		})
+		return
 	case errors.Is(err, app.ErrTooManyAttempts):
 		// Same answer whether or not the account exists (the use case counts
 		// unknown emails the same way): status, body and Retry-After.
@@ -216,7 +283,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, toUserDTO(u, nil))
 }
 
@@ -242,12 +309,9 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	token, err := s.App.Auth.ChangePassword(r.Context(), uid, req.Current, req.New)
+	token, err := s.App.Auth.ChangePassword(r.Context(), uid, s.confirmation(r, req.Current), req.New)
 	switch {
-	case s.throttled(w, err):
-		return
-	case errors.Is(err, app.ErrInvalidCredentials):
-		httpError(w, http.StatusForbidden, "current password is wrong")
+	case s.unconfirmed(w, err, "current password is wrong"):
 		return
 	case errors.Is(err, app.ErrWeakPassword):
 		httpError(w, http.StatusBadRequest, weakPasswordReason(err))
@@ -257,19 +321,39 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// All old sessions are revoked; keep this one alive with the fresh token.
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// throttled answers a TooManyAttemptsError (429 with Retry-After) and reports
-// whether it did.
-func (s *Server) throttled(w http.ResponseWriter, err error) bool {
+// confirmation is what the request offers to confirm a sensitive change: the
+// password from its body and the session it came with (app.Confirmation).
+func (s *Server) confirmation(r *http.Request, password string) app.Confirmation {
+	return app.Confirmation{Password: password, SessionToken: s.sessionToken(r)}
+}
+
+// reauthRequiredCode is the "code" of the 403 that asks an account without a
+// password to log in again before a sensitive change (app.ErrReauthRequired).
+const reauthRequiredCode = "reauth_required"
+
+// unconfirmed answers a refused app.Confirmation and reports whether it did:
+// a throttled password check (429 with Retry-After), a wrong password (403
+// with wrongPassword) or a login that is too old (403, reauthRequiredCode).
+func (s *Server) unconfirmed(w http.ResponseWriter, err error, wrongPassword string) bool {
 	var t *app.TooManyAttemptsError
-	if !errors.As(err, &t) {
+	switch {
+	case errors.As(err, &t):
+		w.Header().Set("Retry-After", retryAfterSeconds(t.RetryAfter))
+		httpError(w, http.StatusTooManyRequests, "too many wrong passwords; try again later")
+	case errors.Is(err, app.ErrInvalidCredentials):
+		httpError(w, http.StatusForbidden, wrongPassword)
+	case errors.Is(err, app.ErrReauthRequired):
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "log in again to confirm this, then repeat it within 10 minutes",
+			"code":  reauthRequiredCode,
+		})
+	default:
 		return false
 	}
-	w.Header().Set("Retry-After", retryAfterSeconds(t.RetryAfter))
-	httpError(w, http.StatusTooManyRequests, "too many wrong passwords; try again later")
 	return true
 }
 
@@ -281,16 +365,12 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	err := s.App.Auth.DeleteAccount(r.Context(), uid, req.Password)
-	if s.throttled(w, err) {
-		return
-	}
-	if errors.Is(err, app.ErrInvalidCredentials) {
-		httpError(w, http.StatusForbidden, "password is wrong")
+	err := s.App.Auth.DeleteAccount(r.Context(), uid, s.confirmation(r, req.Password))
+	if s.unconfirmed(w, err, "password is wrong") {
 		return
 	}
 	if errors.Is(err, app.ErrJobBusy) {
-		httpError(w, http.StatusConflict, "an import is queued or running; delete the account when it has finished")
+		httpError(w, http.StatusConflict, "an import is queued or running, or has just run; delete the account when it has finished")
 		return
 	}
 	if err != nil {
@@ -453,7 +533,7 @@ func (s *Server) importError(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 // maxLabelBytes bounds an import's account label (a name like "work").
-const maxLabelBytes = 200
+const maxLabelBytes = app.MaxLabelBytes
 
 // readErrRecorder remembers the first non-EOF error of the reader it wraps.
 type readErrRecorder struct {
@@ -550,7 +630,7 @@ func (s *Server) handleImportDelete(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, app.ErrNotFound):
 		httpError(w, http.StatusNotFound, "job not found")
 	case errors.Is(err, app.ErrJobBusy):
-		httpError(w, http.StatusConflict, "import is running; try again when it finishes")
+		httpError(w, http.StatusConflict, "import is running, or has just run; try again when it has finished")
 	case err != nil:
 		s.serverError(w, r, err)
 	default:
@@ -615,6 +695,9 @@ func (s *Server) readError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, app.ErrBadCursor):
 		httpError(w, http.StatusBadRequest, "bad cursor")
+	case errors.Is(err, app.ErrNotFound):
+		// The only thing a read looks up by id is ?thread=.
+		httpError(w, http.StatusNotFound, "no such conversation: thread must be an event of yours that is part of one")
 	case errors.Is(err, app.ErrQueryTimeout):
 		httpError(w, http.StatusServiceUnavailable, app.ErrQueryTimeout.Error())
 	default:
@@ -664,8 +747,14 @@ func (s *Server) sessionCookie(name, value string, maxAge int) *http.Cookie {
 	}
 }
 
-// setSession writes the session cookie.
-func (s *Server) setSession(w http.ResponseWriter, token string) {
+// setSession writes the session cookie of a session just issued and labels
+// that session with the browser's User-Agent, so its owner can tell it from
+// their others (GET /api/auth/sessions). A label that cannot be stored costs
+// the login nothing.
+func (s *Server) setSession(w http.ResponseWriter, r *http.Request, token string) {
+	if err := s.App.Auth.LabelSession(r.Context(), token, r.UserAgent()); err != nil {
+		s.logger().Warn("session label not stored", "err", err)
+	}
 	http.SetCookie(w, s.sessionCookie(s.cookieName(), token, s.MaxAge))
 }
 
@@ -692,7 +781,7 @@ func (s *Server) revokeSessions(r *http.Request, keep string) {
 // shared browser the previous user's token must not stay valid.
 func (s *Server) replaceSession(w http.ResponseWriter, r *http.Request, token string) {
 	s.revokeSessions(r, token)
-	s.setSession(w, token)
+	s.setSession(w, r, token)
 }
 
 func (s *Server) requireUser(next http.HandlerFunc) http.Handler {
@@ -752,10 +841,14 @@ func (e errBadParam) Error() string { return e.msg }
 // the query (app.Query.Loc) to the histogram's buckets and the collapse rule.
 func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	p := r.URL.Query()
-	for _, name := range []string{"source", "category", "type", "q", "tz", "cursor"} {
+	for _, name := range []string{"source", "connection", "category", "type", "q", "tz", "cursor", "favourite", "thread"} {
 		if err := checkText(name, p.Get(name), maxParamBytes); err != nil {
 			return app.Query{}, err
 		}
+	}
+	// Room for the most tags a filter takes, each at its longest.
+	if err := checkText("tag", p.Get("tag"), app.MaxFilterTags*(app.MaxTagBytes+1)); err != nil {
+		return app.Query{}, err
 	}
 	if len(p.Get("q")) > maxSearchBytes {
 		return app.Query{}, errBadParam{fmt.Sprintf("q is too long: at most %d bytes", maxSearchBytes)}
@@ -763,9 +856,37 @@ func timelineQuery(r *http.Request, paged bool) (app.Query, error) {
 	q := app.Query{
 		UserID:     r.Context().Value(userKey).(string),
 		Sources:    csv(p.Get("source")),
+		Accounts:   csv(p.Get("connection")),
 		Categories: csv(p.Get("category")),
 		Types:      csv(p.Get("type")),
 		Search:     p.Get("q"),
+	}
+	switch p.Get("favourite") {
+	case "", "0":
+	case "1":
+		q.Favourites = true
+	default:
+		return q, errBadParam{"bad favourite: want 1 or 0"}
+	}
+	if tags := csv(p.Get("tag")); len(tags) > 0 {
+		// The same rules as for setting them, so that what was set is found.
+		norm, err := app.NormalizeTagFilter(tags)
+		if err != nil {
+			return q, errBadParam{fmt.Sprintf("bad tag: at most %d tags, each as a tag can be set", app.MaxFilterTags)}
+		}
+		q.Tags = norm
+	}
+	if id := p.Get("thread"); id != "" {
+		if uuid.Validate(id) != nil || len(id) != 36 {
+			return q, errBadParam{"bad thread: want the id of an event"}
+		}
+		q.ThreadOf = strings.ToLower(id)
+	}
+	for i, id := range q.Accounts {
+		if uuid.Validate(id) != nil || len(id) != 36 {
+			return q, errBadParam{fmt.Sprintf("bad connection %q: want an id from /api/connections", id)}
+		}
+		q.Accounts[i] = strings.ToLower(id) // the form the stores hold and compare
 	}
 	for _, c := range q.Categories {
 		if !domain.Category(c).Valid() {

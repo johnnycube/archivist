@@ -43,7 +43,7 @@ type Limits struct {
 // DefaultLimits are conservative defaults suitable for personal exports.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxEntries: 200_000, MaxTotalBytes: 20 << 30, MaxMemberBytes: 4 << 30,
+		MaxEntries: 200_000, MaxTotalBytes: 20 << 30, MaxMemberBytes: 20 << 30, // all mail of an account is one file
 		MaxRecordBytes: DefaultMaxRecordBytes, MaxDirectoryBytes: 256 << 20,
 		MaxDedupeEntries: 5_000_000,
 	}
@@ -61,10 +61,11 @@ type Importer struct {
 	// PutBlob, if set, receives unmatched members that are media by extension
 	// (images, video, audio) or that the provider declares attachments
 	// (provider.AttachmentMatcher), with their archive path and the SHA-256
-	// of their content (hex), instead of capturing them as generic events.
+	// of their content (hex) and its size, instead of capturing them as
+	// generic events.
 	// Both count as Coverage.MediaStored. The content is read twice — once to
 	// hash it, once for r — so a store can key it by its content.
-	PutBlob func(path, sha256 string, r io.Reader) error
+	PutBlob func(path, sha256 string, size int64, r io.Reader) error
 	// Progress, if set, is called as the import advances with the uncompressed
 	// bytes consumed so far and the archive total. It fires per record, so
 	// callers should throttle.
@@ -191,6 +192,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 	extractors := im.p.Extractors()
 	sourceID := im.p.Descriptor().ID
 	attachments, _ := im.p.(provider.AttachmentMatcher)
+	storedAs := attachmentPaths(im.p, files)
 
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 
@@ -223,7 +225,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 		if ex == nil && im.PutBlob != nil && (isMediaMember(f.Name) || attachments != nil && attachments.IsAttachment(f.Name)) {
 			// Media and attachments survive as stored blobs, not generic
 			// "unknown" events.
-			sum, err := im.hashMember(f, cov)
+			sum, size, err := im.hashMember(ctx, f, cov)
 			if err != nil {
 				return cov, fmt.Errorf("read media %q: %w", f.Name, err)
 			}
@@ -231,8 +233,8 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 			if err != nil {
 				return cov, fmt.Errorf("open member %q: %w", f.Name, err)
 			}
-			lr := im.memberReader(rc, cov, 0)
-			err = im.PutBlob(f.Name, sum, lr)
+			lr := im.memberReader(ctx, rc, cov, 0)
+			err = im.PutBlob(storedAs(f.Name), sum, size, lr)
 			cov.Bytes += lr.read
 			cov.MediaStored++
 			rc.Close()
@@ -253,7 +255,7 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 		if err != nil {
 			return cov, fmt.Errorf("open member %q: %w", f.Name, err)
 		}
-		lr := im.memberReader(rc, cov, im.Limits.MaxRecordBytes)
+		lr := im.memberReader(ctx, rc, cov, im.Limits.MaxRecordBytes)
 		im.cur = lr
 
 		if ex != nil {
@@ -282,6 +284,29 @@ func (im *Importer) importFiles(ctx context.Context, files []member, emitEvent f
 	return cov, nil
 }
 
+// attachmentPaths returns the path a stored member is recorded under: the one
+// the provider's events carry (provider.AttachmentPather), else its own name.
+// A path is given once, and never one that is another member's name: two files
+// under one path would leave one of them recorded nowhere.
+func attachmentPaths(p provider.BundleProvider, files []member) func(name string) string {
+	pather, ok := p.(provider.AttachmentPather)
+	if !ok {
+		return func(name string) string { return name }
+	}
+	taken := make(map[string]bool, len(files))
+	for _, f := range files {
+		taken[f.Name] = true
+	}
+	return func(name string) string {
+		as := pather.AttachmentPath(name)
+		if taken[as] {
+			return name
+		}
+		taken[as] = true
+		return as
+	}
+}
+
 // report publishes progress: finished members plus the bytes read so far from
 // the member in flight.
 func (im *Importer) report(cov *domain.Coverage) {
@@ -298,23 +323,26 @@ func (im *Importer) report(cov *domain.Coverage) {
 // hashMember reads a member once, under the same bounds as any other read of
 // it, and returns the SHA-256 of its content (hex). It counts nothing: the
 // read that follows does.
-func (im *Importer) hashMember(f member, cov *domain.Coverage) (string, error) {
+func (im *Importer) hashMember(ctx context.Context, f member, cov *domain.Coverage) (sum string, size int64, err error) {
 	rc, err := f.Open()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer func() { _ = rc.Close() }() // read-only: a close error changes nothing
 	h := sha256.New()
-	if _, err := io.Copy(h, im.memberReader(rc, cov, 0)); err != nil {
-		return "", err
+	size, err = io.Copy(h, im.memberReader(ctx, rc, cov, 0))
+	if err != nil {
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
 // memberReader bounds a member to MaxMemberBytes and to what is left of
-// MaxTotalBytes, so the total cannot be overshot by up to one member.
-func (im *Importer) memberReader(r io.Reader, cov *domain.Coverage, maxRecord int64) *limitReader {
-	lr := &limitReader{r: r, remaining: -1, maxRecord: maxRecord}
+// MaxTotalBytes, so the total cannot be overshot by up to one member. It fails
+// when ctx is done: a record can be as long as the member, and a cancelled or
+// timed-out import must stop inside one too.
+func (im *Importer) memberReader(ctx context.Context, r io.Reader, cov *domain.Coverage, maxRecord int64) *limitReader {
+	lr := &limitReader{ctx: ctx, r: r, remaining: -1, maxRecord: maxRecord}
 	if m := im.Limits.MaxMemberBytes; m > 0 {
 		lr.remaining, lr.over = m, &LimitError{Limit: "MaxMemberBytes", Max: m}
 	}
@@ -385,6 +413,10 @@ func (im *Importer) captureGeneric(member string, r io.Reader, sourceID string, 
 		Category:   domain.CategoryOther,
 		Title:      "Unmapped export data: " + member,
 		Metadata:   map[string]any{"member": member, "bytes": size, "content_hash": h, "preview": preview(head.buf, size)},
+	}
+	if capped, cut := ev.Capped(); cut {
+		ev = capped
+		cov.Truncated++
 	}
 	cov.Events++
 	cov.PerType[ev.Type]++
@@ -468,6 +500,7 @@ func (h *headWriter) Write(p []byte) (int, error) {
 }
 
 type limitReader struct {
+	ctx       context.Context
 	r         io.Reader
 	remaining int64 // < 0 = unbounded
 	over      error // returned when the member has more than remaining
@@ -479,6 +512,9 @@ type limitReader struct {
 func (l *limitReader) MaxRecordBytes() int64 { return l.maxRecord }
 
 func (l *limitReader) Read(p []byte) (int, error) {
+	if err := l.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if l.remaining == 0 {
 		// At the limit: a member of exactly the limit is fine, so only fail if
 		// there is actually more data.

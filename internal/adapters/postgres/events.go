@@ -6,8 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -103,7 +106,7 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 	if err != nil {
 		return nil, fmt.Errorf("encode batch: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, s.db, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,25 +126,26 @@ func (s *Events) upsert(ctx context.Context, userID, accountID string, run app.I
 
 // batchRows turns events into rows. ON CONFLICT cannot touch the same row
 // twice in one statement, so repeats of an upsert key collapse — the last one
-// wins, as sequential saves would have it. kept are the events of the rows.
+// wins, as sequential saves would have it. kept are the events of the rows. Both
+// are sorted by the key, bytewise: the order deleteOwned locks events in too, or
+// the two could end in a deadlock. (The deletion of a user has another order;
+// see beginForUser.)
 //
-// The key is the CLEANED (NUL-free) source and external id — what the row
-// will hold: ids that differ only by NUL bytes are one row, and keying on the
-// raw ids would send both and fail the whole statement.
+// The key is the source and external id as the row will hold them, without NUL
+// and with what is no UTF-8 replaced (as JSON does): ids that differ only by
+// that are one row, and keying on the raw ids would send both and fail the
+// whole statement.
 func batchRows(evs []domain.Event) (rows []batchRow, kept []domain.Event) {
-	key := func(ev domain.Event) string { return clean(ev.SourceID) + "\x00" + clean(ev.ExternalID) }
-	last := make(map[string]int, len(evs))
+	last := make(map[string]int, len(evs)) // key → index of the last event with it
 	for i, ev := range evs {
-		last[key(ev)] = i
+		last[stored(ev.SourceID)+"\x00"+stored(ev.ExternalID)] = i
 	}
 	rows = make([]batchRow, 0, len(last))
 	kept = make([]domain.Event, 0, len(last))
-	for i, ev := range evs {
-		if last[key(ev)] != i {
-			continue
-		}
+	for _, key := range slices.Sorted(maps.Keys(last)) {
+		ev := evs[last[key]]
 		row := batchRow{
-			SourceID: clean(ev.SourceID), ExternalID: clean(ev.ExternalID),
+			SourceID: stored(ev.SourceID), ExternalID: stored(ev.ExternalID),
 			Type: clean(ev.Type), Category: clean(string(ev.Category)),
 			Actor: clean(ev.Actor), Title: clean(ev.Title), Body: clean(ev.Body),
 			ThreadExternalID: optStr(ev.ThreadExternalID), ParentExternalID: optStr(ev.ParentExternalID),
@@ -262,14 +266,7 @@ func (s *Events) SweepImport(ctx context.Context, userID string, run app.ImportR
 	if !isUUID(run.JobID) || run.RunID == "" {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM events WHERE user_id=$1 AND import_job_id=$2 AND import_run IS DISTINCT FROM $3`,
-		userID, run.JobID, run.RunID)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return s.deleteOwned(ctx, userID, run.JobID, run.RunID)
 }
 
 // DeleteByImport removes the events an import owns (targets and media cascade).
@@ -277,13 +274,34 @@ func (s *Events) DeleteByImport(ctx context.Context, userID, importJobID string)
 	if !isUUID(importJobID) {
 		return 0, nil
 	}
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM events WHERE user_id=$1 AND import_job_id=$2`, userID, importJobID)
+	return s.deleteOwned(ctx, userID, importJobID, "")
+}
+
+// deleteOwned deletes the events of an import, but for those the run keepRun
+// wrote ("" for none). It locks them in the order of batchRows, since another
+// import may be writing the same events, and deletes those it locked: neither
+// one that another import has taken over by then, nor one that a run of this
+// import has added, which it would lock out of order.
+func (s *Events) deleteOwned(ctx context.Context, userID, jobID, keepRun string) (int, error) {
+	tx, err := beginForUser(ctx, s.db, userID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	res, err := tx.ExecContext(ctx, `
+WITH locked AS MATERIALIZED (
+  SELECT id FROM events
+  WHERE user_id=$1 AND import_job_id=$2 AND ($3='' OR import_run IS DISTINCT FROM $3)
+  ORDER BY source_id COLLATE "C", external_id COLLATE "C" FOR UPDATE)
+DELETE FROM events WHERE id IN (SELECT id FROM locked)`, userID, jobID, keepRun)
 	if err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
-	return int(n), err
+	if err != nil {
+		return 0, err
+	}
+	return int(n), tx.Commit()
 }
 
 // clean drops NUL bytes, which neither text nor jsonb can hold; exports do
@@ -293,6 +311,14 @@ func clean(s string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, "\x00", "")
+}
+
+// stored is the text as it comes back when it was written through JSON.
+func stored(s string) string {
+	if s = clean(s); utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 func optStr(s string) *string {
@@ -735,8 +761,33 @@ func buildFilter(q app.Query) (string, []any, int) {
 		}
 	}
 	in("source_id", q.Sources)
+	if len(q.Accounts) > 0 {
+		// Only ids: anything else is nobody's connection, and the column
+		// would refuse the comparison.
+		ids := make([]string, 0, len(q.Accounts))
+		for _, id := range q.Accounts {
+			if isUUID(id) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			where += " AND false"
+		} else {
+			add(" AND account_id = ANY($%d::uuid[])", pq.Array(ids))
+		}
+	}
 	in("category", q.Categories)
 	in("type", q.Types)
+	if t := q.Thread; t != nil {
+		if !isUUID(t.AccountID) || t.ThreadID == "" {
+			where += " AND false"
+		} else {
+			// The partial index of 0032 (user, account, thread, timeline order).
+			add(" AND account_id = $%d::uuid", t.AccountID)
+			add(" AND thread_external_id = $%d", t.ThreadID)
+			add(" AND source_id = $%d", t.SourceID)
+		}
+	}
 	// Date bounds in the timeline order's own expression, so they bound the
 	// index scan instead of filtering it; undated events are excluded
 	// explicitly (as the contract says once either bound is set).
@@ -748,6 +799,12 @@ func buildFilter(q app.Query) (string, []any, int) {
 	}
 	if !q.To.IsZero() {
 		add(" AND COALESCE(occurred_at, TIMESTAMPTZ '-infinity') <= $%d", q.To.UTC())
+	}
+	if q.Favourites {
+		where += favouriteFilter
+	}
+	if len(q.Tags) > 0 {
+		add(tagFilter, pq.Array(q.Tags))
 	}
 	if strings.TrimSpace(q.Search) != "" {
 		add(" AND search_vector @@ plainto_tsquery('simple', $%d)", q.Search)

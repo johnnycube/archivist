@@ -1,0 +1,127 @@
+# Archivist on Kubernetes: one pod, one data volume, your PostgreSQL.
+# The documentation of every setting the server reads is at
+# https://github.com/johnnycube/archivist/blob/main/.env.example
+
+image:
+  repository: ghcr.io/johnnycube/archivist
+  # The release to run; empty = this chart's appVersion.
+  tag: ""
+  # Pin the image by digest (sha256:...). Wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# REQUIRED. The PostgreSQL database (16 or newer) - the chart installs none.
+# A Secret of yours with the connection string:
+#   kubectl create secret generic archivist-db \
+#     --from-literal=DATABASE_URL='postgres://user:password@host:5432/archivist?sslmode=require'
+database:
+  existingSecret: ""
+  key: DATABASE_URL
+  # Apply schema migrations when the server starts.
+  migrate: true
+
+# The address people open, e.g. https://archive.example.org (no path, no
+# slash at the end). Needed for
+# passkeys, OpenID Connect logins and password reset mails.
+publicURL: ""
+
+# Cookies for HTTPS only. Leave on unless you really serve plain HTTP.
+cookieSecure: true
+# How many proxies stand between the client and the pod. The server takes
+# the client's address from X-Forwarded-For that many hops back; too high a
+# number lets a client choose its own address, and with it its own rate
+# limits and login throttle. Unset (null) = 1 with ingress.enabled (the
+# controller), otherwise 0. Set it yourself when more stands in front (a CDN,
+# a load balancer before the controller) or when something else than the
+# chart's Ingress forwards to the Service.
+trustedProxies: null
+
+# /metrics (Prometheus) is open to whoever reaches the pod unless a token
+# guards it - and the Ingress routes every path. With an Ingress, or a
+# Service that is not ClusterIP, the chart therefore wants a token:
+#   kubectl create secret generic archivist-metrics \
+#     --from-literal=METRICS_TOKEN="$(openssl rand -hex 24)"
+metrics:
+  existingSecret: ""
+  key: METRICS_TOKEN
+  # Publish /metrics without a token all the same (you block the path at the
+  # controller, or the numbers may be public).
+  allowOpen: false
+
+# Further settings as plain environment variables (see .env.example), e.g.
+#   env:
+#     ALLOW_SIGNUP: "1"
+#     MAX_UPLOAD_MB: "16384"
+# A name set here wins over what the chart sets itself.
+env: {}
+
+# Secrets of yours whose keys become environment variables - for what must
+# not stand in a values file: SECRETS_KEY, SMTP_PASSWORD, BLOB_S3_SECRET_KEY,
+# ARCHIVIST_OIDC_<ID>_CLIENT_SECRET. The chart refuses those names in env.
+# A name the chart or env sets wins over the same name in such a Secret.
+envFromSecrets: []
+
+# /data: uploads while they are imported, and every stored archive and media
+# file unless an S3 store is configured (BLOB_S3_* in env; its access key and
+# secret key through envFromSecrets).
+persistence:
+  enabled: true
+  # A claim of yours instead of one the chart creates.
+  existingClaim: ""
+  size: 50Gi
+  # Empty = the cluster's default class.
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  # Keep the claim (and so the data) when the release is uninstalled.
+  keepOnUninstall: true
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  # Uploads are large (MAX_UPLOAD_MB, 8 GiB by default): the controller must
+  # let them through. ingress-nginx, for example:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "0"
+  #   nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+  annotations: {}
+  host: ""
+  # A TLS Secret for the host; empty = the controller's default certificate.
+  tlsSecret: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1280Mi
+# Soft heap ceiling of the Go runtime; keep it at 80-90 % of the memory limit.
+goMemLimit: 1GiB
+
+# The image runs as this user and writes to /data and /tmp only.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# Seconds a stopping pod gets: the server drains requests (15 s) and the
+# running import (30 s) before it exits.
+terminationGracePeriodSeconds: 60
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

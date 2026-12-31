@@ -1,0 +1,1 @@
+import{c as e,l as t,r}from"./vGlP4aOF.js";function n(e){let t=/^#token=([A-Z2-7]{16,64})$/.exec(String(e||``));return t?t[1]:``}function i(n,i){return n?n.length<8?r({min:8}):n===i?``:t():e()}export{n,i as t};

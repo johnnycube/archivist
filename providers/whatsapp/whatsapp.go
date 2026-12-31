@@ -50,6 +50,7 @@ const (
 	// never more than this; then the order is guessed and streaming resumes.
 	maxPendingMsgs  = 5000
 	maxPendingBytes = 4 << 20
+	maxHeadBytes    = 1 << 10 // far more than a date and a name take
 
 	previewBytes = 240
 	unknownTZ    = "unknown (treated as UTC)"
@@ -179,6 +180,7 @@ func readLine(br *bufio.Reader) (line []byte, truncated bool, err error) {
 
 type entry struct {
 	hdr       header
+	head      int // bytes before the text, which hdr keeps, if more than maxHeadBytes
 	line      int
 	sender    string
 	text      []byte
@@ -219,6 +221,9 @@ func (s *scan) line(b []byte, truncated bool) error {
 		}
 		e := &entry{hdr: h, line: s.lineNo, truncated: truncated}
 		e.sender, e.text = splitSender(h.rest)
+		if head := len(text) - len(e.text); head > maxHeadBytes {
+			e.head = head
+		}
 		s.cur = e
 		if o := h.order(); o != "" && !s.proven {
 			s.order, s.basis, s.proven = o, "", true
@@ -255,7 +260,7 @@ func (s *scan) closeCur() error {
 		return s.emitEntry(e)
 	}
 	s.pending = append(s.pending, e)
-	s.pendingBytes += len(e.text)
+	s.pendingBytes += e.head + len(e.text)
 	if len(s.pending) >= maxPendingMsgs || s.pendingBytes >= maxPendingBytes {
 		return s.guessAndFlush()
 	}

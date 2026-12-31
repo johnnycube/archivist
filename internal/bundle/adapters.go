@@ -56,7 +56,7 @@ func StreamJSONArray(r io.Reader, keys []string, fn func(json.RawMessage) error,
 				return fmt.Errorf("decode json: %w", err)
 			}
 			key, _ := name.(string)
-			open, err := dec.Token()
+			open, err := dec.SkipToken()
 			if err != nil {
 				return fmt.Errorf("decode json: %w", err)
 			}
@@ -147,7 +147,7 @@ func streamObjectArrays(dec *RecordDecoder, keys []string, fn func(key string, e
 			return fmt.Errorf("decode json: %w", err)
 		}
 		key, _ := name.(string)
-		open, err := dec.Token()
+		open, err := dec.SkipToken()
 		if err != nil {
 			return fmt.Errorf("decode json: %w", err)
 		}
@@ -170,7 +170,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 	case open == json.Delim('{') && depth >= maxObjectDepth:
 		_, err = skipRest(dec)
 	case open == json.Delim('{'):
-		err = streamObjectArrays(dec, keys, fn, skipped, prefix+key+".", depth+1)
+		err = streamObjectArrays(dec, keys, fn, skipped, prefix+RepeatedName(key)+".", depth+1)
 	case open == json.Delim('[') && contains(keys, key):
 		err = streamElements(dec, func(el json.RawMessage) error { return fn(key, el) })
 		if err == nil {
@@ -179,7 +179,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 	case open == json.Delim('['):
 		var n int
 		if n, err = skipRest(dec); err == nil && n > 0 && skipped != nil {
-			err = skipped(SkippedArray{Key: prefix + key, Count: n})
+			err = skipped(SkippedArray{Key: prefix + RepeatedName(key), Count: n})
 		}
 	}
 	return err
@@ -191,7 +191,7 @@ func walkValue(dec *RecordDecoder, open json.Token, keys []string, fn func(key s
 func skipRest(dec *RecordDecoder) (int, error) {
 	n := 0
 	for depth := 1; depth > 0; {
-		tok, err := dec.Token()
+		tok, err := dec.SkipToken()
 		if err != nil {
 			return n, fmt.Errorf("decode json: %w", err)
 		}
@@ -245,6 +245,7 @@ func StreamJSVarArray(r io.Reader, fn func(json.RawMessage) error) error {
 	if rl, ok := r.(recordLimiter); ok {
 		max = rl.MaxRecordBytes()
 	}
+	_, long := r.(longRecords)
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
@@ -263,6 +264,7 @@ func StreamJSVarArray(r io.Reader, fn func(json.RawMessage) error) error {
 		return err
 	}
 	dec := NewRecordLimitedDecoder(br, max)
+	dec.long = long
 	if _, err := dec.Token(); err != nil {
 		return fmt.Errorf("parse JS-wrapped array: %w", err)
 	}

@@ -129,6 +129,13 @@ func (s *Server) withCommonHeaders(next http.Handler) http.Handler {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		h.Set("Content-Security-Policy", s.csp) // see csp.go
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			// Everything the API answers is somebody's private data or a
+			// statement about a session: no cache, shared or the browser's
+			// own (the back button after logout), keeps it. Handlers may
+			// say more (media: "private, no-store").
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

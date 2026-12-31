@@ -5,9 +5,11 @@
 #   deploy/deploy.sh [tag]            # default: latest
 #   ARCHIVIST_IMAGE=registry/owner/archivist:1.2.3 deploy/deploy.sh
 #
-# What it does: docker login (when REGISTRY_USER/_TOKEN are set),
-# compose pull + up with deploy/compose.registry.yml layered over
-# docker-compose.yml, then waits for /readyz and prints the running version.
+# What it does: docker login (when REGISTRY_USER/_TOKEN are set), verifies
+# the image's signature with cosign and pins the deployment to the digest that
+# was verified, compose pull + up with deploy/compose.registry.yml layered
+# over docker-compose.yml, then waits for /readyz and says when it is
+# ready.
 # Settings (environment or the .env file next to docker-compose.yml):
 #   ARCHIVIST_IMAGE    full image reference; overrides REGISTRY/IMAGE_NAME/tag
 #   REGISTRY           default ghcr.io
@@ -17,6 +19,13 @@
 #                      _TOKEN, the older names, are read too)
 #   ARCHIVIST_COMPOSE_OVERLAYS  extra compose files, space-separated, e.g.
 #                      deploy/compose.s3.yml for the S3 blob store
+#   VERIFY_SIGNATURE   auto (default): verify when cosign is installed and the
+#                      signer is known, say so when not; 1: refuse to deploy
+#                      what cannot be verified; 0: do not verify
+#   COSIGN_IDENTITY_REGEXP / COSIGN_OIDC_ISSUER   who must have signed the
+#                      image. Known for ghcr.io/johnnycube/archivist (its
+#                      release workflow on GitHub); set both for a build of
+#                      your own
 #   APP_URL            default http://127.0.0.1:8080 (where /readyz answers)
 #   COMPOSE            default "docker compose" (set "podman compose" or "docker-compose")
 #   WAIT_SECONDS       default 120
@@ -63,15 +72,60 @@ fi
 # An S3 data volume from an earlier deployment, but the S3 overlay is off: the
 # app would start on an empty filesystem store and every archive and photo
 # would seem gone. (Earlier builds ran MinIO in docker-compose.yml.)
-if [ "$s3_overlay" = 0 ] && "${compose[0]}" volume ls -q 2>/dev/null | grep -Eq '(^|_)miniodata$'; then
+# Not a pipe: grep -q leaves at the first match, and with pipefail a list cut
+# off that way counted as "no such volume".
+if [ "$s3_overlay" = 0 ] && grep -Eq '(^|_)miniodata$' < <("${compose[0]}" volume ls -q 2>/dev/null); then
   echo "deploy: an S3 data volume (miniodata) exists but the S3 overlay is not enabled." >&2
   echo "        Set ARCHIVIST_COMPOSE_OVERLAYS=deploy/compose.s3.yml in .env to keep using it," >&2
   echo "        or remove the volume if it is no longer needed." >&2
   exit 1
 fi
 
-previous="$("${compose[@]}" images --format '{{.Repository}}:{{.Tag}}' app 2>/dev/null | head -1 || true)"
-log "deploying $ARCHIVIST_IMAGE${previous:+ (currently $previous)}"
+# The image is what runs with the archive's data: deploy only what the release
+# workflow signed, and exactly that — the tag is resolved to the digest the
+# signature is for, so a tag moved after the check changes nothing.
+verify_signature() {
+  local mode="${VERIFY_SIGNATURE:-auto}" ref="$ARCHIVIST_IMAGE" repo identity issuer out digest
+  case "$mode" in
+    0) return 0 ;;
+    auto | 1) ;;
+    *) echo "deploy: VERIFY_SIGNATURE=$mode: want auto, 1 or 0" >&2; exit 1 ;;
+  esac
+  repo="${ref%@*}"
+  case "${repo##*/}" in *:*) repo="${repo%:*}" ;; esac
+  identity="${COSIGN_IDENTITY_REGEXP:-}"
+  issuer="${COSIGN_OIDC_ISSUER:-}"
+  if [ "$repo" = ghcr.io/johnnycube/archivist ]; then
+    identity="${identity:-^https://github\.com/johnnycube/archivist/\.github/workflows/release\.yml@}"
+    issuer="${issuer:-https://token.actions.githubusercontent.com}"
+  fi
+  if { [ -n "$identity" ] && [ -z "$issuer" ]; } || { [ -z "$identity" ] && [ -n "$issuer" ]; }; then
+    echo "deploy: set both COSIGN_IDENTITY_REGEXP and COSIGN_OIDC_ISSUER, or neither" >&2
+    exit 1
+  fi
+  if [ -z "$identity" ] || [ -z "$issuer" ]; then
+    [ "$mode" = 1 ] && { echo "deploy: VERIFY_SIGNATURE=1, but who signs $repo is not known: set COSIGN_IDENTITY_REGEXP and COSIGN_OIDC_ISSUER" >&2; exit 1; }
+    log "signature not verified: $repo is not the published image and COSIGN_IDENTITY_REGEXP / COSIGN_OIDC_ISSUER are not set"
+    return 0
+  fi
+  if ! command -v cosign >/dev/null 2>&1; then
+    [ "$mode" = 1 ] && { echo "deploy: VERIFY_SIGNATURE=1, but cosign is not installed" >&2; exit 1; }
+    log "signature not verified: cosign is not installed (VERIFY_SIGNATURE=1 makes this an error, 0 silences it)"
+    return 0
+  fi
+  if ! out="$(cosign verify "$ref" --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$issuer" 2>&1)"; then
+    echo "deploy: the signature of $ref could not be verified; nothing was deployed. cosign said:" >&2
+    printf '%s\n' "$out" | tail -5 >&2
+    exit 1
+  fi
+  digest="$(printf '%s' "$out" | grep -o '"docker-manifest-digest":"sha256:[0-9a-f]\{64\}"' | head -1 | cut -d'"' -f4 || true)"
+  [ -n "$digest" ] || { echo "deploy: cosign verified $ref but named no digest; nothing was deployed" >&2; exit 1; }
+  log "signature verified: $ref is $digest"
+  export ARCHIVIST_IMAGE="${repo}@${digest}"
+}
+verify_signature
+
+log "deploying $ARCHIVIST_IMAGE"
 "${compose[@]}" pull app
 "${compose[@]}" up -d --remove-orphans
 

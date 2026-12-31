@@ -1,5 +1,7 @@
 <script>
   import '../app.css';
+  import { m } from '#lib/paraglide/messages.js';
+  import { build } from '#lib/about.js';
   import { EXPORT_GUIDES } from '#lib/exportGuides.js';
 </script>
 
@@ -11,10 +13,18 @@
   <div class="page"><slot /></div>
 
   <footer class="foot">
-    <a class="how" href="/help/exports">How to get your data</a>
-    <nav aria-label="Export guides per service">
+    <a class="how" href="/help/exports">{m.footer_how_to()}</a>
+    <nav aria-label={m.footer_guides()}>
       {#each EXPORT_GUIDES as g}<a href="/help/exports#{g.id}">{g.name}</a>{/each}
     </nav>
+    <span class="about">
+      <a href="/about">{m.footer_about()}</a>
+      {#if $build.info}
+        <span class="version">
+          {m.footer_version({ version: $build.info.version })}
+        </span>
+      {/if}
+    </span>
   </footer>
 </div>
 
@@ -58,18 +68,33 @@
   }
   /* A label longer than the viewport (Google Takeout lists its services) may
      wrap inside itself; shorter ones stay on one line. */
-  nav a {
+  nav a,
+  .about a {
+    padding: 4px 0; /* with the line, the 24 px a finger needs */
+    line-height: 16px;
     color: var(--muted);
     text-decoration: none;
     white-space: nowrap;
     max-width: 100%;
+  }
+  .about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    align-items: baseline;
+    margin-left: auto;
+    min-width: 0;
+  }
+  .version {
+    overflow-wrap: anywhere;
   }
   @media (max-width: 480px) {
     nav a {
       white-space: normal;
     }
   }
-  nav a:hover {
+  nav a:hover,
+  .about a:hover {
     color: var(--accent);
     text-decoration: underline;
   }

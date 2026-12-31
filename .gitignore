@@ -2,6 +2,9 @@
 /frontend/node_modules/
 /frontend/.svelte-kit/
 /frontend/build/
+# Generated from frontend/messages by the build
+/frontend/src/lib/paraglide/
+/frontend/project.inlang/cache/
 
 # Local env & secrets
 .env
@@ -28,3 +31,8 @@
 # Coverage and tool output (make cover / make mutate)
 /cover.out
 /frontend/coverage/
+
+# Browser tests (make e2e)
+/frontend/test-results/
+/frontend/playwright-report/
+/frontend/.e2e-data/

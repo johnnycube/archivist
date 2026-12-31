@@ -70,5 +70,14 @@ type AttachmentMatcher interface {
 	IsAttachment(memberPath string) bool
 }
 
+// AttachmentPather is an optional interface of a BundleProvider whose events
+// refer to stored files by another path than the member's, because the archive
+// names them after where the server kept them. AttachmentPath is the path the
+// events carry as BlobKey; a member it does not concern is returned as it is.
+// The importer stores the member under that path unless another member has it.
+type AttachmentPather interface {
+	AttachmentPath(memberPath string) string
+}
+
 // Lookup resolves a source id to its bundle provider.
 type Lookup func(id string) (BundleProvider, bool)

@@ -1,4 +1,6 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
+  import { calendarName, formatNumber, formatShortNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
 
   const dispatch = createEventDispatcher();
@@ -16,22 +18,10 @@
   export let to = '';
 
   const DAY = 86400000;
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const MONL = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December'
-  ];
-  const DOW = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+  // Monday first; the title of a day says its name too.
+  const DOW = m.range_weekdays().split(' ');
+  const monthShort = (d) => calendarName(d, { month: 'short', timeZone: 'UTC' });
+  const monthLong = (d) => calendarName(d, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
   // ---- date helpers ----
   // The API's days are the VIEWER'S local days (it buckets in the zone the page
@@ -46,10 +36,11 @@
   const wd = (d) => (new Date(ts(d)).getUTCDay() + 6) % 7; // Monday = 0
   const shift = (d, n) => iso(ts(d) + n * DAY);
   const weekStart = (d) => shift(d, -wd(d));
-  const monthEnd = (y, m) => `${y}-${pad(m)}-${pad(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+  const monthEnd = (y, mon) =>
+    `${y}-${pad(mon)}-${pad(new Date(Date.UTC(y, mon, 0)).getUTCDate())}`;
   const endOfMonth = (d) => {
-    const [y, m] = d.split('-').map(Number);
-    return monthEnd(y, m);
+    const [y, mon] = d.split('-').map(Number);
+    return monthEnd(y, mon);
   };
   const startOfMonth = (d) => d.slice(0, 8) + '01';
   const lo = (a, b) => (a < b ? a : b);
@@ -72,9 +63,9 @@
   function levelOf(f, t) {
     if (!f && !t) return 'all';
     if (!isDate(f) || !isDate(t) || t < f) return 'custom';
-    const [y, m] = f.split('-').map(Number);
+    const [y, mon] = f.split('-').map(Number);
     if (f === `${y}-01-01` && t === `${y}-12-31`) return 'year';
-    if (f === startOfMonth(f) && t === monthEnd(y, m)) return 'month';
+    if (f === startOfMonth(f) && t === monthEnd(y, mon)) return 'month';
     if (f === t) return 'day';
     if (
       weekStart(f) === weekStart(t) &&
@@ -116,43 +107,41 @@
     return n;
   }
 
-  // 12,345 → "12.3k": the chips stay narrow enough for a 360 px screen; the
-  // exact number is always in the chip's title.
-  function short(n) {
-    if (n < 1000) return String(n);
-    if (n < 10000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
-    if (n < 1000000) return Math.round(n / 1000) + 'k';
-    return (n / 1000000).toFixed(1) + 'M';
-  }
-
-  const fmt = (n) => n.toLocaleString();
+  // The chips show 12,345 as "12K", narrow enough for a 360 px screen; the exact
+  // number is always in the chip's title.
+  const nEvents = (n) => m.count_events({ count: n, shown: formatNumber(n) });
+  const chipEvents = (n) => (n ? nEvents(n) : m.range_no_events());
 
   // ---- breadcrumb --------------------------------------------------------
   $: trail = buildTrail(level, from, to, totals);
   function buildTrail(lv, f, t, tot) {
-    const all = { label: 'All time', from: '', to: '', title: 'The whole archive' };
+    const all = { label: m.range_all(), from: '', to: '', title: m.range_all_note() };
     if (lv === 'all') return [{ ...all, current: true }];
     if (lv === 'custom') {
-      const label = f && t ? `${f} – ${t}` : f ? `from ${f}` : `until ${t}`;
-      return [all, { label, from: f, to: t, title: `Custom range: ${label}`, current: true }];
+      const label =
+        f && t ? `${f} – ${t}` : f ? m.range_from({ day: f }) : m.range_until({ day: t });
+      return [
+        all,
+        { label, from: f, to: t, title: m.range_custom({ range: label }), current: true }
+      ];
     }
-    const [y, m] = f.split('-').map(Number);
+    const [y, mon] = f.split('-').map(Number);
     const segs = [
       all,
       {
         label: String(y),
         from: `${y}-01-01`,
         to: `${y}-12-31`,
-        title: `${y} · ${fmt(tot.year.get(String(y)) || 0)} events`
+        title: `${y} · ${nEvents(tot.year.get(String(y)) || 0)}`
       }
     ];
     if (lv !== 'year') {
       const mk = f.slice(0, 7);
       segs.push({
-        label: MON[m - 1],
+        label: monthShort(f),
         from: startOfMonth(f),
-        to: monthEnd(y, m),
-        title: `${MONL[m - 1]} ${y} · ${fmt(tot.month.get(mk) || 0)} events`
+        to: monthEnd(y, mon),
+        title: `${monthLong(f)} · ${nEvents(tot.month.get(mk) || 0)}`
       });
       if (lv !== 'month') {
         const ws = weekStart(f);
@@ -160,17 +149,17 @@
         const wf = lv === 'week' ? f : hi(ws, startOfMonth(f));
         const wt = lv === 'week' ? t : lo(shift(ws, 6), endOfMonth(f));
         segs.push({
-          label: `W${weekNo(ws)}`,
+          label: m.range_week_short({ week: weekNo(ws) }),
           from: wf,
           to: wt,
-          title: `Week ${weekNo(ws)}, ${wf} – ${wt} · ${fmt(countDays(wf, wt, tot))} events`
+          title: `${m.range_week({ week: weekNo(ws), from: wf, to: wt })} · ${nEvents(countDays(wf, wt, tot))}`
         });
         if (lv === 'day')
           segs.push({
             label: String(+f.slice(8)),
             from: f,
             to: f,
-            title: `${f} · ${fmt(tot.day.get(f) || 0)} events`
+            title: `${f} · ${nEvents(tot.day.get(f) || 0)}`
           });
       }
     }
@@ -201,29 +190,22 @@
       if (tot.min) {
         for (let y = +tot.min.slice(0, 4); y <= +tot.max.slice(0, 4); y++) {
           const n = tot.year.get(String(y)) || 0;
-          items.push(
-            mkChip(
-              String(y),
-              `${y}-01-01`,
-              `${y}-12-31`,
-              n,
-              `${y} · ${n ? fmt(n) + ' events' : 'no events'}`
-            )
-          );
+          items.push(mkChip(String(y), `${y}-01-01`, `${y}-12-31`, n, `${y} · ${chipEvents(n)}`));
         }
       }
     } else if (lv === 'year') {
       mode = 'months';
       const y = +f.slice(0, 4);
-      for (let m = 1; m <= 12; m++) {
-        const n = tot.month.get(`${y}-${pad(m)}`) || 0;
+      for (let mon = 1; mon <= 12; mon++) {
+        const first = `${y}-${pad(mon)}-01`;
+        const n = tot.month.get(first.slice(0, 7)) || 0;
         items.push(
           mkChip(
-            MON[m - 1],
-            `${y}-${pad(m)}-01`,
-            monthEnd(y, m),
+            monthShort(first),
+            first,
+            monthEnd(y, mon),
             n,
-            `${MONL[m - 1]} ${y} · ${n ? fmt(n) + ' events' : 'no events'}`
+            `${monthLong(first)} · ${chipEvents(n)}`
           )
         );
       }
@@ -237,11 +219,11 @@
         const wt = lo(shift(ws, 6), last);
         const wn = countDays(wf, wt, tot);
         const week = mkChip(
-          `W${weekNo(ws)}`,
+          m.range_week_short({ week: weekNo(ws) }),
           wf,
           wt,
           wn,
-          `Week ${weekNo(ws)}, ${wf} – ${wt} · ${wn ? fmt(wn) + ' events' : 'no events'}`
+          `${m.range_week({ week: weekNo(ws), from: wf, to: wt })} · ${chipEvents(wn)}`
         );
         const cells = [];
         for (let i = 0; i < 7; i++) {
@@ -251,15 +233,7 @@
             continue;
           } // keep the columns under Mo…Su
           const n = tot.day.get(d) || 0;
-          cells.push(
-            mkChip(
-              String(+d.slice(8)),
-              d,
-              d,
-              n,
-              `${DOW[i]} ${d} · ${n ? fmt(n) + ' events' : 'no events'}`
-            )
-          );
+          cells.push(mkChip(String(+d.slice(8)), d, d, n, `${DOW[i]} ${d} · ${chipEvents(n)}`));
         }
         rows.push({ key: ws, week, cells });
       }
@@ -302,9 +276,9 @@
   }
 </script>
 
-<section class="rb" aria-label="Date range navigator">
+<section class="rb" aria-label={m.range_title()}>
   <div class="trail">
-    <span class="mono muted lbl">RANGE</span>
+    <span class="mono muted lbl">{m.range_label()}</span>
     {#each trail as s, i (s.label + i)}
       {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
       <button
@@ -312,16 +286,20 @@
         class:on={s.current}
         aria-current={s.current ? 'true' : undefined}
         title={s.title}
-        on:click={() => pick(s.from, s.to)}>{s.label}</button
+        on:click={() => pick(s.from, s.to)}
       >
+        {s.label}
+      </button>
     {/each}
     {#if pinned}
       <button
         class="reset"
         on:click={() => pick('', '')}
-        title="Clear the date range (back to all time)"
-        aria-label="Clear the date range">✕</button
+        title={m.range_clear_note()}
+        aria-label={m.range_clear()}
       >
+        ✕
+      </button>
     {/if}
   </div>
 
@@ -334,7 +312,7 @@
       class="chips"
       bind:this={boxEl}
       role="group"
-      aria-label={view.mode === 'years' ? 'Years' : 'Months'}
+      aria-label={view.mode === 'years' ? m.range_years() : m.range_months()}
     >
       {#each view.items as c (c.label)}
         <button
@@ -353,15 +331,15 @@
           on:click={() => pick(c.from, c.to)}
         >
           <span class="cl">{c.label}</span>
-          <span class="cn mono">{c.empty ? '—' : short(c.count)}</span>
+          <span class="cn mono">{c.empty ? '—' : formatShortNumber(c.count)}</span>
         </button>
       {/each}
     </div>
   {:else if view.mode === 'grid'}
-    <div class="grid" bind:this={boxEl} role="group" aria-label="Weeks and days">
+    <div class="grid" bind:this={boxEl} role="group" aria-label={m.range_days()}>
       <div class="hdr" aria-hidden="true">
         <span class="wh"></span>
-        {#each DOW as d (d)}<span class="dh">{d}</span>{/each}
+        {#each DOW as d, i (i)}<span class="dh">{d}</span>{/each}
       </div>
       {#each view.rows as r (r.key)}
         <div class="wrow">
@@ -380,7 +358,7 @@
             on:click={() => pick(r.week.from, r.week.to)}
           >
             <span class="cl">{r.week.label}</span>
-            <span class="cn mono">{r.week.empty ? '—' : short(r.week.count)}</span>
+            <span class="cn mono">{r.week.empty ? '—' : formatShortNumber(r.week.count)}</span>
           </button>
           {#each r.cells as c, i (i)}
             {#if c}
@@ -399,7 +377,7 @@
                 on:click={() => pick(c.from, c.to)}
               >
                 <span class="cl">{c.label}</span>
-                <span class="cn mono">{c.empty ? '' : short(c.count)}</span>
+                <span class="cn mono">{c.empty ? '' : formatShortNumber(c.count)}</span>
               </button>
             {:else}
               <span class="pad" aria-hidden="true"></span>

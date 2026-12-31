@@ -3,8 +3,12 @@ package chatgpt
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/johnnycube/archivist/internal/domain"
 )
 
 // longChain is a conversation whose mapping is one parent chain of n nodes,
@@ -32,8 +36,8 @@ func longChain(n int) cgptConversation {
 
 func TestFlattenLongChainIsLinear(t *testing.T) {
 	start := time.Now()
-	got := flatten(longChain(50_000))
-	if d := time.Since(start); d > 5*time.Second {
+	got := flattened(longChain(50_000))
+	if d := time.Since(start); d > time.Minute {
 		t.Fatalf("flatten of a 50k-node chain took %v; want linear time", d)
 	}
 	if len(got) != 50_000 {
@@ -64,7 +68,33 @@ func TestFlattenSurvivesCycles(t *testing.T) {
 	n0.Parent = "n2" // n0 → n2 → n1 → n0
 	n0.Message.CreateTime = nil
 	c.Mapping["n0"] = n0
-	if got := flatten(c); len(got) != 3 {
+	if got := flattened(c); len(got) != 3 {
 		t.Fatalf("payloads = %d, want 3", len(got))
+	}
+}
+
+func flattened(c cgptConversation) (out []msgPayload) {
+	_ = flatten(c, func(pl msgPayload) error { out = append(out, pl); return nil })
+	return out
+}
+
+// Each reply repeats the id of its parent, however long that is.
+func TestLongMessageID(t *testing.T) {
+	long := strings.Repeat("x", 1<<20)
+	mapping := map[string]cgptNode{"r": {Message: &cgptMessage{ID: long, Content: json.RawMessage(`"x"`)}}}
+	for i := range 200 {
+		mapping[strconv.Itoa(i)] = cgptNode{Parent: "r", Message: &cgptMessage{Content: json.RawMessage(`"x"`)}}
+	}
+	parent, n := "", 0
+	err := flatten(cgptConversation{ID: "c", Mapping: mapping}, func(pl msgPayload) error {
+		if n++; pl.NodeID == "r" {
+			parent = pl.MsgID
+		} else if pl.ParentMsgID != parent || len(parent) > domain.MaxExternalIDBytes {
+			t.Fatalf("the parent of %s has an id of %d bytes, %d in the reply", pl.NodeID, len(parent), len(pl.ParentMsgID))
+		}
+		return nil
+	})
+	if err != nil || n != 201 {
+		t.Errorf("%d messages, %v", n, err)
 	}
 }

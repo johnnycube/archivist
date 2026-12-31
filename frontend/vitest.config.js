@@ -15,9 +15,22 @@ export default mergeConfig(
       coverage: {
         provider: 'v8',
         include: [
+          'src/lib/about.js',
           'src/lib/url.js',
           'src/lib/platform.js',
           'src/lib/media.js',
+          'src/lib/client.js',
+          'src/lib/activity.js',
+          'src/lib/twofactor.js',
+          'src/lib/connections.js',
+          'src/lib/passkeys.js',
+          'src/lib/passwordreset.js',
+          'src/lib/annotations.js',
+          'src/lib/threads.js',
+          'src/lib/tags.js',
+          'src/lib/categories.js',
+          'src/lib/i18n.js',
+          'src/lib/richtext.js',
           'src/lib/exportGuides.js'
         ],
         reporter: ['text', 'lcov'],

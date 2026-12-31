@@ -1,5 +1,6 @@
 // Platform identity: brand color + glyph per source. Single source of truth for
 // color-coding events across the timeline, sidebar, and modal.
+import { m } from '#lib/paraglide/messages.js';
 export const PLATFORMS = {
   reddit: { label: 'Reddit', color: '#ff4500', glyph: 'R' },
   twitter: { label: 'Twitter / X', color: '#1d9bf0', glyph: 'X' },
@@ -14,13 +15,15 @@ export const PLATFORMS = {
   snapchat: { label: 'Snapchat', color: '#fffc00', glyph: 'S' },
   linkedin: { label: 'LinkedIn', color: '#0a66c2', glyph: 'L' },
   discord: { label: 'Discord', color: '#5865f2', glyph: 'D' },
-  spotify: { label: 'Spotify', color: '#1db954', glyph: 'S' }
+  spotify: { label: 'Spotify', color: '#1db954', glyph: 'S' },
+  mastodon: { label: 'Mastodon', color: '#6364ff', glyph: 'M' },
+  bluesky: { label: 'Bluesky', color: '#1185fe', glyph: 'B' }
 };
 
 export function platform(sourceId) {
   return (
     PLATFORMS[sourceId] || {
-      label: sourceId || 'unknown',
+      label: sourceId || m.source_unknown(),
       color: '#8b93a7',
       glyph: (sourceId || '?')[0].toUpperCase()
     }
@@ -39,6 +42,7 @@ export function platform(sourceId) {
 // carry identity), so color is never the only cue.
 export const CHART_STACK = [
   'reddit',
+  'bluesky',
   'chatgpt',
   'twitter',
   'claude',
@@ -51,7 +55,8 @@ export const CHART_STACK = [
   'telegram',
   'snapchat',
   'whatsapp',
-  'tiktok'
+  'tiktok',
+  'mastodon'
 ];
 
 const CHART_COLORS = {
