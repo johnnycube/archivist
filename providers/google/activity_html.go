@@ -143,7 +143,7 @@ type activityCell struct {
 	header, content, caption []cellLine
 	size                     int
 	cut                      bool
-	links                    []string // of the content, but the first one of a line
+	links                    []string // but the first one of a line
 	over                     []byte   // the line at hand when there is no room for more
 	late                     string   // the time in what there was no room for
 }
@@ -229,7 +229,7 @@ func (p *activityPage) link(href string) {
 	p.cell.size += len(href)
 	if l.link == "" {
 		l.link = href
-	} else if !p.inCaption() {
+	} else {
 		p.cell.links = append(p.cell.links, href)
 	}
 }
@@ -376,7 +376,7 @@ func (p *activityPage) finish() error {
 	}
 	a := activity{Page: true, Cut: c.cut}
 	var header []string
-	for _, l := range written(c.header) {
+	for _, l := range c.written(c.header) {
 		header = append(header, l.String())
 	}
 	a.Header = clip(strings.Join(header, " "), 1000)
@@ -387,9 +387,10 @@ func (p *activityPage) finish() error {
 	if c.late != "" {
 		c.content = append(c.content, cellLine{words: []byte(c.late)})
 	}
+	content, caption := c.written(c.content), c.written(c.caption)
 	a.Links = c.links
-	a.content(written(c.content))
-	a.caption(written(c.caption))
+	a.content(content)
+	a.caption(caption)
 	payload, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -397,9 +398,15 @@ func (p *activityPage) finish() error {
 	return p.emit(rec("activity", payload))
 }
 
-// written leaves out the empty lines.
-func written(lines []cellLine) []cellLine {
-	return slices.DeleteFunc(lines, func(l cellLine) bool { return l.String() == "" })
+// written leaves out the empty lines, but not the link of a picture.
+func (c *activityCell) written(lines []cellLine) []cellLine {
+	return slices.DeleteFunc(lines, func(l cellLine) bool {
+		empty := l.String() == ""
+		if empty && l.link != "" {
+			c.links = append(c.links, l.link)
+		}
+		return empty
+	})
 }
 
 // content reads the main part: the sentence, what belongs to it, the time, and
@@ -474,11 +481,12 @@ func timeLine(lines []cellLine, answers bool) int {
 }
 
 // The labels of the last part. A label in another language is told by where it
-// is: the products are first, and the reason why Google keeps the record last.
+// is, or what: the products are first, and why Google keeps the record is a
+// question.
 var captionLabels = map[string]string{
-	"products": "products", "produkte": "products", "produits": "products", "productos": "products", "prodotti": "products",
-	"details": "details", "détails": "details", "detalles": "details", "dettagli": "details",
-	"locations": "locations", "standorte": "locations", "orte": "locations", "lieux": "locations", "ubicaciones": "locations", "località": "locations",
+	"products": "products", "produkte": "products", "produits": "products", "productos": "products", "prodotti": "products", "producten": "products", "produtos": "products",
+	"details": "details", "détails": "details", "detalles": "details", "dettagli": "details", "detalhes": "details",
+	"locations": "locations", "standorte": "locations", "orte": "locations", "lieux": "locations", "ubicaciones": "locations", "località": "locations", "luoghi": "locations", "posizioni": "locations", "locaties": "locations", "locais": "locations", "localizações": "locations",
 	"why is this here?": "why", "warum steht das hier?": "why", "warum ist das hier?": "why",
 }
 
@@ -504,7 +512,7 @@ func (a *activity) caption(lines []cellLine) {
 			switch {
 			case n == 0:
 				kind = "products"
-			case n == len(starts)-1:
+			case strings.ContainsAny(lines[start].String(), "?？;؟"):
 				kind = "why"
 			default:
 				kind = "details"
@@ -520,6 +528,7 @@ func (a *activity) section(kind string, lines []cellLine) {
 		case "products":
 			a.Products = append(a.Products, l.String())
 		case "details":
+			a.addLinks([]cellLine{l})
 			a.Details = append(a.Details, activityDetail{Name: l.String()})
 		case "locations":
 			loc := activityLocation{Name: l.String(), URL: l.link}
@@ -536,7 +545,10 @@ func (a *activity) section(kind string, lines []cellLine) {
 var (
 	zoneRe       = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+−-]\d[\d:]*)$`)
 	unreadTimeRe = regexp.MustCompile(`^(.{0,60}?)\d{1,2}[:.]\d{2}[:.]\d{2}(?: ?[AaPp]\.? ?[Mm]\.?)?(?: (\S{1,12}))?$`)
-	utcOffsetRe  = regexp.MustCompile(`(?:^|[ (])(?:GMT|UTC) ?[+−-]\p{Nd}`)
+	utcOffsetRe  = regexp.MustCompile(`(?:^|[ (])(?:GMT|UTC) ?[+−-]\p{Nd}[\p{Nd}:]*`)
+	clockRe      = regexp.MustCompile(`\p{Nd}{1,2}:\p{Nd}{2}:\p{Nd}{2}`)
+	numberRe     = regexp.MustCompile(`\p{Nd}+`)
+	anyDigitRe   = regexp.MustCompile(`\p{Nd}`)
 	yearRe       = regexp.MustCompile(`\d{4}`)
 	hoursRe      = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
@@ -589,7 +601,7 @@ func timeRank(s string) int {
 	case ok:
 		return 1
 	}
-	if utcOffsetRe.MatchString(s) && looksLikeTime(s) {
+	if offsetTime(s) {
 		return 2
 	}
 	if zone, isTime := unreadTime(s); isTime {
@@ -598,6 +610,29 @@ func timeRank(s string) int {
 		}
 	}
 	return 0
+}
+
+// offsetTime tells whether s has a zone like GMT+9 and before or after it all of
+// a date and a clock with seconds, six numbers or five and a month, and little
+// else: a question can have an appointment in it.
+func offsetTime(s string) bool {
+	rest := utcOffsetRe.ReplaceAllString(s, " ")
+	if rest == s || !looksLikeTime(s) {
+		return false
+	}
+	words := 0
+	for _, f := range strings.Fields(rest) {
+		if !anyDigitRe.MatchString(f) && strings.ContainsFunc(f, unicode.IsLetter) {
+			words++
+		}
+	}
+	switch len(numberRe.FindAllString(rest, -1)) {
+	case 6:
+		return words <= 2
+	case 5:
+		return words <= 3 && clockRe.MatchString(rest)
+	}
+	return false
 }
 
 // unreadTime tells whether s is nothing but a time in a language that is not

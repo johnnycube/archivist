@@ -26,12 +26,13 @@ type activity struct {
 	Description      string             `json:"description"`
 
 	// Only of the HTML flavour (see activity_html.go).
-	Page     bool   `json:"page,omitempty"`
-	ZoneNote string `json:"zone_note,omitempty"`
-	Cut      bool   `json:"cut,omitempty"`
-	DateNote string `json:"date_note,omitempty"`
-	// Links are those besides the first one of the title and of a subtitle.
-	Links []string `json:"links,omitempty"`
+	Page     bool   `json:"html_page,omitempty"`
+	ZoneNote string `json:"html_zone_note,omitempty"`
+	Cut      bool   `json:"html_cut,omitempty"`
+	DateNote string `json:"html_date_note,omitempty"`
+	// Links are those besides those of the title, the subtitles and the
+	// locations.
+	Links []string `json:"html_links,omitempty"`
 }
 
 type activitySubtitle struct {

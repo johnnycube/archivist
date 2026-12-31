@@ -222,6 +222,7 @@ func TestTimeOfAQuestion(t *testing.T) {
 		"Chinese":           {"Prompted hi<br>2024年1月2日 下午3:04:05 CST" + answer, "", "2024年1月2日 下午3:04:05 CST", "hi"},
 		"unknown zone":      {"Prompted hi<br>2 sty 2024, 15:04:05 XYZT" + answer, "", "2 sty 2024, 15:04:05 XYZT", "hi"},
 		"Korean hours":      {"Prompted hi<br>2024. 1. 2. 오후 3시 4분 5초 GMT+9" + answer, "", "2024. 1. 2. 오후 3시 4분 5초 GMT+9", "hi"},
+		"appointment":       {"Prompted my time?<br>March 5 2024 10:00 GMT+1 Berlin<br>Flight 10.01.2024 14:30 GMT+1 to Rome<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "my time?\nMarch 5 2024 10:00 GMT+1 Berlin\nFlight 10.01.2024 14:30 GMT+1 to Rome"},
 		"code":              {"Prompted run<pre>a := 1\nb := 2</pre>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "run\na := 1\nb := 2"},
 		"at the limit":      {full + "<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", ""},
 	} {
@@ -287,7 +288,15 @@ func TestActivityHTMLKeepsLinks(t *testing.T) {
 		"question and answer": {"My Activity/Gemini Apps/MyActivity.html", "Gemini Apps", "Prompted " + link("https://a/1") + link("https://a/2") + "<br>- " + link("https://a/3") + at + "<p>See " + link("https://a/4") + link(bad) + "</p>" + link("https://a/4"), "", []string{"https://a/2", "https://a/3", "https://a/4"}, map[string]any{"url": "https://a/1"}},
 		"app":                 {"My Activity/Android/MyActivity.html", "Android", "Used " + link("https://a/1") + "<br>" + link("https://a/2") + at, "", []string{"https://a/2"}, map[string]any{"url": "https://a/1"}},
 		"watch":               {"YouTube/history/watch-history.html", "YouTube", "Watched " + link("https://www.youtube.com/watch?v=a") + "<br>" + link("https://a/c") + "<br>" + link("https://a/2") + at, "", []string{"https://a/2"}, map[string]any{"channel_url": "https://a/c"}},
-		"search":              {"YouTube/history/search-history.html", "YouTube", "Searched for " + link("https://www.youtube.com/results?search_query=a") + "<br>more" + at, "<b>Details:</b><br>From Google Ads<br>other", nil, map[string]any{"ad": true, "details": "other", "subtitles": "more"}},
+		"pictures":            {"My Activity/Gemini Apps/MyActivity.html", "Gemini Apps", "Prompted x" + at + `<p>see</p><p><a href="https://a/1"><img src=x></a></p>`, "", []string{"https://a/1"}, nil},
+		"place and details": {
+			"My Activity/Search/MyActivity.html", "Search", "Searched for x" + at,
+			"<b>Producten:</b><br>Zoeken<br><b>Locaties:</b><br>In " + link("https://a/1") + " - " + link("https://a/2") + "<br><b>Dingen:</b><br>" + link("https://a/3") + "<br><b>Waarom?</b><br>reden",
+			[]string{"https://a/2", "https://a/3"},
+			map[string]any{"location_url": "https://a/1", "details": "x", "location_source": "x"},
+		},
+		"older":  {"YouTube/history/watch-history.html", "YouTube", "Watched " + link("https://www.youtube.com/watch?v=a") + at, "<b>Vörur:</b><br>YouTube<br><b>Nánar:</b><br>More", nil, map[string]any{"details": "More"}},
+		"search": {"YouTube/history/search-history.html", "YouTube", "Searched for " + link("https://www.youtube.com/results?search_query=a") + "<br>more" + at, "<b>Details:</b><br>From Google Ads<br>other", nil, map[string]any{"ad": true, "details": "other", "subtitles": "more"}},
 	} {
 		evs := readActivity(t, activityHTMLEx{}, "Takeout/"+tc.member, strings.NewReader(htmlCell(tc.header, tc.content, tc.caption)))
 		got, _ := evs[0].Metadata["links"].([]string)
