@@ -120,7 +120,7 @@
       {m.import_parts_chosen({ count: files.length, shown: formatNumber(files.length) })}
     </div>{/if}
   <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={doImport}>
-    {m.nav_import()}
+    {m.action_import()}
   </button>
   {#if busy}
     <div class="bar" class:indeterminate={pct === null}>
@@ -150,7 +150,7 @@
     margin-top: 5px;
     line-height: 1.4;
   }
-  .hint a {
+  .hint :global(a) {
     white-space: nowrap;
   }
   .parts {

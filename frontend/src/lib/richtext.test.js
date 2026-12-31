@@ -26,6 +26,7 @@ describe('richParts', () => {
     expect(short('2 * 3 and `x')).toEqual(['text:2 * 3 and `x']);
     expect(richParts('')).toEqual([]);
     expect(richParts(undefined)).toEqual([]);
+    expect(short(5)).toEqual(['text:5']);
   });
   it('finds only code in the export guides, as they are written', () => {
     const texts = EXPORT_GUIDES.flatMap((g) => [

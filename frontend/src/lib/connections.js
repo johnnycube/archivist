@@ -1,6 +1,7 @@
 // The timeline's connection filter. A connection is an account at a source
 // that imports went into (GET /api/connections: [{id, source, label, events}]).
 
+import { formatNumber } from './i18n.js';
 import { m } from '#lib/paraglide/messages.js';
 
 // connectionChoices(connections) are the connections worth offering as a
@@ -52,7 +53,8 @@ export function labelProblem(label, connection, connections) {
   const want = String(label ?? '').trim();
   if (!want) return m.label_empty();
   const bytes = new TextEncoder().encode(want).length;
-  if (bytes > MAX_LABEL_BYTES) return m.label_too_long({ bytes, max: MAX_LABEL_BYTES });
+  if (bytes > MAX_LABEL_BYTES)
+    return m.label_too_long({ bytes: formatNumber(bytes), max: formatNumber(MAX_LABEL_BYTES) });
   if (CONTROL.test(want)) return m.label_control();
   const list = Array.isArray(connections) ? connections : [];
   const taken = list.some(

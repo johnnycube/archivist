@@ -16,6 +16,7 @@
   "action_delete": "Delete",
   "action_download_file": "Download as a file",
   "action_expand_all": "Expand all",
+  "action_import": "Import",
   "action_link": "Link",
   "action_log_in": "Log in",
   "action_log_out": "Log out",
