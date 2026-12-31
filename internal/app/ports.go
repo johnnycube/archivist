@@ -205,6 +205,14 @@ type EventRepository interface {
 // accounts, import jobs and sessions (PostgreSQL: ON DELETE CASCADE; memory:
 // memory.Store wires the adapters together). porttest.RunUserDeletion checks it.
 //
+// DeleteIdle is Delete for an account whose files have been deleted. It refuses
+// with ErrJobBusy, and changes nothing, if one of the user's jobs is queued or
+// running, or if their Jobs.LastClaim is not the one given, which the caller
+// read before it began with the files: a run in between has stored some again.
+// The check and the deletion are one atomic step: no job of the user is queued
+// or claimed between them, and none after. A user who is gone already is no
+// error, whatever the claim.
+//
 // The password has these operations, and their contracts are what keeps a
 // password change from being undone or outlived:
 //
@@ -240,6 +248,7 @@ type Users interface {
 	UpgradeHash(ctx context.Context, id, from, to string) (swapped bool, err error)
 	PasswordHash(ctx context.Context, id string) (hash string, ok bool, err error)
 	Delete(ctx context.Context, id string) error
+	DeleteIdle(ctx context.Context, id string, lastClaim int64) error
 	// ByIdentity finds the user an external identity (an OIDC provider's id
 	// and its subject claim) is linked to.
 	ByIdentity(ctx context.Context, provider, subject string) (domain.User, bool, error)
@@ -719,6 +728,10 @@ type Jobs interface {
 	List(ctx context.Context, userID string, limit int) ([]domain.ImportJob, error)
 	// Usage sums up the user's jobs for quota checks.
 	Usage(ctx context.Context, userID string) (JobUsage, error)
+	// LastClaim is the number of the last Claim of a job of the user, 0 before
+	// the first. A later Claim has a higher one, also when its job is deleted
+	// since (Users.DeleteIdle).
+	LastClaim(ctx context.Context, userID string) (int64, error)
 	// StagedRefs returns every staging ref any job of any user points at,
 	// whatever the job's status (the janitor must not remove those).
 	StagedRefs(ctx context.Context) ([]string, error)

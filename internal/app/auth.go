@@ -565,7 +565,9 @@ func (a AuthService) ChangePassword(ctx context.Context, userID string, current 
 //     checked against. If any earlier step fails the account still exists, the
 //     user can log in again and retry, and the retry redoes the idempotent
 //     steps. Deleting the row first would strand undeletable private data on a
-//     blob-store failure.
+//     blob-store failure. A request let in before step 2 can still have
+//     reprocessed an import since, and the run have stored files again: then
+//     the row stays too, with ErrJobBusy (Users.DeleteIdle).
 func (a AuthService) DeleteAccount(ctx context.Context, userID string, confirm Confirmation) error {
 	u, ok, err := a.Users.ByID(ctx, userID)
 	if err != nil {
@@ -654,6 +656,13 @@ func (a AuthService) deleteUser(ctx context.Context, userID string) error {
 	if err := a.Sessions.RevokeUser(ctx, userID); err != nil {
 		return err
 	}
+	var lastClaim int64
+	if a.Jobs != nil {
+		var err error
+		if lastClaim, err = a.Jobs.LastClaim(ctx, userID); err != nil {
+			return err
+		}
+	}
 	if err := a.refuseWhileImporting(ctx, userID); err != nil {
 		return err
 	}
@@ -667,7 +676,10 @@ func (a AuthService) deleteUser(ctx context.Context, userID string) error {
 			return fmt.Errorf("delete blobs: %w", err)
 		}
 	}
-	return a.Users.Delete(ctx, userID)
+	if a.Jobs == nil {
+		return a.Users.Delete(ctx, userID)
+	}
+	return a.Users.DeleteIdle(ctx, userID, lastClaim)
 }
 
 func (a AuthService) refuseWhileImporting(ctx context.Context, userID string) error {

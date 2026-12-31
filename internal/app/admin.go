@@ -180,7 +180,7 @@ func (s AdminService) Users(ctx context.Context) ([]UserSummary, error) {
 
 // DeleteUser deletes the account and all its data, as DeleteAccount does
 // without the password; refused (ErrJobBusy) while one of its imports is
-// queued or running — cancel those first.
+// queued or running — cancel those first — or if one ran during the deletion.
 func (s AdminService) DeleteUser(ctx context.Context, email string) error {
 	u, err := s.user(ctx, email)
 	if err != nil {

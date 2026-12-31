@@ -369,7 +369,7 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, app.ErrJobBusy) {
-		httpError(w, http.StatusConflict, "an import is queued or running; delete the account when it has finished")
+		httpError(w, http.StatusConflict, "an import is queued or running, or has just run; delete the account when it has finished")
 		return
 	}
 	if err != nil {

@@ -58,6 +58,13 @@ func TestUserDeletionContract(t *testing.T) {
 	})
 }
 
+func TestIdleUserDeletionContract(t *testing.T) {
+	porttest.RunIdleUserDeletion(t, func(*testing.T) porttest.Store {
+		s := memory.NewStore(memory.Options{SessionTTL: time.Hour})
+		return porttest.Store{Users: s.Users, Accounts: s.Accounts, Events: s.Events, Jobs: s.Jobs, Sessions: s.Sessions}
+	})
+}
+
 // ... and replacing a password ends the user's sessions.
 func TestPasswordReplacementContract(t *testing.T) {
 	porttest.RunPasswordReplacement(t, func(*testing.T) porttest.Store {

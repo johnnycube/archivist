@@ -136,6 +136,39 @@ func (p Users) Delete(ctx context.Context, id string) error {
 	return err
 }
 
+// DeleteIdle locks the user's row first. Whatever queues a job of theirs locks
+// it too (CreateWithin, Requeue; Recover only what is active already), so what the check finds holds until the end.
+func (p Users) DeleteIdle(ctx context.Context, id string, lastClaim int64) error {
+	if !isUUID(id) {
+		return nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	var claim int64
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(last_import_claim, 0) FROM users WHERE id=$1 FOR UPDATE`, id).Scan(&claim)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A statement of its own: it sees what was committed while the lock was waited for.
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM import_jobs WHERE user_id=$1 AND status IN ('queued','running'))`, id).Scan(&active); err != nil {
+		return err
+	}
+	if active || claim != lastClaim {
+		return app.ErrJobBusy
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ByIdentity finds the user an external identity is linked to.
 func (p Users) ByIdentity(ctx context.Context, provider, subject string) (domain.User, bool, error) {
 	var u domain.User
@@ -350,7 +383,7 @@ func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (
 	if !isUUID(userID) || !isUUID(accountID) {
 		return false, nil
 	}
-	tx, err := p.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, p.db, userID)
 	if err != nil {
 		return false, err
 	}

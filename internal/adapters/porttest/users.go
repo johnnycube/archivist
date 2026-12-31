@@ -48,6 +48,9 @@ func RunUsers(t *testing.T, factory func(t *testing.T) app.Users) {
 			if err := users.Delete(ctx, id); err != nil {
 				t.Errorf("Delete(%q) = %v; want a no-op", id, err)
 			}
+			if err := users.DeleteIdle(ctx, id, 7); err != nil {
+				t.Errorf("DeleteIdle(%q) = %v; want a no-op", id, err)
+			}
 		}
 	})
 
@@ -498,6 +501,111 @@ type Store struct {
 	Events   app.EventRepository
 	Jobs     app.Jobs
 	Sessions app.Sessions
+}
+
+// RunIdleUserDeletion checks Users.DeleteIdle against the jobs of the same
+// store. factory returns a fresh, empty store.
+func RunIdleUserDeletion(t *testing.T, factory func(t *testing.T) Store) {
+	s := factory(t)
+	env := EnvFrom(s.Users, s.Accounts, s.Jobs)
+	d := idleDeletion{t: t, s: s, user: env.NewUser(t)}
+
+	none := d.lastClaim()
+	job, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
+	d.must(err)
+	d.refused("with a queued job", d.lastClaim())
+	d.run()
+	d.refused("after a job was added and run", none)
+
+	done := d.lastClaim()
+	_, ok, err := s.Jobs.Requeue(ctx, d.user, job.ID)
+	if d.must(err); !ok {
+		t.Fatal("Requeue found no job")
+	}
+	d.run()
+	d.refused("after a job was run again", done)
+
+	// A job that is no longer there may have left files another one refers to.
+	again := d.lastClaim()
+	brief, err := s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{})
+	d.must(err)
+	d.run()
+	brief, _, err = s.Jobs.Get(ctx, d.user, brief.ID)
+	d.must(err)
+	if outcome, _, err := s.Jobs.Delete(ctx, d.user, brief.ID, brief.UpdatedAt); err != nil || outcome != app.JobDeleted {
+		t.Fatalf("Delete = %v, %v", outcome, err)
+	}
+	d.refused("after a job was added, run and deleted", again)
+
+	other := env.NewUser(t) // whose jobs are of no concern
+	_, err = s.Jobs.Create(ctx, domain.ImportJob{UserID: other, Source: "reddit", Label: "x"})
+	d.must(err)
+	last := d.lastClaim()
+	d.must(s.Users.DeleteIdle(ctx, d.user, last))
+	d.must(s.Users.DeleteIdle(ctx, d.user, last)) // twice is no error
+	d.gone(job.ID)
+	if list, err := s.Jobs.List(ctx, other, 10); err != nil || len(list) != 1 {
+		t.Errorf("jobs of the other user: %v, %v", list, err)
+	}
+}
+
+type idleDeletion struct {
+	t    *testing.T
+	s    Store
+	user string
+}
+
+func (d idleDeletion) must(err error) {
+	d.t.Helper()
+	if err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d idleDeletion) lastClaim() int64 {
+	d.t.Helper()
+	n, err := d.s.Jobs.LastClaim(ctx, d.user)
+	d.must(err)
+	return n
+}
+
+// refused checks that the user is not deleted, and still there.
+func (d idleDeletion) refused(when string, lastClaim int64) {
+	d.t.Helper()
+	if err := d.s.Users.DeleteIdle(ctx, d.user, lastClaim); !errors.Is(err, app.ErrJobBusy) {
+		d.t.Fatalf("DeleteIdle %s = %v; want ErrJobBusy", when, err)
+	}
+	if _, ok, err := d.s.Users.ByID(ctx, d.user); err != nil || !ok {
+		d.t.Fatalf("the user after a refusal %s: %v, %v", when, ok, err)
+	}
+}
+
+// run runs the user's queued job.
+func (d idleDeletion) run() {
+	d.t.Helper()
+	job, ok, err := d.s.Jobs.Claim(ctx)
+	if err != nil || !ok || job.UserID != d.user {
+		d.t.Fatalf("Claim = %+v, %v, %v", job, ok, err)
+	}
+	d.refused("while a job runs", d.lastClaim())
+	d.must(d.s.Jobs.Complete(ctx, job.ID, domain.JobDone, 0, nil, ""))
+}
+
+// gone checks that the user is deleted, with the job, and gets no other.
+func (d idleDeletion) gone(job string) {
+	d.t.Helper()
+	if _, ok, err := d.s.Users.ByID(ctx, d.user); err != nil || ok {
+		d.t.Errorf("the deleted user: %v, %v", ok, err)
+	}
+	if list, err := d.s.Jobs.List(ctx, d.user, 10); err != nil || len(list) != 0 {
+		d.t.Errorf("jobs of the deleted user: %v, %v", list, err)
+	}
+	if _, ok, err := d.s.Jobs.Requeue(ctx, d.user, job); err != nil || ok {
+		d.t.Errorf("Requeue for the deleted user = %v, %v", ok, err)
+	}
+	if _, err := d.s.Jobs.CreateWithin(ctx, domain.ImportJob{UserID: d.user, Source: "reddit", Label: "x"}, app.Limits{}); err == nil {
+		d.t.Error("CreateWithin for the deleted user succeeded")
+	}
 }
 
 // RunUserDeletion checks that Users.Delete takes everything the user owns with

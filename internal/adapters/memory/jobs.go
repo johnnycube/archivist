@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sort"
@@ -20,15 +21,18 @@ type Jobs struct {
 	// served is, per user, the number of the claim that last served them
 	// (claims counts them); a user without an entry was never served. It is
 	// the memory form of users.last_import_claim in PostgreSQL.
-	served map[string]uint64
-	claims uint64
+	served map[string]int64
+	claims int64
 	clock  func() time.Time
 	// blobs is each job's ledger (app.Jobs.RecordBlobs): path → entry.
 	blobs map[string]map[string]ledgerEntry
+	// gone are the deleted users: a job of theirs is refused, as the foreign
+	// key does in PostgreSQL.
+	gone map[string]bool
 }
 
 func NewJobs() *Jobs {
-	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]uint64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}}
+	return &Jobs{m: map[string]domain.ImportJob{}, served: map[string]int64{}, clock: time.Now, blobs: map[string]map[string]ledgerEntry{}, gone: map[string]bool{}}
 }
 
 var _ app.Jobs = (*Jobs)(nil)
@@ -36,7 +40,7 @@ var _ app.Jobs = (*Jobs)(nil)
 func (j *Jobs) Create(_ context.Context, job domain.ImportJob) (domain.ImportJob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.create(job), nil
+	return j.create(job)
 }
 
 // CreateWithin checks the quotas and creates the job under one lock.
@@ -50,11 +54,14 @@ func (j *Jobs) CreateWithin(_ context.Context, job domain.ImportJob, limits app.
 	if limits.MaxArchiveBytes > 0 && usage.Stored()+job.ArchiveBytes > limits.MaxArchiveBytes {
 		return domain.ImportJob{}, app.ErrStorageQuota
 	}
-	return j.create(job), nil
+	return j.create(job)
 }
 
 // create stores a new job; the caller holds the lock.
-func (j *Jobs) create(job domain.ImportJob) domain.ImportJob {
+func (j *Jobs) create(job domain.ImportJob) (domain.ImportJob, error) {
+	if j.gone[job.UserID] {
+		return domain.ImportJob{}, errors.New("the user of the job is deleted")
+	}
 	job.ID = newID()
 	job.Parts = len(job.ZipPaths)
 	if job.Status == "" {
@@ -68,7 +75,7 @@ func (j *Jobs) create(job domain.ImportJob) domain.ImportJob {
 		job.UpdatedAt = now
 	}
 	j.m[job.ID] = job
-	return job
+	return job, nil
 }
 
 func (j *Jobs) Get(_ context.Context, userID, id string) (domain.ImportJob, bool, error) {
@@ -153,6 +160,34 @@ func jobLabel(job domain.ImportJob) string {
 func (j *Jobs) deleteUser(userID string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.removeUser(userID)
+}
+
+// deleteIdleUser is deleteUser if none of the user's jobs is active and their
+// last claim is the one given; it reports whether that was so.
+func (j *Jobs) deleteIdleUser(userID string, lastClaim int64) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.gone[userID] {
+		return true // by another deletion
+	}
+	if j.usage(userID).Active > 0 || j.served[userID] != lastClaim {
+		return false
+	}
+	j.removeUser(userID)
+	return true
+}
+
+// LastClaim reads the number Claim gave the user.
+func (j *Jobs) LastClaim(_ context.Context, userID string) (int64, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.served[userID], nil
+}
+
+// removeUser removes the user's jobs for good; the caller holds the lock.
+func (j *Jobs) removeUser(userID string) {
+	j.gone[userID] = true
 	for id, job := range j.m {
 		if job.UserID == userID {
 			delete(j.m, id)

@@ -251,7 +251,7 @@ func adminError(err error) string {
 	case errors.Is(err, app.ErrLastLogin):
 		return "the account has no password, so its linked logins are its only way in; run reset-password first"
 	case errors.Is(err, app.ErrJobBusy):
-		return "the account has an import queued or running; cancel it first (list-imports, cancel-import)"
+		return "the account has an import queued or running, or one that has just run; cancel it or wait (list-imports, cancel-import), then try again"
 	case errors.Is(err, app.ErrNotFound):
 		return "no such import for that account"
 	}

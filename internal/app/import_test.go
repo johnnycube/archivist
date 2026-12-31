@@ -143,15 +143,16 @@ func TestImportUseCaseAndTimeline(t *testing.T) {
 
 func importDeps(t *testing.T, blobs app.Blobs) app.Deps {
 	t.Helper()
+	st := memory.NewStore(memory.Options{SessionTTL: time.Hour})
 	d := app.Deps{
-		Events:   memory.NewEvents(),
-		Users:    memory.NewUsers(),
-		Accounts: memory.NewAccounts(),
+		Events:   st.Events,
+		Users:    st.Users,
+		Accounts: st.Accounts,
 		Hasher:   cryptoHasher{},
-		Sessions: memory.NewSessions(time.Hour),
+		Sessions: st.Sessions,
 		Catalog:  catalog.New(),
 		Engine:   engine.NewWith(catalog.New().Bundler),
-		Jobs:     memory.NewJobs(),
+		Jobs:     st.Jobs,
 		Staging:  newStaging(t),
 		Blobs:    blobs, // pass a literal nil for "no blob store"
 	}
