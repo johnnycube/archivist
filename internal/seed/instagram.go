@@ -134,6 +134,21 @@ func instagram(g *gen) {
 		ev.Targets = []domain.Target{{Relation: domain.RelationSaved, TargetSource: src, TargetExternalID: acc, TargetURL: href}}
 		g.add(ev)
 	}
+	for _, name := range []string{"Recipes", "Places to go", "Workshop"} {
+		created := g.since(2019)
+		ev := base("instagram.collection", domain.CategorySave, created)
+		ev.ExternalID, ev.Title = "collection:"+short(name), "Created the collection "+name
+		ev.Metadata["collection"] = name
+		g.add(ev)
+		for i := range 5 {
+			acc := g.pick(igAccounts)
+			ev := base("instagram.collection", domain.CategorySave, created.AddDate(0, 0, 9*i+1))
+			ev.ExternalID, ev.Title = "collected:"+short(fmt.Sprint(name, i)), "Added a post by "+acc+" to "+name
+			ev.Metadata["collection"] = name
+			ev.Targets = []domain.Target{{Relation: domain.RelationSaved, TargetSource: src, TargetExternalID: acc, TargetURL: "https://www.instagram.com/p/" + short(fmt.Sprint("save", i))[:11] + "/"}}
+			g.add(ev)
+		}
+	}
 
 	// graph
 	accounts := append([]string{}, igAccounts...)

@@ -207,6 +207,7 @@ export const EXPORT_GUIDES = [
       'message',
       'like',
       'save',
+      'collection',
       'follow',
       'follower',
       'follow_request',

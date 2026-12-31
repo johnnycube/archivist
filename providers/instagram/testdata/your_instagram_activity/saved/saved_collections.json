@@ -1,0 +1,40 @@
+{
+  "saved_saved_collections": [
+    {
+      "title": "Collection",
+      "string_map_data": {
+        "Name": { "href": "", "value": "CafÃ©s", "timestamp": 0 },
+        "Creation Time": { "href": "", "value": "", "timestamp": 1650001000 },
+        "Update Time": { "href": "", "value": "", "timestamp": 1650009000 }
+      }
+    },
+    {
+      "title": "",
+      "string_map_data": {
+        "Name": { "href": "https://www.instagram.com/p/BBB/", "value": "great.recipes", "timestamp": 0 },
+        "Added Time": { "href": "", "value": "", "timestamp": 1650002000 }
+      }
+    },
+    {
+      "title": "",
+      "string_map_data": {
+        "Name": { "href": "", "value": "gone.account", "timestamp": 0 },
+        "Added Time": { "href": "", "value": "", "timestamp": 1650002100 }
+      }
+    },
+    {
+      "title": "Collection",
+      "string_map_data": {
+        "Name": { "href": "", "value": "Sunday", "timestamp": 0 },
+        "Creation Time": { "href": "", "value": "", "timestamp": 1650003000 }
+      }
+    },
+    {
+      "title": "",
+      "string_map_data": {
+        "Name": { "href": "https://www.instagram.com/p/BBB/", "value": "great.recipes", "timestamp": 0 },
+        "Added Time": { "href": "", "value": "", "timestamp": 1650003100 }
+      }
+    }
+  ]
+}

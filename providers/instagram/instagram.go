@@ -47,6 +47,7 @@ func (p *Provider) Descriptor() domain.Descriptor {
 			{Type: "instagram.message", Category: domain.CategoryMessage, HasBody: true},
 			{Type: "instagram.like", Category: domain.CategoryReaction, NeedsTarget: true},
 			{Type: "instagram.save", Category: domain.CategorySave, NeedsTarget: true},
+			{Type: "instagram.collection", Category: domain.CategorySave},
 			{Type: "instagram.follow", Category: domain.CategoryConnection, NeedsTarget: true},
 			{Type: "instagram.follower", Category: domain.CategoryConnection},
 			{Type: "instagram.follow_request", Category: domain.CategoryConnection},
@@ -85,6 +86,7 @@ func (p *Provider) Extractors() []provider.Extractor {
 		meta.Arr("story_like", meta.BaseIs("story_likes.json"), "story_activities_story_likes"),
 		meta.Arr("thread_like", meta.BaseIs("liked_threads.json"), "text_post_app_media_likes"),
 		meta.Arr("save", meta.BaseIs("saved_posts.json"), "saved_saved_media"),
+		newCollections(),
 
 		meta.Arr("follow", meta.BaseIs("following.json"), "relationships_following"),
 		meta.Arr("follower", numbered("followers"), "relationships_followers"),
@@ -213,6 +215,10 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 	case "like", "comment_like", "story_like", "thread_like", "save", "follow", "follower",
 		"close_friend", "follow_request_sent", "follow_request_received", "unfollow", "block":
 		return normalizeEntry(base, raw)
+	case "collection":
+		return normalizeCollection(base, raw)
+	case collectedKind:
+		return normalizeCollected(base, raw)
 	case "search":
 		return normalizeSearch(base, raw)
 	case "login", "logout":

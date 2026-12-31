@@ -56,7 +56,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   `tweetdeck.js`, `ad-*.js`, `personalization.js` and the `*-headers.js` files
   stay `twitter.unknown`.
 - **Instagram**: personal information, ads/posts viewed, shopping, story polls and
-  quizzes, saved collections are still captured generically.
+  quizzes are still captured generically.
 - **WhatsApp**: two-digit-year-first dates (yy-mm-dd) are read as dd-mm-yy;
   timestamps have no timezone and are stored as UTC; day/month order is decided
   per file and flagged in metadata when it had to be guessed.

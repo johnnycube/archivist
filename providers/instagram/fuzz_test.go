@@ -13,7 +13,7 @@ import (
 // kinds is every record kind the extractors emit.
 var kinds = []string{
 	"post", "reel", "archived_post", "igtv", "story", "thread_post", "comment", "reel_comment",
-	"like", "comment_like", "story_like", "thread_like", "save", "follow", "follower", "close_friend",
+	"like", "comment_like", "story_like", "thread_like", "save", "collection", collectedKind, "follow", "follower", "close_friend",
 	"follow_request_sent", "follow_request_received", "unfollow", "block", "search", "login", "logout",
 	meta.MessageKind, "nonsense",
 }
