@@ -69,7 +69,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   and the other small products stay `google.unknown`; the HTML flavour
   of My Activity and the YouTube history is read from a layout known from
   public descriptions, not from a real export: its times are in whole seconds
-  with an abbreviated zone (`metadata.time_zone` says when it is unknown), and
+  with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning), and
   its ids are not those of the JSON flavour. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages

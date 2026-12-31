@@ -26,6 +26,7 @@ type activity struct {
 	Description      string             `json:"description"`
 
 	// Only of the HTML flavour (see activity_html.go).
+	Page     bool   `json:"page,omitempty"`
 	ZoneNote string `json:"zone_note,omitempty"`
 	Cut      bool   `json:"cut,omitempty"`
 }

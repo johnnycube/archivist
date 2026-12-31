@@ -1,6 +1,7 @@
 package google
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 const (
 	maxCellBytes  = 256 << 10 // of the text of a cell, an answer of Gemini at most
 	maxCellLines  = 2000
+	maxLineBytes  = 200 // of a line that may be a time, and is read when the cell is full
 	maxHTMLToken  = 2 << 20
 	maxAnswerText = 64 << 10 // of what follows the time, which is metadata
 )
@@ -79,6 +81,8 @@ type activityCell struct {
 	header, content, caption []cellLine
 	size                     int
 	cut                      bool
+	over                     []byte // the line at hand when there is no room for more
+	late                     string // the first time in what there was no room for
 }
 
 type cellLine struct {
@@ -91,11 +95,14 @@ func (l cellLine) String() string { return strings.Join(strings.Fields(string(l.
 
 // end is the end of the page, or what ended it.
 func (p *activityPage) end(err error) error {
+	if p.cell != nil && errors.Is(err, html.ErrBufferExceeded) {
+		p.cell.cut = true
+	}
 	if ferr := p.finish(); ferr != nil {
 		return ferr
 	}
 	switch {
-	case errors.Is(err, html.ErrBufferExceeded):
+	case errors.Is(err, html.ErrBufferExceeded): // of the last record, if one was open, only a part
 		return p.unread(fmt.Sprintf("the page after %d records", p.cells))
 	case !errors.Is(err, io.EOF):
 		return err
@@ -187,6 +194,8 @@ func (p *activityPage) breakAt(tag string) {
 	switch tag {
 	case "br", "p", "div", "li", "ul", "ol", "tr", "pre", "h1", "h2", "h3", "h4", "h5", "h6":
 		p.newLine()
+	case "td", "th":
+		p.text([]byte(" "))
 	}
 }
 
@@ -205,18 +214,40 @@ func (p *activityPage) newLine() {
 	l := p.line()
 	switch {
 	case l == nil:
+	case p.full():
+		p.overLine()
 	case len(l.words) == 0 && l.link == "":
 		l.bold = false
-	case len(*p.part) == maxCellLines:
-		p.cell.cut = true
-		l.words = append(l.words, ' ')
 	default:
 		*p.part = append(*p.part, cellLine{})
 	}
 }
 
+// full tells whether no more lines or bytes are kept.
+func (p *activityPage) full() bool {
+	return len(*p.part) >= maxCellLines || p.cell.size >= maxCellBytes
+}
+
+// overLine ends a line that there is no room for. The time comes after the
+// question to an assistant, which can be long: it is not lost with the rest.
+func (p *activityPage) overLine() {
+	c := p.cell
+	if c.late == "" && p.part == &c.content {
+		if s := (cellLine{words: c.over}).String(); isTime(s) {
+			c.late = s
+		}
+	}
+	c.over = c.over[:0]
+}
+
 func (p *activityPage) text(b []byte) {
-	if l := p.line(); l != nil {
+	l := p.line()
+	switch {
+	case l == nil:
+	case p.full():
+		p.cell.cut = p.cell.cut || len(bytes.TrimSpace(b)) > 0
+		p.cell.over = append(p.cell.over, b[:min(len(b), maxLineBytes-min(len(p.cell.over), maxLineBytes))]...)
+	default:
 		l.words = append(l.words, p.keep(strings.ToValidUTF8(string(b), "\uFFFD"))...)
 	}
 }
@@ -238,9 +269,17 @@ func (p *activityPage) finish() error {
 	if c == nil {
 		return nil
 	}
-	a := activity{Cut: c.cut}
-	for _, l := range c.header {
-		a.Header = strings.TrimSpace(a.Header + " " + l.String())
+	a := activity{Page: true, Cut: c.cut}
+	var header []string
+	for _, l := range written(c.header) {
+		header = append(header, l.String())
+	}
+	a.Header = clip(strings.Join(header, " "), 1000)
+	if isTime(string(bytes.TrimSpace(c.over))) && c.late == "" {
+		c.late = string(bytes.TrimSpace(c.over))
+	}
+	if c.late != "" {
+		c.content = append(c.content, cellLine{words: []byte(c.late)})
 	}
 	a.content(written(c.content))
 	a.caption(written(c.caption))
@@ -259,16 +298,23 @@ func written(lines []cellLine) []cellLine {
 // content reads the main part: the sentence, what belongs to it, the time, and
 // after it, of Gemini, the answer.
 func (a *activity) content(lines []cellLine) {
-	at := slices.IndexFunc(lines, func(l cellLine) bool { _, _, ok := localTime(l.String()); return ok })
+	at := slices.IndexFunc(lines, func(l cellLine) bool { return isTime(l.String()) })
 	after := at + 1
 	if at < 0 {
 		at, after = len(lines), len(lines)
-		if last := len(lines) - 1; last > 0 && clockRe.MatchString(lines[last].String()) {
+		if last := len(lines) - 1; last > 0 && timeLikeRe.MatchString(lines[last].String()) {
 			at, a.Time = last, lines[last].String() // in a form that is not known
 		}
 	} else {
 		t, note, _ := localTime(lines[at].String())
 		a.Time, a.ZoneNote = t.Format(time.RFC3339), note
+	}
+	if at > 1 && productOf(activity{Header: a.Header}, "") == "gemini" { // all lines are the question
+		var question []string
+		for _, l := range lines[:at] {
+			question = append(question, l.String())
+		}
+		a.Title, a.TitleURL, at = strings.Join(question, "\n"), lines[0].link, 0
 	}
 	for i, l := range lines[:at] {
 		if i == 0 {
@@ -338,7 +384,9 @@ func (a *activity) section(kind string, lines []cellLine) {
 // ---- the time, as the languages write it ----
 
 var (
-	clockRe = regexp.MustCompile(`\d{1,2}[:.]\d{2}`)
+	// What looks like a time: a year and a clock.
+	timeLikeRe = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
+	hoursRe    = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
 	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
 	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
@@ -356,24 +404,40 @@ var monthStems = map[string]time.Month{
 }
 
 // zoneOffsets are the abbreviations Takeout writes, in minutes east of UTC.
-// Some mean more than one zone (CST, IST): the one with more accounts is taken.
+// Of those that mean more than one zone the one with more accounts is taken.
 var zoneOffsets = map[string]int{
 	"UTC": 0, "GMT": 0, "WET": 0, "Z": 0, "WEZ": 0, "BST": 60, "WEST": 60, "WESZ": 60, "CET": 60, "MEZ": 60, "CEST": 120, "MESZ": 120,
 	"EET": 120, "OEZ": 120, "EEST": 180, "OESZ": 180, "SAST": 120, "MSK": 180, "IST": 330, "SGT": 480, "HKT": 480, "AWST": 480,
 	"JST": 540, "KST": 540, "ACST": 570, "AEST": 600, "ACDT": 630, "AEDT": 660, "NZST": 720, "NZDT": 780,
 	"NST": -210, "NDT": -150, "AST": -240, "ADT": -180, "EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360,
 	"PST": -480, "PDT": -420, "AKST": -540, "AKDT": -480, "HST": -600, "BRT": -180, "ART": -180,
+	// In Canadian French.
+	"HNT": -210, "HAT": -150, "HNA": -240, "HAA": -180, "HNE": -300, "HAE": -240, "HNC": -360, "HAC": -300, "HNR": -420, "HAR": -360,
+	"HNP": -480, "HAP": -420,
+}
+
+// ambiguousZones are India, Ireland and Israel; America and China or Cuba;
+// America and Arabia; Britain and Bangladesh.
+var ambiguousZones = map[string]bool{"IST": true, "CST": true, "AST": true, "BST": true}
+
+func isTime(s string) bool {
+	_, _, ok := localTime(s)
+	return ok
 }
 
 // localTime reads a line that is nothing but a time. zoneNote says why it is
 // taken for UTC, if its zone does not say so.
 func localTime(s string) (t time.Time, zoneNote string, ok bool) {
-	m := localTimeRe.FindStringSubmatch(strings.Map(func(r rune) rune {
+	if len(s) < len("1/1/2024 1:01:01") || len(s) > maxLineBytes { // most lines are none, and this is quick
+		return t, "", false
+	}
+	s = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
 		return r
-	}, s))
+	}, s)
+	m := localTimeRe.FindStringSubmatch(hoursRe.ReplaceAllString(s, "$1:$2:$3"))
 	if m == nil {
 		return t, "", false
 	}
@@ -397,6 +461,8 @@ func localTime(s string) (t time.Time, zoneNote string, ok bool) {
 		zoneNote = "not given, treated as UTC"
 	case !known:
 		zoneNote = m[6] + ": not known, treated as UTC"
+	case ambiguousZones[strings.ToUpper(m[6])]:
+		zoneNote = fmt.Sprintf("%s: more than one zone, treated as UTC%+03d:%02d", m[6], offset/60, max(offset, -offset)%60)
 	}
 	t = time.Date(year, month, day, hour, minute-offset, second, 0, time.UTC)
 	return t, zoneNote, true

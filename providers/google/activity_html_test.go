@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -67,8 +68,8 @@ func TestActivityFlavoursAreTheSame(t *testing.T) {
 		},
 		"answer": {
 			"Takeout/My Activity/Gemini Apps/MyActivity",
-			htmlCell("Gemini Apps", `Prompted why?<br>Jan 2, 2024, 2:04:05 PM UTC<br><p>Because of <b>this</b>.</p><ul><li>one</li><li>two</li></ul>`, `<b>Products:</b><br>&emsp;Gemini Apps<br>`+why),
-			`{"header":"Gemini Apps","title":"Prompted why?","time":"2024-01-02T14:04:05Z","products":["Gemini Apps"],"description":"Because of this.\none\ntwo"}`,
+			htmlCell("Gemini Apps", `Prompted why?<br>and how?<br>Jan 2, 2024, 2:04:05 PM UTC<br><p>Because of <b>this</b>.</p><ul><li>one</li><li>two</li></ul>`, `<b>Products:</b><br>&emsp;Gemini Apps<br>`+why),
+			`{"header":"Gemini Apps","title":"Prompted why?\nand how?","time":"2024-01-02T14:04:05Z","products":["Gemini Apps"],"description":"Because of this.\none\ntwo"}`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -100,6 +101,10 @@ func TestLocalTime(t *testing.T) {
 		"02/03/2024, 15:04:05 UTC+1":         want,
 		"2024/03/02 23:04:05 JST":            want,
 		"2024年3月2日 23:04:05 JST":             want,
+		"2 mars 2024, 9 h 04 min 05 s HNE":   want,
+		"2 mars 2024, 09 h 04 min 05 s HNE":  want,
+		"Mar 2, 2024, 7:34:05 PM IST":        want + " IST: more than one zone",
+		"Mar 2, 2024, 8:04:05 AM CST":        want + " CST: more than one zone",
 		"2 mars 2024 à 15:04:05 CET":         "",
 		"Mar 2, 2024, 7:34:05 PM GMT+05:30":  want,
 		"Mar 2, 2024, 10:34:05 AM GMT-3:30":  want,
@@ -137,21 +142,33 @@ func TestActivityHTMLKeepsWhatItCannotRead(t *testing.T) {
 		doc  string
 		want map[string]any // the metadata that matters, and "title" and "at"
 	}{
-		"no page":        {"", map[string]any{"content": `"` + member + `: a page without records"`}},
-		"another page":   {"<html><body><p>Hello", map[string]any{"content": `"` + member + `: a page without records"`}},
-		"unknown date":   {cell("Used Clock<br>den 2. Dings 2024, 14:04:05 CET"), map[string]any{"title": "Used Clock", "time": "den 2. Dings 2024, 14:04:05 CET"}},
-		"no date":        {cell("Used Clock<br>often"), map[string]any{"title": "Used Clock", "subtitles": "often"}},
-		"unknown zone":   {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM XYZ"), map[string]any{"title": "Used Clock", "at": "2024-01-02T14:04:05Z", "time_zone": "XYZ: not known, treated as UTC"}},
-		"open end":       {`<div class="outer-cell"><div class="content-cell">Used Clock`, map[string]any{"title": "Used Clock"}},
-		"no safe link":   {cell(`Visited <a href="javascript:alert(1)">a</a>`), map[string]any{"title": "Visited a", "url": nil}},
-		"long text":      {cell(strings.Repeat("x", maxCellBytes+1)), map[string]any{"text_cut": true}},
-		"long answer":    {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM UTC<br>" + strings.Repeat("x", maxAnswerText+1)), map[string]any{"text_cut": true}},
-		"many lines":     {cell(strings.Repeat("x<br>", maxCellLines+1)), map[string]any{"text_cut": true}},
-		"empty record":   {cell(""), map[string]any{"title": "Google activity"}},
-		"broken letters": {cell("Used \xff"), map[string]any{"title": "Used \uFFFD"}},
+		"no page":              {"", map[string]any{"content": `"` + member + `: a page without records"`}},
+		"another page":         {"<html><body><p>Hello", map[string]any{"content": `"` + member + `: a page without records"`}},
+		"unknown date":         {cell("Used Clock<br>den 2. Dings 2024, 14:04:05 CET"), map[string]any{"title": "Used Clock", "time": "den 2. Dings 2024, 14:04:05 CET"}},
+		"no date":              {cell("Used Clock<br>often"), map[string]any{"title": "Used Clock", "subtitles": "often"}},
+		"long prompt":          {cell("Prompted " + strings.Repeat("x ", maxCellBytes) + "<br>Jan 2, 2024, 2:04:05 PM UTC<br>answer"), map[string]any{"at": "2024-01-02T14:04:05Z", "text_cut": true}},
+		"long prompt, open":    {`<div class="outer-cell"><div class="content-cell">Prompted ` + strings.Repeat("x ", maxCellBytes) + "<br>Jan 2, 2024, 2:04:05 PM UTC", map[string]any{"at": "2024-01-02T14:04:05Z", "text_cut": true}},
+		"prompt of many lines": {cell("Prompted " + strings.Repeat("x<br>", maxCellLines+100) + "Jan 2, 2024, 2:04:05 PM UTC<br>answer"), map[string]any{"at": "2024-01-02T14:04:05Z", "text_cut": true}},
+		"half a page":          {`<div class="outer-cell"><div class="content-cell">Used Clock<img src="` + strings.Repeat("x", maxHTMLToken), nil},
+		"table":                {cell("Used <table><tr><td>a</td><td>b</td></tr></table>"), map[string]any{"subtitles": "a b"}},
+		"clock of a zone":      {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM IST"), map[string]any{"at": "2024-01-02T08:34:05Z", "time_zone": "IST: more than one zone, treated as UTC+05:30"}},
+		"unknown zone":         {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM XYZ"), map[string]any{"title": "Used Clock", "at": "2024-01-02T14:04:05Z", "time_zone": "XYZ: not known, treated as UTC"}},
+		"open end":             {`<div class="outer-cell"><div class="content-cell">Used Clock`, map[string]any{"title": "Used Clock"}},
+		"no safe link":         {cell(`Visited <a href="javascript:alert(1)">a</a>`), map[string]any{"title": "Visited a", "url": nil}},
+		"long text":            {cell(strings.Repeat("x", maxCellBytes+1)), map[string]any{"text_cut": true}},
+		"long answer":          {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM UTC<br>" + strings.Repeat("x", maxAnswerText+1)), map[string]any{"text_cut": true}},
+		"many lines":           {cell(strings.Repeat("x<br>", maxCellLines+1)), map[string]any{"text_cut": true}},
+		"empty record":         {cell(""), map[string]any{"title": "Google activity"}},
+		"broken letters":       {cell("Used \xff"), map[string]any{"title": "Used \uFFFD"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			evs := readActivity(t, activityHTMLEx{}, member, strings.NewReader(tc.doc))
+			if tc.want == nil { // a part of a record, and what came after
+				if len(evs) != 2 || evs[0].Metadata["text_cut"] != true || evs[1].Type != "google.unknown" {
+					t.Errorf("events = %+v", evs)
+				}
+				return
+			}
 			if len(evs) != 1 {
 				t.Fatalf("%d events", len(evs))
 			}
@@ -169,6 +186,10 @@ func TestActivityHTMLKeepsWhatItCannotRead(t *testing.T) {
 	}
 }
 
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 // A page as long as a person's life is read as a stream, and nothing in it
 // takes long or much memory.
 func TestHostileActivityHTML(t *testing.T) {
@@ -183,16 +204,37 @@ func TestHostileActivityHTML(t *testing.T) {
 		"a long comment":  {htmlCell("a", "b", "c") + "<!--" + strings.Repeat("x", 8*mb), 2},
 		"tags in a cell":  {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b><a href=https://a>", mb/2), 1},
 		"many cells":      {strings.Repeat(`<div class="outer-cell">`, 200_000), 200_000},
+		"lines, full":     {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x<br>", maxCellLines) + "y" + strings.Repeat("<br>", 4*mb), 1},
+		"text, full":      {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x", maxCellBytes) + strings.Repeat("<br>y", mb/2), 1},
+		"long headers":    {strings.Repeat(`<div class="outer-cell"><div class="header-cell">`+strings.Repeat("<br>"+strings.Repeat("x", 130), 1990), 20), 20},
 		"links":           {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<br><a href=https://a>", mb/2), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var before runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			peak, used := uint64(0), uint64(0)
+			atEnd := readerFunc(func([]byte) (int, error) { // the cell is still open here
+				runtime.GC()
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				peak = m.HeapAlloc - min(before.HeapAlloc, m.HeapAlloc)
+				used = m.TotalAlloc - before.TotalAlloc
+				return 0, io.EOF
+			})
 			start, n := time.Now(), 0
-			err := activityHTMLEx{}.Extract("MyActivity.html", strings.NewReader(tc.doc), func(r provider.RawRecord) error {
+			err := activityHTMLEx{}.Extract("MyActivity.html", io.MultiReader(strings.NewReader(tc.doc), atEnd), func(r provider.RawRecord) error {
 				if n++; len(r.Payload) > 2*maxCellBytes {
 					t.Errorf("a record of %d bytes", len(r.Payload))
 				}
 				return nil
 			})
+			if peak > 3*mb {
+				t.Errorf("%d MB held for a page of %d", peak/mb, len(tc.doc)/mb)
+			}
+			if used > uint64(100*len(tc.doc)+64*mb) { // what is copied again and again
+				t.Errorf("%d MB used in all for a page of %d", used/mb, len(tc.doc)/mb)
+			}
 			if took := time.Since(start); err != nil || n < tc.events || took > 20*time.Second {
 				t.Errorf("%d events, %v, in %v", n, err, took)
 			}

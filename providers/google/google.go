@@ -91,6 +91,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -191,7 +192,7 @@ var (
 )
 
 // Extractors maps each known member to a provider-local Kind. Unlisted files
-// (HTML history, Drive, …) are captured generically by the importer.
+// (Drive, Fit, …) are captured generically by the importer.
 // Order matters where matchers overlap: the first match wins.
 func (p *Provider) Extractors() []provider.Extractor {
 	return []provider.Extractor{
@@ -316,7 +317,8 @@ func isActivity(member, ext string) bool {
 	if inYouTube(member) && (parentIs(member, historyDirs) || historyHint(member) != "") {
 		return true
 	}
-	return anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ext, myActivityStems)
+	// Of other pages in the folder, attachments, nothing is known.
+	return ext == ".json" && anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ext, myActivityStems)
 }
 
 func (activityEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
@@ -520,6 +522,18 @@ func normalizeYouTubeActivity(base domain.Event, raw provider.RawRecord, a activ
 		}
 		meta(ev, "url", a.TitleURL)
 		meta(ev, "video_id", videoID)
+		if a.Page { // a line without a link is no channel
+			i := slices.IndexFunc(a.Subtitles, func(s activitySubtitle) bool { return s.URL != "" })
+			a.Subtitles = append(a.Subtitles[max(i, 0):], a.Subtitles[:max(i, 0)]...)
+			if i < 0 {
+				a.Subtitles = append([]activitySubtitle{{}}, a.Subtitles...)
+			}
+			var others []string
+			for _, s := range a.Subtitles[1:] {
+				others = append(others, s.Name)
+			}
+			meta(ev, "subtitles", strings.Join(others, ", "))
+		}
 		if len(a.Subtitles) > 0 {
 			meta(ev, "channel", a.Subtitles[0].Name)
 			meta(ev, "channel_url", a.Subtitles[0].URL)
