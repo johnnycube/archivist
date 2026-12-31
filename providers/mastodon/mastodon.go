@@ -690,7 +690,7 @@ func visibility(author string, to, cc refs) string {
 		}
 	}
 	for _, r := range append(append(refs{}, to...), cc...) {
-		if (author != "" && r == author+"/followers") || (author == "" && strings.HasSuffix(r, "/followers")) {
+		if of, ok := strings.CutSuffix(r, "/followers"); ok && (author == "" || of == author) {
 			return "private" // followers only
 		}
 	}

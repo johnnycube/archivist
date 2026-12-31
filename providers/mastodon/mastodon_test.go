@@ -559,3 +559,14 @@ func TestPlainTextSaysThatItWasCut(t *testing.T) {
 		t.Errorf("%q, %v", got, cut)
 	}
 }
+
+// A long author costs nothing for each of many recipients.
+func TestVisibilityOfManyRecipients(t *testing.T) {
+	author, to := strings.Repeat("x", 1<<20), make(refs, 1000)
+	if n := testing.AllocsPerRun(1, func() { _ = visibility(author, to, nil) }); n > 10 {
+		t.Errorf("%v allocations", n)
+	}
+	if got := visibility(author, append(to, author+"/followers"), nil); got != "private" {
+		t.Error(got)
+	}
+}

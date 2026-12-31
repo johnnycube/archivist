@@ -186,3 +186,13 @@ func TestReadCSVBoundsALongName(t *testing.T) {
 		t.Errorf("%d rows, %v", rows, err)
 	}
 }
+
+// The id of a file that nothing reads has its path, which can be long.
+func TestIDOfALongPathIsCapped(t *testing.T) {
+	name := strings.Repeat("d/", 1500) + "mystery.bin"
+	var evs []domain.Event
+	cov, err := NewImporter(lineProvider{}).ImportZip(context.Background(), writeZip(t, map[string]string{name: "x"}), collect(&evs))
+	if err != nil || len(evs) != 1 || cov.Truncated != 1 || len(evs[0].ExternalID) > domain.MaxExternalIDBytes || evs[0].Metadata["member"] != name {
+		t.Errorf("%d events, %d cut, %v", len(evs), cov.Truncated, err)
+	}
+}

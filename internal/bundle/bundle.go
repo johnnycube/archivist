@@ -414,6 +414,10 @@ func (im *Importer) captureGeneric(member string, r io.Reader, sourceID string, 
 		Title:      "Unmapped export data: " + member,
 		Metadata:   map[string]any{"member": member, "bytes": size, "content_hash": h, "preview": preview(head.buf, size)},
 	}
+	if capped, cut := ev.Capped(); cut {
+		ev = capped
+		cov.Truncated++
+	}
 	cov.Events++
 	cov.PerType[ev.Type]++
 	return emitEvent(ev)
