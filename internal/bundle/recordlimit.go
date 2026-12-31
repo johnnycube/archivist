@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,17 @@ const DefaultMaxRecordBytes = 64 << 20
 // ErrRecordTooLarge is returned (wrapped) when one JSON record exceeds the
 // record byte limit.
 var ErrRecordTooLarge = errors.New("json record exceeds the per-record byte limit")
+
+// MaxRecordValues caps how many values one record may hold. The limit in bytes
+// is not enough: "{}," is three bytes, and in the struct or the map an
+// extractor decodes it into a hundred and more, so a record of 64 MiB (of
+// which a ZIP makes some KiB) took gigabytes. A long chat
+// has some hundred thousand values.
+const MaxRecordValues = 1_000_000
+
+// ErrTooManyValues is returned (wrapped) when one JSON record holds more than
+// MaxRecordValues.
+var ErrTooManyValues = errors.New("json record holds too many values")
 
 // MaxTokenDepth caps how deeply the values a RecordDecoder walks token by
 // token may nest. Real exports nest a dozen levels; json.Decoder.Token keeps
@@ -45,13 +57,15 @@ type recordLimiter interface{ MaxRecordBytes() int64 }
 // operation started; the read fails with ErrRecordTooLarge before the buffer
 // can grow beyond that window.
 //
-// Token, More and Decode shadow the embedded decoder's methods (each moves the
-// window forward first); every other json.Decoder method is promoted as is.
-// Token also bounds the nesting depth (MaxTokenDepth).
+// Token, More, Decode and UseNumber shadow the embedded decoder's methods (the
+// first three move the window forward first); every other json.Decoder method is promoted as is.
+// Token also bounds the nesting depth (MaxTokenDepth), and Decode the number of
+// values (MaxRecordValues).
 type RecordDecoder struct {
 	*json.Decoder
-	lr    *recordLimitReader
-	depth int // containers opened by Token and not yet closed
+	lr        *recordLimitReader
+	depth     int // containers opened by Token and not yet closed
+	useNumber bool
 }
 
 // NewRecordLimitedDecoder returns a decoder over r that fails with
@@ -97,10 +111,67 @@ func (d *RecordDecoder) More() bool {
 	return d.Decoder.More()
 }
 
-// Decode is json.Decoder.Decode, bounded to the record limit.
+// Decode is json.Decoder.Decode, bounded to the record limit and
+// MaxRecordValues. The values are counted before any is decoded.
 func (d *RecordDecoder) Decode(v any) error {
 	d.mark()
-	return d.Decoder.Decode(v)
+	raw, asIs := v.(*json.RawMessage)
+	if !asIs {
+		raw = new(json.RawMessage)
+	}
+	if err := d.Decoder.Decode(raw); err != nil {
+		return err
+	}
+	if tooManyValues(*raw) {
+		return fmt.Errorf("%w (more than %d)", ErrTooManyValues, MaxRecordValues)
+	}
+	if asIs {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(*raw))
+	if d.useNumber {
+		dec.UseNumber()
+	}
+	return dec.Decode(v)
+}
+
+// UseNumber is json.Decoder.UseNumber.
+func (d *RecordDecoder) UseNumber() {
+	d.Decoder.UseNumber()
+	d.useNumber = true
+}
+
+// tooManyValues counts the values of a valid JSON value, itself included: one
+// for each comma, and the first one of each container that is not empty.
+func tooManyValues(b []byte) bool {
+	if len(b) <= MaxRecordValues { // a value takes a byte at least
+		return false
+	}
+	n, opened := 1, false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+			continue
+		}
+		if c == ',' || opened && c != ']' && c != '}' {
+			n++
+		}
+		opened = c == '[' || c == '{'
+		if c == '"' {
+			i = stringEnd(b, i+1)
+		}
+	}
+	return n > MaxRecordValues
+}
+
+// stringEnd is the position of the quote that ends the string at i.
+func stringEnd(b []byte, i int) int {
+	for ; i < len(b) && b[i] != '"'; i++ {
+		if b[i] == '\\' {
+			i++
+		}
+	}
+	return i
 }
 
 // recordLimitReader lets its consumer read at most max bytes past start.

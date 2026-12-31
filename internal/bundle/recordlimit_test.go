@@ -230,3 +230,55 @@ func TestImporterRecordLimit(t *testing.T) {
 		t.Errorf("events before the oversized record = %d, want 1", len(evs))
 	}
 }
+
+// Many small values take far more memory decoded than as text: they are
+// counted before.
+func TestRecordValuesAreBounded(t *testing.T) {
+	type node struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+		Dict  []node `json:"dict"`
+	}
+	list := func(value string, n int) string { return "[" + strings.Repeat(value+",", n-1) + value + "]" }
+	for name, tc := range map[string]struct {
+		doc  string
+		fail bool
+	}{
+		// The document is one value, its list another.
+		"objects":         {`{"dict":` + list(" {}", MaxRecordValues-1) + `}`, true},
+		"one object less": {`{"dict":` + list(" { }", MaxRecordValues-2) + `}`, false},
+		"numbers":         {`{"other":` + list("1", MaxRecordValues-1) + `}`, true},
+		"one number less": {`{"other":` + list("1", MaxRecordValues-2) + `}`, false},
+		"nested":          {`{"dict":[{"dict":` + list(`{"dict":[]}`, MaxRecordValues/2) + `}]}`, true},
+		"after a string":  {`{"name":"\\\"","other":` + list("1", MaxRecordValues-1) + `}`, true},
+		"text, no values": {`{"name":"` + strings.Repeat(`,[{\"`, MaxRecordValues) + `"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var errs [3]error
+			allocated := allocatedDuring(func() {
+				var v node
+				errs[0] = ReadJSON(strings.NewReader(tc.doc), &v)
+				errs[1] = StreamJSONArray(strings.NewReader("["+tc.doc+"]"), nil, func(json.RawMessage) error { return nil }, nil)
+				errs[2] = StreamJSVarArray(strings.NewReader("x = ["+tc.doc+"]"), func(json.RawMessage) error { return nil })
+			})
+			for i, err := range errs {
+				if errors.Is(err, ErrTooManyValues) != tc.fail || !tc.fail && err != nil {
+					t.Errorf("%d: %v; want it refused: %v", i, err, tc.fail)
+				}
+			}
+			// Three readers, each with a buffer that grows by doubling.
+			if limit := uint64(3*5*len(tc.doc) + 1<<20); tc.fail && allocated > limit {
+				t.Errorf("allocated %d MB for %d MB of JSON", allocated>>20, len(tc.doc)>>20)
+			}
+		})
+	}
+}
+
+func TestRecordDecoderKeepsNumbers(t *testing.T) {
+	dec := NewRecordLimitedDecoder(strings.NewReader(`{"id":12345678901234567890}`), 0)
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil || v["id"] != json.Number("12345678901234567890") {
+		t.Errorf("%v, %v", v, err)
+	}
+}

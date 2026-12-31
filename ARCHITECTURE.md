@@ -35,7 +35,7 @@ source is implemented as its own isolated **provider package**.
 | Secrets | Nothing to protect yet: no API keys or OAuth tokens are stored | Envelope encryption (§9) |
 | Tenant isolation | `user_id` scoping in every port method, verified by shared contract tests (`internal/adapters/porttest`) | Row-Level Security (the decorative policies of 0001 were dropped in 0005), per-user DEKs |
 | HTTP edge | `net/http` mux, response DTOs (golden-tested), strict query validation, per-IP token-bucket limits (IPv6 per /64), CSRF (`http.CrossOriginProtection`), CSP with hashed inline script (no `'unsafe-inline'` for scripts), HSTS/COOP headers, media allowlist + sandbox, body deadlines, `/healthz` `/readyz` `/metrics` | chi, bundled Caddy/TLS, `style-src` without `'unsafe-inline'`, rate limits shared between instances |
-| Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
+| Upload hardening | ZIP central-directory pre-check (entries, directory bytes, budget summed over all parts) before `archive/zip` opens a part, total (declared sizes up front)/member/record byte limits, ≤ 1 million values per JSON record (`bundle.MaxRecordValues`), JSON token depth ≤ 8,192 (`bundle.MaxTokenDepth`), CSV records ≤ 4 MiB and ≤ 1,024 columns, event fields capped (`domain.Event.Capped`), byte-bounded save batches, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), bounded dedupe set, streaming (no extraction to disk), hashed blob keys, `os.Root` staging, provider panics contained, quotas enforced atomically, free-disk check | Resource-limited parser process, compression-ratio limit |
 | Audit & supply chain | Dependencies pinned by `go.sum` (not vendored, `-mod=readonly` in the image); `make audit` (govulncheck, `npm audit`, go-licenses and license-checker allowlists, gitleaks, knip) inside `make check`, which CI runs on every push and weekly; Semgrep SAST job; actions pinned to commit SHAs and base images to digests; Renovate keeps pins current (toolchains grouped, drift checked by `scripts/check-toolchain.sh`); golangci-lint v2 and ESLint with ratchets, coverage floors, weekly mutation testing (gremlins); fleetlint tier-1 policy in the hooks and CI; the image carries an SBOM and provenance and is signed keyless with cosign, `deploy/deploy.sh` verifies that signature when cosign is installed and then deploys the verified digest (`VERIFY_SIGNATURE=1` refuses what it cannot verify); non-root container, the app service of `docker-compose.yml` with a read-only root filesystem and no capabilities | An operator's audit trail (the per-account activity log is for its owner) |
 
 ---
@@ -399,8 +399,9 @@ flowchart TB
 > (`bundle.ImportParts`); there is no file-path contract with staging.
 > `bundle.Limits`: 200 000 entries and a 256 MiB central directory (both
 > checked by `zipcheck.go` *before* `archive/zip` opens the part; a refusal is
-> a typed `*bundle.LimitError`), 20 GiB total, also for one member (all mail of an account is one), 64 MiB per
-> JSON record, 5 million dedupe entries (beyond that
+> a typed `*bundle.LimitError`), 20 GiB total and per
+> member (all mail of an account is one), 64 MiB and
+> 1 million values per JSON record, 5 million dedupe entries (beyond that
 > `Coverage.DedupeTruncated` is set and the store's upsert is the dedupe),
 > JSON object nesting depth 32 (64 in `jsonwalk`). The coverage report lists
 > at most 1000 generic member names; the count stays exact.
@@ -799,7 +800,7 @@ providers — all moot until API pulls exist.
 *Implemented:* the ZIP central directory is walked and checked against the
 entry and directory-size limits *before* `archive/zip` materialises it
 (`internal/bundle/zipcheck.go`, typed `*bundle.LimitError`); limits on total
-and per-member uncompressed bytes, a 64 MiB cap per JSON record, bounded JSON
+and per-member uncompressed bytes, a cap of 64 MiB and 1 million values per JSON record, bounded JSON
 nesting depth, a bounded in-import dedupe set; members are streamed and never
 extracted to disk, so member paths cannot traverse (blob keys are
 SHA-256-hashed, staging goes through `os.Root`); upload size cap, a free-disk
