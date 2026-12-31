@@ -59,6 +59,7 @@ Choose the source **Google Takeout** and select all files `takeout-…-001.zip`,
 | Chrome | `google.chrome.visit` from the history, `google.chrome.bookmark` |
 | Location History, Timeline | `google.location.visit`, `google.location.trip`, `google.location.point` |
 | Maps, Maps (your places), Saved | `google.maps.saved`, `google.maps.review` |
+| Google Play Store | `google.play.purchase`, `.order`, `.install`, `.library`, `.subscription`, `.review` |
 | Keep | `google.keep.note` |
 | Calendar | `google.calendar.event` with place, people and description |
 | Contacts | `google.contacts.contact` with addresses, numbers and notes |
@@ -68,7 +69,7 @@ Choose the source **Google Takeout** and select all files `takeout-…-001.zip`,
 
 ## What stays unread
 
-Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are kept as
+Drive, Fit, Pay, Tasks, Voice and Home are kept as
 `google.unknown`, one entry per file.
 
 - The attachments of a mail stay in the stored ZIP; the timeline shows their names. Of a mail that is only HTML it shows
@@ -81,6 +82,9 @@ Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are 
   HTML first and JSON later, each entry is there twice: delete the first import.
 - Archivist keeps your questions to Gemini, as `google.gemini.prompt`. An answer that is in the HTML is in the details of the
   question; one in the JSON is only in the stored ZIP.
+- The Play Store lists one purchase in several files: as a purchase, as an order, in your library and as an install, so it
+  is there up to four times. An app that came with the phone has no date, nor has a subscription. The files were read from
+  public descriptions; if a purchase is missing, look for it under `google.unknown`.
 - Takeout writes each Keep note twice. The JSON file becomes the note, the HTML file beside it a `google.unknown`.
 - Your YouTube subscriptions and the places in your saved lists have no date and come at the end of the timeline.
 - A recurring appointment is one event at its first date, with the rule in its details. An occurrence you moved or changed

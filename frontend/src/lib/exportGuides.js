@@ -277,7 +277,7 @@ export const EXPORT_GUIDES = [
       {
         items: [
           'Open `https://takeout.google.com` and check that the right Google account is active (top right).',
-          'Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Mail", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos". Anything else is kept as `google.unknown`.',
+          'Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Mail", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos", "Google Play Store" (purchases, orders, installs, subscriptions, reviews). Anything else is kept as `google.unknown`.',
           'On "My Activity" click "Multiple formats" and change "Activity records" from HTML to JSON. On "YouTube and YouTube Music" click "Multiple formats" and change "History" from HTML to JSON. Confirm with OK.',
           'Optional: under "YouTube…" → "All YouTube data included" untick "videos"; under "Google Photos" pick only the albums you want — media makes the export take days and tens of GB.',
           'Click "Next step". Destination: "Send download link via email"; Frequency: "Export once"; File type: .zip (not .tgz); File size: any — 2 GB parts are fine.',
@@ -327,6 +327,12 @@ export const EXPORT_GUIDES = [
       'location.point',
       'maps.saved',
       'maps.review',
+      'play.purchase',
+      'play.order',
+      'play.install',
+      'play.library',
+      'play.subscription',
+      'play.review',
       'keep.note',
       'chat.message',
       'hangouts.message',

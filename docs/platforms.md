@@ -18,7 +18,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 | `twitter` | `data/*.js` (`window.YTD…`; split parts `*-partN.js` read) | tweet (incl. deleted/community/circle, replies, RT-prefixed retweets, media), note_tweet, moment, dm, dm_event, like, follow, follower, block, mute, list, saved_search, account |
 | `instagram` | Meta JSON (choose JSON, not HTML) | post (feed, reels `via: reels`, IGTV, archived), thread_post (Threads), comment, story, message (DMs incl. reactions, shares, attachments, calls), like, save, collection (saved collections and their posts), follow (following, close friends), follower, follow_request, unfollow (unfollowed, blocked), search, login |
 | `facebook` | Meta JSON | post, comment, app_post, message (Messenger), reaction, friend, friend_request, follow, unfollow, group_join, event, app, search, photo, profile_update, login |
-| `google` | Google Takeout ZIP (multi-part OK). **JSON** for "My Activity" and for YouTube "History" is better; the HTML default is read too. Optional: the on-device Maps Timeline export (`Timeline.json`) can be added to the ZIP. | youtube.watch, youtube.search, youtube.comment, youtube.subscribe, youtube.playlist_item, youtube.like; search, visit, chrome.search, chrome.visit, chrome.bookmark, maps.activity, maps.saved, maps.review, play.activity, assistant.query, gemini.prompt, discover.view, ads.view, shopping.activity, books.activity, activity (any other product); location.visit, location.trip, location.point (Records.json is millions of events); keep.note; calendar.event, contacts.contact; mail.message (Gmail mbox; attachments listed, not extracted); chat.message, hangouts.message; photos.photo |
+| `google` | Google Takeout ZIP (multi-part OK). **JSON** for "My Activity" and for YouTube "History" is better; the HTML default is read too. Optional: the on-device Maps Timeline export (`Timeline.json`) can be added to the ZIP. | youtube.watch, youtube.search, youtube.comment, youtube.subscribe, youtube.playlist_item, youtube.like; search, visit, chrome.search, chrome.visit, chrome.bookmark, maps.activity, maps.saved, maps.review, play.activity, assistant.query, gemini.prompt, discover.view, ads.view, shopping.activity, books.activity, activity (any other product); location.visit, location.trip, location.point (Records.json is millions of events); play.purchase, play.order, play.install, play.library, play.subscription, play.review (the Play Store's own folder); keep.note; calendar.event, contacts.contact; mail.message (Gmail mbox; attachments listed, not extracted); chat.message, hangouts.message; photos.photo |
 | `whatsapp` | one "Export chat" ZIP per chat (`_chat.txt` / `WhatsApp Chat with ….txt` + media); any phone language/date format — d/m/y, m/d/y, y/m/d, 2- or 4-digit years, 12h/24h, with/without seconds, bracketed or dashed headers | message, system |
 | `tiktok` | `user_data_tiktok.json` (JSON) or the TXT flavour (one `Key: Value` file per section) | watch, search, like, save, follow, follower, block, share, comment, post, message, login |
 | `telegram` | Telegram Desktop export folder, zipped (`result.json` + media) | message (text, media, polls, locations, contacts, reactions, replies incl. cross-chat), service (all actions), contact |
@@ -68,7 +68,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
 - **Google Takeout**: that Gmail quotes a line of a message beginning with
   "From " (`>From `), as the format asks for, is not verified against a real
   export; without it a sender could make up further messages. Drive, Fit,
-  Play Store purchases/installs, Pay, Tasks, Voice, Blogger, Home, Access Log
+  Pay, Tasks, Voice, Blogger, Home, Access Log
   and the other small products stay `google.unknown`; the HTML flavour
   of My Activity and the YouTube history is read from a layout known from
   public descriptions, not from a real export: its times are in whole seconds
@@ -79,7 +79,13 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   form that is not taken for one. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages
-  keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
+  keep the raw sentence in `metadata.raw_title` / stay undated. The folder of the Play Store is
+  read from a layout known from public parsers, not from a real export: a record is known by its one
+  member (`purchaseHistory`, `install`, …), what else it says is in the metadata under its name in the file, and
+  devices, promotions and settings are `google.unknown`. One purchase can be a purchase, an order,
+  an addition to the library and an install. Subscriptions have no date, and two of the
+  same name and period are one event; so are two installs of the same
+  name without a time on devices of the same model, and two purchases of the same name at the same time. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
   exported (different timestamp precision). Responses of
   Gemini are read from the HTML of My Activity, not from the JSON.
@@ -137,7 +143,7 @@ as an ordering, not as precise figures.
 1. Verify each synthetic-fixture provider against a real export (see the
    verification note above) — this is worth more than any new platform.
 2. (done) Twitter/X DMs — bookmarks are not in the archive.
-3. Google Takeout: Play Store purchases, Access Log.
+3. Google Takeout: Access Log.
 4. (done) High-volume `consumption` events (`spotify.play`,
    `google.youtube.watch`, `tiktok.watch`) are folded on the timeline, not
    hidden: [ADR 0029](adr/0029-high-volume-events-are-folded.md).

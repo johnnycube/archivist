@@ -40,6 +40,13 @@ var enPerType = map[string]int{
 	// Maps
 	"google.maps.saved":  5, // Saved Places ×2, Labeled places, Want to go ×2
 	"google.maps.review": 1,
+	// Play Store
+	"google.play.purchase":     2,
+	"google.play.order":        1,
+	"google.play.install":      2,
+	"google.play.library":      1,
+	"google.play.subscription": 1,
+	"google.play.review":       1,
 	// Keep, Chat, Photos
 	"google.keep.note":        2,
 	"google.chat.message":     2,
@@ -52,8 +59,8 @@ var enPerType = map[string]int{
 	// route.gpx (no blob store in the test), Photos metadata.json, the Hangouts
 	// call event, the rawSignals activityRecord, Timeline.json's
 	// userLocationProfile.frequentPlaces (skipped array), the calendar's VTODO,
-	// the empty contact.
-	"google.unknown": 11,
+	// the empty contact, the device and the settings of the Play Store.
+	"google.unknown": 13,
 }
 
 func TestImportTakeoutProducts(t *testing.T) {
