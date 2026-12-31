@@ -54,15 +54,22 @@ wait_seconds="${WAIT_SECONDS:-120}"
 read -r -a compose <<<"${COMPOSE:-docker compose}"
 # The engine behind it, for what compose has no command for (login, volume ls):
 # "docker compose" and "docker-compose" -> docker, "sudo podman compose" ->
-# sudo podman.
+# sudo podman. A stand-alone compose need not have the engine beside it: then
+# the one in PATH. Options of the engine go before the word compose.
 engine=()
 for word in "${compose[@]}"; do
   case "$word" in
     compose) break ;;
-    *-compose) engine+=("${word%-compose}"); break ;;
+    *-compose)
+      word="${word%-compose}"
+      command -v "$word" >/dev/null || word="${word##*/}"
+      engine+=("$word")
+      break
+      ;;
     *) engine+=("$word") ;;
   esac
 done
+[ -n "${engine[*]}" ] || { echo "deploy: COMPOSE=${COMPOSE:-}: want for example \"docker compose\" or \"docker-compose\"" >&2; exit 1; }
 compose+=(-f docker-compose.yml -f deploy/compose.registry.yml)
 read -r -a overlays <<<"${ARCHIVIST_COMPOSE_OVERLAYS:-}"
 s3_overlay=0
