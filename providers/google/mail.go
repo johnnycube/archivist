@@ -380,7 +380,7 @@ func mediaType(v string) (kind string, params map[string]string) {
 }
 
 func decodeTransfer(encoding string, r io.Reader) io.Reader {
-	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	switch strings.ToLower(strings.TrimSpace(trailingCommentRe.ReplaceAllString(encoding, ""))) {
 	case "base64":
 		return base64.NewDecoder(base64.StdEncoding, base64Chars{r})
 	case "quoted-printable":
@@ -560,6 +560,7 @@ func normalizeMail(base domain.Event, raw provider.RawRecord) ([]domain.Event, e
 		metaAny(ev, "cut", true)
 	}
 	meta(ev, "message_id", clip(h["Message-Id"], maxMailValue))
+	meta(ev, "in_reply_to", clip(h["In-Reply-To"], maxMailValue))
 	if thread := clip(h["X-Gm-Thrid"], maxMailValue); thread != "" {
 		ev.ThreadExternalID = "g.mail:" + thread
 	}
@@ -584,13 +585,17 @@ func mailTime(m mailMessage) time.Time {
 		date += " +0000"
 	}
 	written, err := mail.ParseDate(strings.TrimSpace(date))
+	written = written.UTC()
+	if y := written.Year(); err == nil && (y < 1 || y > 9999) {
+		err = errors.New("a year nobody lives in")
+	}
 	if err == nil && known {
-		return written.UTC()
+		return written
 	}
 	if t := arrivalTime(m); !t.IsZero() || err != nil {
 		return t
 	}
-	return written.UTC()
+	return written
 }
 
 // arrivalTime is the one of the separator, or of the last server.
@@ -637,7 +642,7 @@ func mailAddresses(v string) (list []string, first string) {
 		return boundList(list, len(list)), clip(append(list, "")[0], maxMailValue)
 	}
 	for _, a := range addrs[:min(len(addrs), maxMailList)] {
-		name := clip(strings.Join(strings.Fields(strings.ToValidUTF8(a.Name, "\ufffd")), " "), maxMailValue)
+		name := clip(strings.Join(strings.Fields(decodeWords(a.Name)), " "), maxMailValue)
 		if first == "" {
 			first = clip(firstNonEmpty(name, a.Address), maxMailValue)
 		}

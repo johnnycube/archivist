@@ -44,7 +44,7 @@ type mailbox struct {
 	blank   []byte // an empty line; it is the message's only if a line follows
 	midLine bool
 	// possible says that the line may be a separator: the first of the file,
-	// or below an empty one.
+	// or below an empty one. Takeout's form is one anywhere.
 	possible bool
 }
 
@@ -80,20 +80,28 @@ func (m *mailbox) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// fill reads a line, or a piece of a long one.
-func (m *mailbox) fill() {
+// readLine reads a line, or a piece of a long one: then whole is false.
+func (m *mailbox) readLine() (line []byte, whole bool) {
 	line, err := m.r.ReadSlice('\n')
-	whole := !errors.Is(err, bufio.ErrBufferFull)
+	whole = !errors.Is(err, bufio.ErrBufferFull)
 	if err != nil && whole {
 		m.err = err
+	}
+	if m.separator == "" && m.next == "" {
+		line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
 	}
 	if whole && len(line) > 0 {
 		line = endLine(line)
 	}
+	return line, whole
+}
+
+func (m *mailbox) fill() {
+	line, whole := m.readLine()
 	start := !m.midLine
 	m.midLine = !whole
 	if start && len(line) > 0 {
-		if m.possible && whole && m.isSeparator(line) {
+		if (m.possible || m.form == takeoutSeparatorRe) && whole && m.isSeparator(line) {
 			m.next, m.ended, m.blank = string(bytes.TrimSpace(line)), true, nil
 			return
 		}

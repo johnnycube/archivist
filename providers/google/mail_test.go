@@ -106,6 +106,9 @@ func TestMailFromTheWild(t *testing.T) {
 		"only a calendar":        {"Subject: x\nContent-Type: text/calendar\n\nhi\n", "x", "hi", ""},
 		"name without quotes":    {multi("--b\nContent-Disposition: attachment; filename=my file.pdf\n\nx\n--b--\n"), "x", "", "attachments:[my file.pdf (text/plain, 1 bytes)]"},
 		"charset, then a mess":   {"Subject: x\nContent-Type: text/plain; charset=koi8-r; foo\n\n\xf0\xd2\xc9\n", "x", "\u041f\u0440\u0438", ""},
+		"quoted encoded name":    {"From: \"=?utf-8?Q?J=C3=B6rg?= =?utf-8?B?IEJhaHI=?=\" <a@x.example>\nSubject: x\n\nhi\n", "x", "hi", "from:[J\u00f6rg Bahr <a@x.example>]"},
+		"commented encoding":     {"Subject: x\nContent-Transfer-Encoding: base64 (MIME)\n\naGk=\n", "x", "hi", ""},
+		"an answer":              {"Subject: x\nIn-Reply-To: <1@x.example>\n\nhi\n", "x", "hi", "in_reply_to:<1@x.example>"},
 		"a long unknown field":   {"X-J: " + strings.Repeat("x", 300_000) + "\nSubject: x\n\nhi\n", "x", "hi", ""},
 		"a long field":           {"To: " + strings.Repeat("a@x.example,", 10_000) + "\nSubject: x\n\nhi\n", "x", "hi", "cut:true"},
 		"one bad address":        {"Subject: x\nTo: A <a@x.example>, b at x, " + strings.Repeat("c@x.example, ", 40) + "d@x.example\n\nhi\n", "x", "hi", "c@x.example d@x.example]"},
@@ -180,6 +183,7 @@ func TestMailTime(t *testing.T) {
 		"Mon, 04 Mar 2024 10:15:00 GMT":        "2024-03-04T10:15:00Z",
 		"Mon, 4 Mar 2024 10:15 pdt":            "2024-03-04T17:15:00Z",
 		"Mon, 4 Mar 2024 10:15:00 MEZ":         "2024-03-04T09:15:00Z", // when it arrived
+		"Fri, 31 Dec 9999 23:59:59 -1200":      "2024-03-04T09:15:00Z",
 		"yesterday":                            "2024-03-04T09:15:00Z",
 		"":                                     "2024-03-04T09:15:00Z",
 	} {
@@ -205,6 +209,29 @@ func TestMailboxThatIsNone(t *testing.T) {
 	evs, err = readMbox(t, strings.NewReader("From a@x.example Mon Mar  4 09:15:00 2024\nSubject: x\n\nhi\n\nFrom b@x.example Mon Mar  4 09:16:00 2024\nSubject: y\n\nho\n"))
 	if err != nil || len(evs) != 2 || evs[1].OccurredAt != time.Date(2024, 3, 4, 9, 16, 0, 0, time.UTC) {
 		t.Errorf("%+v, %v", evs, err)
+	}
+}
+
+// No empty line above a separator, and a byte order mark.
+func TestMailboxSeparators(t *testing.T) {
+	evs, err := readMbox(t, strings.NewReader("\ufeff"+sep+"Subject: x\n\nhi\n"+sep+"Subject: y\n\nho\n"))
+	if err != nil || len(evs) != 2 || evs[0].Body != "hi" || evs[1].Title != "y" {
+		t.Errorf("%+v, %v", evs, err)
+	}
+	evs, err = readMbox(t, strings.NewReader("From a@x.example Mon Mar  4 09:15:00 2024\nSubject: x\n\nhi\nFrom b@x.example Mon Mar  4 09:16:00 2024\nho\n"))
+	if err != nil || len(evs) != 1 {
+		t.Errorf("a line of the text became a message: %+v, %v", evs, err)
+	}
+}
+
+// What is looked at for parts is counted once for each level.
+func TestMailWorkIsBounded(t *testing.T) {
+	body := strings.NewReader("--b\nContent-Type: multipart/mixed; boundary=c\n\n--c\n\n" + strings.Repeat("x\n", 1<<20))
+	size := body.Len()
+	m := &mailReader{text: maxMailText, work: 100_000}
+	m.part(map[string]string{"Content-Type": "multipart/mixed; boundary=b"}, body, 0)
+	if read := size - body.Len(); !m.msg.Cut || read < 40_000 || read > 100_000 {
+		t.Errorf("cut = %v after %d bytes", m.msg.Cut, read)
 	}
 }
 
@@ -294,6 +321,10 @@ func TestHostileMail(t *testing.T) {
 				t.Errorf("allocated %d MB", mem)
 			} else {
 				t.Logf("%v, %d MB", took.Round(time.Millisecond), mem)
+			}
+			// Each has more of one thing than is read.
+			if contains([]string{"parts", "parts with text", "text", "header line"}, name) && ev.Metadata["cut"] != true {
+				t.Errorf("metadata = %v; want it to say that the message is cut", ev.Metadata)
 			}
 			if b, err := json.Marshal(ev.Metadata); err != nil || len(b) > domain.MaxMetadataBytes {
 				t.Errorf("metadata of %d bytes, %v", len(b), err)

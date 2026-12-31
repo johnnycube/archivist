@@ -231,7 +231,7 @@ Source id: `google` · Request page: <https://takeout.google.com> · [Official h
 ### Where to request it
 
 1. Open `https://takeout.google.com` and check that the right Google account is active (top right).
-2. Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos". Anything else is kept as `google.unknown`.
+2. Click "Deselect all", then tick the products you want. Mapped today: "My Activity" (all products: Search, Chrome, Maps, Play Store, Assistant, Gemini, Discover, Ads, Shopping, Books, YouTube…), "YouTube and YouTube Music", "Chrome", "Location History (Timeline)", "Maps (your places)", "Maps", "Saved", "Keep", "Mail", "Calendar", "Contacts" (as vCard, the default), "Google Chat", "Hangouts", "Google Photos". Anything else is kept as `google.unknown`.
 3. On "My Activity" click "Multiple formats" and change "Activity records" from HTML to JSON. On "YouTube and YouTube Music" click "Multiple formats" and change "History" from HTML to JSON. Confirm with OK.
 4. Optional: under "YouTube…" → "All YouTube data included" untick "videos"; under "Google Photos" pick only the albums you want — media makes the export take days and tens of GB.
 5. Click "Next step". Destination: "Send download link via email"; Frequency: "Export once"; File type: .zip (not .tgz); File size: any — 2 GB parts are fine.
