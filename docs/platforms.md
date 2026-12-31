@@ -27,6 +27,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 | `linkedin` | ZIP of CSV | connection, message, post, comment, reaction, invitation, search, position, education, follow, save |
 | `discord` | data package ZIP (`messages.json` and older `messages.csv`) | message (own messages only; attachments are CDN links), channel, server (index + guild.json), friend |
 | `mastodon` | archive ZIP (`outbox.json`, `likes.json`, `bookmarks.json`, `actor.json` + media; Mastodon 4.2 or later, older `.tar.gz` repacked) | post (incl. polls, content warnings, media with their descriptions), reply, direct, boost, like and bookmark (both without a date), profile |
+| `bluesky` | the repository `repo.car` (AT protocol, CAR of version 1), packed into a ZIP | post, reply, repost, like, follow, block, list (lists, their accounts, blocked lists), profile |
 
 > **Verification status.** `facebook` was developed against a real export
 > (`Maturity: verified` in its descriptor); every other source is marked
@@ -36,7 +37,7 @@ How to request each of these exports, and which options to choose: [`exports.md`
 >
 > `facebook` was developed against a real export.
 > `google`, `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`, `linkedin`,
-> `discord`, `mastodon` and the newer `instagram` types were written from the documented
+> `discord`, `mastodon`, `bluesky` and the newer `instagram` types were written from the documented
 > export formats, reconciled against vendor documentation and well-known
 > open-source parsers of each format (see the provider package comments for the
 > sources), fuzz-tested, and checked with **synthetic fixtures only**. Expect to adjust
@@ -72,6 +73,17 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
   exported (different timestamp precision). Gemini responses are not in Takeout.
+- **Bluesky**: the file names accounts by their DID and has no pictures,
+  bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
+  messages only) is not read. Thread and post gates, starter packs, links of the
+  profile and the records of other apps on the protocol stay `bluesky.unknown`; the
+  pinned post, the starter pack and the labels of a profile or list are only in
+  the archive. The address of a
+  post (`metadata.url`) is missing when too much of the file comes between it and
+  its place in the index: 64 MiB of posts, each counting 400 bytes more than its
+  length, or as much of the index, some 360,000 posts. A
+  repository names its account itself, its signature is not checked: one that is
+  made up can replace the profile and lists of an earlier import.
 - **WhatsApp (iOS)**: the chat name exists only in the uploaded ZIP's file
   name. The provider reads it from there (`RawRecord.Archive`) as long as the
   upload keeps WhatsApp's own name (`WhatsApp Chat - <name>.zip`); a renamed
@@ -100,9 +112,6 @@ as an ordering, not as precise figures.
 | 7 | **LinkedIn** | ~310 M MAU (1 B+ members) | ZIP of CSV (`Connections.csv`, `messages.csv`, `Shares.csv`, `Reactions.csv`, `Comments.csv`, `Invitations.csv`, `SearchQueries.csv`) | connections, messages, posts, reactions, searches | Low. Same shape of work as `reddit`; some CSVs start with a notes preamble to skip |
 | 8 | **Discord** | ~200 M | Data package ZIP: `messages/c<id>/messages.json` + `channel.json`, servers, activity | `discord.message` (own messages only), servers joined | Low. Only your side of each conversation is included |
 | 9 | **Pinterest** | 540–580 M | Request form; delivered as loosely structured HTML | pins, boards | High for little value — parked until the export improves |
-
-Small but nearly free, if wanted: **Bluesky** (repo export), an open,
-documented format. (Mastodon is built: `mastodon`.)
 
 ### Not feasible as export providers
 

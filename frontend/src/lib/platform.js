@@ -15,7 +15,8 @@ export const PLATFORMS = {
   linkedin: { label: 'LinkedIn', color: '#0a66c2', glyph: 'L' },
   discord: { label: 'Discord', color: '#5865f2', glyph: 'D' },
   spotify: { label: 'Spotify', color: '#1db954', glyph: 'S' },
-  mastodon: { label: 'Mastodon', color: '#6364ff', glyph: 'M' }
+  mastodon: { label: 'Mastodon', color: '#6364ff', glyph: 'M' },
+  bluesky: { label: 'Bluesky', color: '#1185fe', glyph: 'B' }
 };
 
 export function platform(sourceId) {
@@ -40,6 +41,7 @@ export function platform(sourceId) {
 // carry identity), so color is never the only cue.
 export const CHART_STACK = [
   'reddit',
+  'bluesky',
   'chatgpt',
   'twitter',
   'claude',

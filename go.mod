@@ -18,6 +18,7 @@ ignore ./frontend/node_modules
 //   - x/time/rate       request rate limiting
 //   - x/net/html        HTML tokenizer: the text of a Mastodon status and of a mail; html/charset for old mail, providers/{mastodon,google}
 //   - x/text            the character sets of old mail, providers/google
+//   - fxamacker/cbor    CBOR decoder: the records of a Bluesky repository, providers/bluesky
 //   - coreos/go-oidc    OpenID Connect discovery + ID-token verification, internal/adapters/oidc
 //   - x/oauth2          the authorization-code flow (PKCE) behind go-oidc
 //   - prometheus/client_golang  /metrics: HTTP, import and queue metrics, Go runtime, internal/adapters/metrics
@@ -32,6 +33,7 @@ ignore ./frontend/node_modules
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/descope/virtualwebauthn v1.0.5
+	github.com/fxamacker/cbor/v2 v2.9.4
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/uuid v1.6.0
 	github.com/lib/pq v1.12.3
@@ -54,7 +56,6 @@ require (
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/x v0.3.1 // indirect

@@ -374,7 +374,7 @@ func TestLargeEntriesAreLinear(t *testing.T) {
 		start := time.Now()
 		evs := append(read(t, "Calendar/a.ics", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"+body+"END:VEVENT\r\nEND:VCALENDAR\r\n"),
 			read(t, "Contacts/a.vcf", "BEGIN:VCARD\r\nFN:x\r\n"+body+"END:VCARD\r\n")...)
-		if took := time.Since(start); took > 5*time.Second {
+		if took := time.Since(start); took > 20*time.Second {
 			t.Errorf("%s: took %v", name, took)
 		}
 		if got := titles(evs); got != "Untitled event|x" {

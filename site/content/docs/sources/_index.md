@@ -1,11 +1,11 @@
 ---
-title: "Sources: the 15 data exports Archivist reads"
+title: "Sources: the 16 data exports Archivist reads"
 linkTitle: Sources
-description: The data exports of 15 services that Archivist can import, with the format to choose, the waiting time and a page for each service.
+description: The data exports of 16 services that Archivist can import, with the format to choose, the waiting time and a page for each service.
 weight: 40
 ---
 
-Archivist reads the official data exports of 15 services. In the EU and the UK the GDPR obliges them to hand you your
+Archivist reads the official data exports of 16 services. In the EU and the UK the GDPR obliges them to hand you your
 data, and most offer the same file everywhere. Read the page of a service before you request its export: where there is a
 choice of format, the preselected one is often HTML, which Archivist cannot read.
 
@@ -19,6 +19,7 @@ choice of format, the preselected one is often HTML, which Archivist cannot read
 | [Instagram](/docs/sources/instagram/) | JSON instead of HTML, all time | hours to 2 days |
 | [LinkedIn](/docs/sources/linkedin/) | the larger archive | 24 to 48 hours |
 | [Mastodon](/docs/sources/mastodon/) | no choice | minutes to hours |
+| [Bluesky](/docs/sources/bluesky/) | no choice; pack the file into a ZIP | at once |
 | [Reddit](/docs/sources/reddit/) | all data | hours to 30 days |
 | [Snapchat](/docs/sources/snapchat/) | Export JSON files, all time | hours to 7 days |
 | [Spotify](/docs/sources/spotify/) | extended streaming history | 5 days, or up to 30 |
@@ -44,5 +45,5 @@ that nobody read. The original ZIP stays on the server, so an importer that impr
 ## What is not supported
 
 A service that is not in the table cannot be imported, and there is no generic importer for CSV or JSON files. Among
-the services without an importer are Signal, WeChat, Pinterest, Mastodon and Bluesky. Signal can now export the
+the services without an importer are Signal, WeChat and Pinterest. Signal can now export the
 chat history from its settings, but Archivist does not read that file.

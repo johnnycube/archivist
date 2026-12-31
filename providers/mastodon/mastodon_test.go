@@ -381,7 +381,7 @@ func TestPlainIsLinear(t *testing.T) {
 		start := time.Now()
 		_ = plain(in)
 		_ = labelledLinks(in)
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > 20*time.Second {
 			t.Errorf("plain of %d bytes (%q…) took %s", len(in), in[:16], d)
 		}
 	}

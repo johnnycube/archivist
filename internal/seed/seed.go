@@ -102,7 +102,7 @@ func Events(withMedia bool) map[string][]domain.Event {
 
 // generators build one source each. The order is fixed: it is part of what
 // makes the data set deterministic.
-var generators = []func(*gen){reddit, twitter, facebook, instagram, linkedin, chatgpt, claude, tiktok, whatsapp, telegram, discord, snapchat, spotify, google, mastodon}
+var generators = []func(*gen){reddit, twitter, facebook, instagram, linkedin, chatgpt, claude, tiktok, whatsapp, telegram, discord, snapchat, spotify, google, mastodon, bluesky}
 
 func generate(withMedia bool) *gen {
 	g := newGen()

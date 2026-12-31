@@ -26,7 +26,7 @@ source is implemented as its own isolated **provider package**.
 | Area | Implemented | Not implemented yet |
 |---|---|---|
 | Ingestion | Export-bundle import (ZIP, multi-part), async job queue + background worker with fair (round-robin per user) claiming, progress, coverage report, generic capture of unmapped members *and* of unmapped arrays inside mapped members, reprocess from the preserved archive, delete import (with the media only it stored: per-import blob ledger, 0017; media content-addressed, 0023, ADR 0017), storage quota over archives and media, uploads in flight reserved against quotas and disk, cancel a queued or running import, a per-run budget (`IMPORT_TIMEOUT`, `MAX_IMPORT_EVENTS`), janitor for orphaned uploads | Live API / OAuth pull, webhooks, scheduler, per-account sync cursors |
-| Providers | Provider SPI in `internal/provider` (outside the domain); 15 in-tree bundle providers registered in `internal/adapters/catalog`, one catalog shared by application and engine (see [`docs/platforms.md`](./docs/platforms.md); only `facebook` verified against a real export) | A live-pull (API/OAuth) SPI and implementations, `init()` self-registration, out-of-process / sandboxed providers, egress allowlists, HTML export adapter |
+| Providers | Provider SPI in `internal/provider` (outside the domain); 16 in-tree bundle providers registered in `internal/adapters/catalog`, one catalog shared by application and engine (see [`docs/platforms.md`](./docs/platforms.md); only `facebook` verified against a real export) | A live-pull (API/OAuth) SPI and implementations, `init()` self-registration, out-of-process / sandboxed providers, egress allowlists, HTML export adapter |
 | Data model | `users`, `accounts` (unique per user/source/label), `events`, `event_targets`, `media`, `import_jobs`, `sessions`, `auth_failures`; threading via `thread_external_id` / `parent_external_id` | `raw_records`, `import_bundles`, `sync_runs`, `threads`, `tags`, `event_tags`, `encryption_keys`, `secrets`: created by migration 0001, never used, dropped again by 0006 (wherever they were empty); `EVENT_PARTICIPANT` never existed |
 | Reprocessing | Re-run providers over the write-once original ZIP | Re-normalizing from stored raw records |
 | Timeline & search | Keyset pagination, source/category/type/date filters with facet counts, per-day histogram, PostgreSQL full-text search (`simple` config), media streaming, export of all (or the filtered) events as NDJSON, a conversation as a filter (`?thread=<event id>`, ADR 0026), the user's favourites, notes and tags with their filters (ADR 0025, 0027) | Meilisearch/Typesense, facets on connection/participants/targets, a chat-style thread view, cross-source "activity" views |
@@ -884,7 +884,7 @@ archivist/
     seed/              # demo data
     archivetest/       # test helper: build ZIPs from fixtures
   providers/
-    chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ mastodon/
+    bluesky/ chatgpt/ claude/ discord/ facebook/ google/ instagram/ linkedin/ mastodon/
     reddit/ snapchat/ spotify/ telegram/ tiktok/ twitter/ whatsapp/
     internal/meta/ internal/jsonwalk/ internal/jsonpreview/
   frontend/            # SvelteKit app (adapter-static → internal/webui/dist);
@@ -923,9 +923,9 @@ follows, followers, blocks, mutes, lists, saved searches, Moments, note-tweets,
 account/profile. Bookmarks are not part of the X archive.
 `meta` (Facebook + Instagram JSON, with the encoding repair) **[done]** —
 Facebook against a real export, Instagram against fixtures. The X **OAuth API
-pull** **[open]**. Beyond the plan, nine more bundle providers were added:
+pull** **[open]**. Beyond the plan, ten more bundle providers were added:
 `google` (YouTube), `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`,
-`linkedin`, `discord`, `mastodon` **[done]**, fixtures only.
+`linkedin`, `discord`, `mastodon`, `bluesky` **[done]**, fixtures only.
 
 **Phase 3 — Hardening & scale.** Zip-bomb/upload hardening review **[done]**
 (limits, central-directory pre-check, atomic quotas, record cap, streaming,

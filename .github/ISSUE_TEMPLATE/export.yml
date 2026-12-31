@@ -13,7 +13,7 @@ body:
     id: source
     attributes:
       label: Source
-      options: [reddit, chatgpt, claude, twitter, instagram, facebook, google, whatsapp, tiktok, telegram, snapchat, spotify, linkedin, discord, mastodon]
+      options: [reddit, chatgpt, claude, twitter, instagram, facebook, google, whatsapp, tiktok, telegram, snapchat, spotify, linkedin, discord, mastodon, bluesky]
     validations:
       required: true
   - type: input
