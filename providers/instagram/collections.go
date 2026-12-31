@@ -42,9 +42,10 @@ func newCollections() collections {
 
 // saved is a collection or, with a post, that post in it.
 type saved struct {
-	Collection string     `json:"collection"`
-	Created    int64      `json:"created"`
-	Post       *savedPost `json:"post,omitempty"`
+	Collection string            `json:"collection"`
+	Created    int64             `json:"created"`
+	Other      map[string]string `json:"other,omitempty"` // the fields of the flat form that are not known
+	Post       *savedPost        `json:"post,omitempty"`
 }
 
 type savedPost struct {
@@ -71,13 +72,15 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 		case e.isCollection():
 			name, created := e.collection()
 			in = &saved{Collection: collectionName(name), Created: created}
+			header := *in
+			header.Other = e.other(name)
 			if in.Collection == "" {
 				return emit(raw)
 			}
-			return emitSaved(*in, emit)
+			return emitSaved(header, emit)
 		case in != nil && e.isPost():
 			post := e.post()
-			return emitSaved(saved{Collection: in.Collection, Created: in.Created, Post: &post}, emit)
+			return emitSaved(saved{Collection: in.Collection, Created: in.Created, Post: &post, Other: e.other(post.Account)}, emit)
 		}
 		return emit(raw) // neither, or a post before any collection
 	})
@@ -91,8 +94,8 @@ func emitSaved(s saved, emit func(provider.RawRecord) error) error {
 	return emit(meta.Rec(savedKind, b))
 }
 
-// emitLabelled reads the newer form. What it does not know of it is kept with
-// the whole record as an unknown one.
+// emitLabelled reads the newer form. If it holds anything that is not known,
+// the whole record is kept as an unknown one too.
 func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
 	c := saved{Created: e.Timestamp}
 	read := true
@@ -103,8 +106,8 @@ func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord)
 			c.Collection = collectionName(lv.Value)
 		case lv.Title == "Media" && posts == nil:
 			posts = lv.Dict
-		case lv.Value != "" || len(lv.Dict) > 0:
-			read = false
+		default:
+			read = read && isEmptyLabel(lv)
 		}
 	}
 	if c.Collection == "" {
@@ -113,33 +116,55 @@ func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord)
 	if err := emitSaved(c, emit); err != nil {
 		return err
 	}
-	for _, item := range posts {
-		post := savedPost{
-			Account: meta.FirstNonEmpty(meta.LabelFind(item.Dict, "Username"), meta.LabelFind(item.Dict, "Name")),
-			Href:    labelledURL(item.Dict), Added: item.TimestampValue, Caption: meta.LabelFind(item.Dict, "Caption"),
-		}
-		if post.Href == "" && post.Account == "" {
-			read = false
-			continue
-		}
-		if err := emitSaved(saved{Collection: c.Collection, Created: c.Created, Post: &post}, emit); err != nil {
-			return err
-		}
+	all, err := emitLabelledPosts(c, posts, emit)
+	if err != nil {
+		return err
 	}
-	if !read {
+	if !read || !all {
 		return emit(raw)
 	}
 	return nil
 }
 
-// labelledURL is the link of a post; that of its owner is one level deeper.
-func labelledURL(lvs []meta.LabelValue) string {
-	for _, lv := range lvs {
-		if lv.Label == "URL" {
-			return meta.FirstNonEmpty(lv.Href, lv.Value)
+func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawRecord) error) (read bool, err error) {
+	read = true
+	for _, item := range posts {
+		post, all := labelledPost(item)
+		read = read && all
+		if post.Href == "" && post.Account == "" {
+			read = read && isEmptyLabel(item)
+			continue
+		}
+		if err := emitSaved(saved{Collection: c.Collection, Created: c.Created, Post: &post}, emit); err != nil {
+			return false, err
 		}
 	}
-	return ""
+	return read, nil
+}
+
+// labelledPost reads a post of the newer form; all says that nothing else is
+// known of it.
+func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
+	post.Added, all = item.TimestampValue, true
+	for _, lv := range item.Dict {
+		switch {
+		case lv.Label == "URL" && post.Href == "":
+			post.Href = meta.FirstNonEmpty(lv.Href, lv.Value)
+		case lv.Label == "Caption" && post.Caption == "":
+			post.Caption = lv.Value
+		case lv.Title == "Owner" && post.Account == "":
+			post.Account = meta.FirstNonEmpty(meta.LabelFind(lv.Dict, "Username"), meta.LabelFind(lv.Dict, "Name"))
+		case lv.TimestampValue > 0 && post.Added == 0:
+			post.Added = lv.TimestampValue
+		default:
+			all = all && isEmptyLabel(lv)
+		}
+	}
+	return post, all
+}
+
+func isEmptyLabel(lv meta.LabelValue) bool {
+	return lv.Value == "" && lv.Href == "" && lv.TimestampValue == 0 && !slices.ContainsFunc(lv.Dict, func(in meta.LabelValue) bool { return !isEmptyLabel(in) })
 }
 
 // collectionName is repeated with each post, and so is bounded.
@@ -182,6 +207,17 @@ func (e entry) post() savedPost {
 	return savedPost{Account: it.Value, Href: it.Href, Added: added.Timestamp}
 }
 
+// other is what the record says beside the name that was read.
+func (e entry) other(name string) map[string]string {
+	out := map[string]string{}
+	for k, it := range e.StringMapData {
+		if it.Value != "" && it.Value != name {
+			out[k] = it.Value
+		}
+	}
+	return out
+}
+
 func (e entry) collection() (name string, created int64) {
 	name = e.StringMapData["Name"].Value
 	for _, k := range slices.Sorted(maps.Keys(e.StringMapData)) {
@@ -206,6 +242,9 @@ func normalizeSaved(base domain.Event, raw provider.RawRecord) ([]domain.Event, 
 	}
 	ev := base
 	ev.Type, ev.Category = "instagram.collection", domain.CategorySave
+	for k, v := range s.Other {
+		meta.Set(ev, bundle.FixMetaMojibake(k), bundle.FixMetaMojibake(v))
+	}
 	meta.Set(ev, "collection", s.Collection)
 	if s.Post == nil {
 		ev.OccurredAt = meta.UnixSec(s.Created)
@@ -227,7 +266,7 @@ func normalizeSaved(base domain.Event, raw provider.RawRecord) ([]domain.Event, 
 	// its 32 bits are too few for the posts of one collection.
 	post := s.Post.Href
 	if post == "" {
-		post = fmt.Sprintf("%s|%d", s.Post.Account, s.Post.Added)
+		post = fmt.Sprintf("%s|%d|%s", s.Post.Account, s.Post.Added, s.Post.Caption)
 	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%d|%q|%q", s.Created, s.Collection, post))
 	ev.ExternalID = "collected:" + hex.EncodeToString(sum[:16])

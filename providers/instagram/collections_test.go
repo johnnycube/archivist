@@ -85,6 +85,24 @@ func TestCollections(t *testing.T) {
 				`{"dict":[{"label":"URL","value":"https://i.example/p/2"}]}]}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by anna to Recipes|0|https://i.example/p/1", "collection|Added a post to Recipes|0|https://i.example/p/2"},
 		},
+		"one record, posts without a link": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"label":"Description","value":""},{"title":"Media","dict":[{},` +
+				`{"dict":[{"label":"Caption","value":"one"},{"title":"Owner","dict":[{"dict":[{"label":"Username","value":"anna"}]}]}]},` +
+				`{"dict":[{"label":"Caption","value":"two"},{"label":"Added time","timestamp_value":20},{"title":"Owner","dict":[{"dict":[{"label":"Username","value":"anna"}]}]}]}]}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by anna to Recipes|0|", "collection|Added a post by anna to Recipes|20|"},
+		},
+		"one record, an unknown date": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"label":"Update time","timestamp_value":99}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "unknown"},
+		},
+		"one record, an unknown link": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"label":"Cover","href":"https://c"}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "unknown"},
+		},
+		"one record, more of a post": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Location","value":"Paris"}]}]}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|0|https://i.example/p/1", "unknown"},
+		},
 		"one record, not all of it known": {
 			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Collaborators","dict":[{"dict":[{"label":"Name","value":"Bo"}]}]}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "unknown"},
@@ -105,6 +123,22 @@ func TestCollections(t *testing.T) {
 				t.Errorf("ids are not unique: %q", ids)
 			}
 		})
+	}
+}
+
+func TestCollectionKeepsOtherFields(t *testing.T) {
+	doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1},"Description":{"value":"Caf\u00c3\u00a9"}}},` +
+		`{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Note":{"value":"n"}}}]`
+	var got []string
+	err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+		evs, err := New().Normalize(context.Background(), raw)
+		for _, ev := range evs {
+			got = append(got, fmt.Sprint(ev.Metadata))
+		}
+		return err
+	})
+	if want := []string{"map[Description:Café collection:R]", "map[Note:n collection:R]"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%q, %v; want %q", got, err, want)
 	}
 }
 
