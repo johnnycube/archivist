@@ -6,11 +6,14 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fxamacker/cbor/v2"
@@ -22,11 +25,18 @@ const (
 	// maxBlock is how long a block may be that is read. A server takes records
 	// of up to 1 MiB; the nodes of the tree are smaller.
 	maxBlock = 2 << 20
-	// maxHeld bounds the records that wait for their path, maxPaths the paths
-	// that wait for their record. What is beyond is imported without its path.
+	// maxValues is how many values a block may hold: each takes a byte of it at
+	// least, and a hundred or more in memory.
+	maxValues = 250_000
+	// maxHeld bounds the memory of the records that wait for their path, and
+	// that of the paths that wait for their record. What is beyond is imported
+	// without its path. heldCost and pathCost are what each takes besides its
+	// text.
 	maxHeld  = 64 << 20
-	maxPaths = 500_000
+	heldCost = 400
+	pathCost = 150
 	maxKey   = 1024 // bytes of a path; the specification allows fewer
+	maxDID   = 2048 // bytes of the name of an account, by the specification
 )
 
 // digest is the SHA-256 of a block, by which others name it.
@@ -73,12 +83,48 @@ func linkDigest(v any) (d digest, ok bool) {
 	return d, ok
 }
 
+// didForm is how the protocol writes the name of an account.
+var didForm = regexp.MustCompile(`^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$`)
+
+// tooManyValues counts the values of a block without reading them. Where it is
+// not well formed the count ends; the decoder says so.
+func tooManyValues(b []byte) bool {
+	for n := 1; len(b) > 0; n++ {
+		if n > maxValues {
+			return true
+		}
+		b = b[headLength(b):]
+	}
+	return false
+}
+
+// headLength is how much of b the first value takes, without the values in it;
+// all of b if it is not well formed.
+func headLength(b []byte) int {
+	major, arg, n := b[0]>>5, uint64(b[0]&0x1f), 1
+	if arg >= 24 { // the argument follows, in 1, 2, 4 or 8 bytes
+		size := 1 << (arg - 24)
+		if size > 8 || size > len(b)-1 {
+			return len(b)
+		}
+		arg, n = 0, 1+size
+		for _, c := range b[1:n] {
+			arg = arg<<8 | uint64(c)
+		}
+	}
+	if major == 2 || major == 3 { // bytes, text
+		return n + int(min(arg, uint64(len(b)-n))) //nolint:gosec // not more than len(b)
+	}
+	return n
+}
+
 var decoding = func() cbor.DecMode {
 	m, err := cbor.DecOptions{
 		DupMapKey:      cbor.DupMapKeyEnforcedAPF,
 		IndefLength:    cbor.IndefLengthForbidden,
 		NaN:            cbor.NaNDecodeForbidden,
 		Inf:            cbor.InfDecodeForbidden,
+		BignumTag:      cbor.BignumTagForbidden,
 		DefaultMapType: reflect.TypeFor[map[string]any](),
 	}.DecMode()
 	if err != nil {
@@ -93,6 +139,8 @@ type record struct {
 	DID    string          `json:"did,omitempty"`  // the account
 	Path   string          `json:"path,omitempty"` // "<collection>/<key>", of some collections (see hasPath)
 	Reason string          `json:"reason,omitempty"`
+	Sum    string          `json:"sum,omitempty"`    // with a reason: the hash of the block
+	Member string          `json:"member,omitempty"` // with a reason, but without a block
 	Record json.RawMessage `json:"record,omitempty"`
 }
 
@@ -106,19 +154,22 @@ func (carExtractor) Match(member string) bool {
 	return strings.HasSuffix(strings.ToLower(member), ".car")
 }
 
-func (carExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
-	c := &carReader{r: bufio.NewReader(r), emitRaw: emit, paths: map[digest]string{}, held: map[digest]record{}}
+func (carExtractor) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
+	c := &carReader{r: bufio.NewReader(r), member: member, emitRaw: emit, paths: map[digest]string{}, held: map[digest]record{}}
 	return c.read()
 }
 
 type carReader struct {
 	r       *bufio.Reader
+	member  string
 	emitRaw func(provider.RawRecord) error
 	did     string
-	paths   map[digest]string
-	held    map[digest]record
-	order   []digest // of held
-	size    int      // bytes of held
+
+	paths     map[digest]string
+	pathsSize int
+	held      map[digest]record
+	heldSize  int
+	order     []digest // of held, and of some that no longer are
 }
 
 func (c *carReader) read() error {
@@ -133,7 +184,7 @@ func (c *carReader) read() error {
 		Version uint64 `cbor:"version"`
 	}
 	if err != nil || long > 0 || decoding.Unmarshal(header, &h) != nil || h.Version != 1 {
-		return c.emit(record{Reason: "not a CAR file of version 1"})
+		return c.emit(record{Reason: "not a CAR file of version 1", Member: c.member})
 	}
 	for {
 		var b []byte
@@ -151,7 +202,7 @@ func (c *carReader) read() error {
 	if err := c.flush(); err != nil || !damaged {
 		return err
 	}
-	return c.emit(record{Reason: "the rest of the file is not made of blocks"})
+	return c.emit(record{Reason: "the rest of the file is not made of blocks", Member: c.member})
 }
 
 var errNoLength = errors.New("no length of a block")
@@ -213,32 +264,60 @@ func (c *carReader) take(b []byte, long uint64) error {
 	d, n, ok := parseCID(b)
 	switch {
 	case long > 0:
-		return c.emit(record{CID: cidOf(d, ok), Reason: fmt.Sprintf("a block of %d bytes, more than is read", long)})
+		return c.damaged(record{CID: cidOf(d, ok), Reason: fmt.Sprintf("a block of %d bytes, more than is read", long)}, b)
 	case !ok:
-		return c.emit(record{Reason: fmt.Sprintf("a block of %d bytes that is no record", len(b)-n), Record: quote(b)})
-	case sha256.Sum256(b[n:]) != d:
-		return c.emit(record{CID: d.String(), Reason: "the block does not have the hash it is said to have", Record: quote(b[n:])})
+		return c.damaged(record{Reason: fmt.Sprintf("a block of %d bytes that is no record", len(b)-n)}, b)
 	}
+	b = b[n:]
+	rec := record{CID: d.String()}
+	if sha256.Sum256(b) != d {
+		rec.Reason = "the block does not have the hash it is said to have"
+		return c.damaged(rec, b)
+	}
+	if tooManyValues(b) {
+		rec.Reason = fmt.Sprintf("a block of more than %d values", maxValues)
+		return c.damaged(rec, b)
+	}
+	return c.content(d, rec, b)
+}
+
+// content reads a block that is what its CID says.
+func (c *carReader) content(d digest, rec record, b []byte) error {
 	var v any
-	if err := decoding.Unmarshal(b[n:], &v); err != nil {
-		return c.emit(record{CID: d.String(), Reason: "not readable: " + err.Error(), Record: quote(b[n:])})
+	if err := decoding.Unmarshal(b, &v); err != nil {
+		rec.Reason = "not readable: " + err.Error()
+		return c.damaged(rec, b)
 	}
 	m, _ := v.(map[string]any)
 	if _, typed := m["$type"]; !typed {
 		if entries, isNode := m["e"].([]any); isNode {
-			return c.takeNode(entries)
+			if ok, err := c.takeNode(entries); ok || err != nil {
+				return err
+			}
+			rec.Reason = "a part of the index is damaged"
+			return c.damaged(rec, b)
 		}
 		if did, isCommit := m["did"].(string); isCommit && m["sig"] != nil {
-			c.did = did
-			return nil
+			return c.commit(did, rec, b)
 		}
 	}
 	doc, err := json.Marshal(plain(v))
 	if err != nil {
-		return c.emit(record{CID: d.String(), Reason: "not readable: " + err.Error(), Record: quote(b[n:])})
+		rec.Reason = "not readable: " + err.Error()
+		return c.damaged(rec, b)
 	}
 	kind, _ := m["$type"].(string)
 	return c.place(d, kind, doc)
+}
+
+// commit takes the name of the account, which each record repeats.
+func (c *carReader) commit(did string, rec record, b []byte) error {
+	if len(did) > maxDID || !didForm.MatchString(did) {
+		rec.Reason = "the commit does not name an account"
+		return c.damaged(rec, b)
+	}
+	c.did = did
+	return nil
 }
 
 func cidOf(d digest, ok bool) string {
@@ -248,13 +327,16 @@ func cidOf(d digest, ok bool) string {
 	return d.String()
 }
 
-// quote shows the beginning of what is no record.
-func quote(b []byte) json.RawMessage {
-	q, err := json.Marshal(map[string]any{"$bytes": b[:min(len(b), 200)]})
+// damaged reports a block that is not read, with its beginning.
+func (c *carReader) damaged(rec record, block []byte) error {
+	sum := sha256.Sum256(block)
+	rec.Sum = hex.EncodeToString(sum[:])
+	quote, err := json.Marshal(map[string]any{"$bytes": block[:min(len(block), 200)]})
 	if err != nil {
-		return nil
+		return err
 	}
-	return q
+	rec.Record = quote
+	return c.emit(rec)
 }
 
 // hasPath tells the collections whose records are known by their path: they
@@ -275,52 +357,77 @@ func (c *carReader) place(d digest, kind string, doc json.RawMessage) error {
 	}
 	path, known := c.paths[d]
 	if known && c.did != "" {
-		delete(c.paths, d)
+		c.dropPath(d)
 		rec.Path = path
 		return c.emit(rec)
 	}
 	if _, twice := c.held[d]; twice {
 		return nil
 	}
-	if c.size+len(doc) > maxHeld {
+	if c.heldSize+heldCost+len(doc) > maxHeld {
 		rec.Path = path
 		return c.emit(rec)
 	}
-	c.held[d], c.order, c.size = rec, append(c.order, d), c.size+len(doc)
+	rec.Record = slices.Clip(doc)
+	c.held[d], c.order, c.heldSize = rec, append(c.order, d), c.heldSize+heldCost+len(doc)
 	return nil
 }
 
+// release takes a record out of the waiting ones.
+func (c *carReader) release(d digest) (record, bool) {
+	rec, waits := c.held[d]
+	if !waits {
+		return rec, false
+	}
+	delete(c.held, d)
+	c.heldSize -= heldCost + len(rec.Record)
+	if len(c.order) > 1000 && len(c.order) > 2*len(c.held) {
+		c.order = slices.DeleteFunc(c.order, func(d digest) bool { _, waits := c.held[d]; return !waits })
+	}
+	return rec, true
+}
+
+func (c *carReader) dropPath(d digest) {
+	c.pathsSize -= pathCost + len(c.paths[d])
+	delete(c.paths, d)
+}
+
 // takeNode reads the paths of a node of the tree. Each says how much of it is
-// the same as in the one before.
-func (c *carReader) takeNode(entries []any) error {
+// the same as in the one before. It tells whether all of them make sense.
+func (c *carReader) takeNode(entries []any) (ok bool, err error) {
 	key := []byte{}
+	ok = true
 	for _, e := range entries {
 		m, _ := e.(map[string]any)
 		shared, okP := m["p"].(uint64)
 		rest, okK := m["k"].([]byte)
 		if !okP || !okK || shared > uint64(len(key)) || shared+uint64(len(rest)) > maxKey {
-			return c.emit(record{Reason: "a part of the index is damaged"})
+			return false, nil
 		}
 		key = append(key[:shared], rest...)
-		collection, _, _ := strings.Cut(string(key), "/")
-		if d, ok := linkDigest(m["v"]); ok && hasPath(collection) {
+		d, isLink := linkDigest(m["v"])
+		if !isLink {
+			ok = false
+			continue
+		}
+		if collection, _, _ := strings.Cut(string(key), "/"); hasPath(collection) {
 			if err := c.found(d, string(key)); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return ok, nil
 }
 
 func (c *carReader) found(d digest, path string) error {
-	if rec, waits := c.held[d]; waits && c.did != "" {
-		delete(c.held, d)
-		c.size -= len(rec.Record)
-		rec.DID, rec.Path = c.did, path
-		return c.emit(rec)
+	if c.did != "" {
+		if rec, waits := c.release(d); waits {
+			rec.DID, rec.Path = c.did, path
+			return c.emit(rec)
+		}
 	}
-	if len(c.paths) < maxPaths {
-		c.paths[d] = path
+	if _, known := c.paths[d]; !known && c.pathsSize+pathCost+len(path) <= maxHeld {
+		c.paths[d], c.pathsSize = path, c.pathsSize+pathCost+len(path)
 	}
 	return nil
 }

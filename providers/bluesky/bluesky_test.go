@@ -265,6 +265,9 @@ func TestDamagedRepository(t *testing.T) {
 		"too deep":           {car(block(append(bytes.Repeat([]byte{0x81}, 5000), 0)), good), []string{"not readable", ""}},
 		"a broken index":     {car(block(encode(m{"e": []any{m{"p": 7, "k": []byte("x")}}})), good), []string{"a part of the index is damaged", ""}},
 		"no more lengths":    {car(good, bytes.Repeat([]byte{0xff}, 20)), []string{"", "the rest of the file"}},
+		"too many values":    {car(block(append([]byte{0x9a, 0, 4, 0, 0}, make([]byte, 1<<18)...)), good), []string{"a block of more than", ""}},
+		"a big number":       {car(block(encode(m{"$type": "x", "n": cbor.Tag{Number: 2, Content: []byte{1, 2}}})), good), []string{"not readable", ""}},
+		"an entry of none":   {car(block(encode(m{"e": []any{m{"p": 0, "k": []byte("x"), "v": 1}}})), good), []string{"a part of the index is damaged", ""}},
 		"no number":          {car(block([]byte{0xf9, 0x7e, 0x00}), good), []string{"not readable", ""}},
 		"text that is none":  {car(block([]byte{0x61, 0xff}), good), []string{"not readable", ""}},
 		"a date out of time": {car(block(encode(cbor.Tag{Number: 1, Content: uint64(1 << 60)})), good), []string{"", ""}},
@@ -312,27 +315,103 @@ func TestRepositoryReadErrorIsReported(t *testing.T) {
 
 // What waits for its path is bounded, and still all of it is imported.
 func TestRepositoryHoldsABoundedAmount(t *testing.T) {
-	const posts = 200
-	pr, pw := io.Pipe()
-	go func() {
-		_, _ = pw.Write(carHeader)
-		for i := range posts {
-			_, _ = pw.Write(block(encode(m{"$type": typePost, "text": strings.Repeat("x", 1<<20), "createdAt": fmt.Sprint(i)})))
+	tiny := func(i int) []byte { return block(encode(m{"$type": typePost, "a": i})) }
+	// A node of 5,000 paths of a thousand bytes, which share all but the end.
+	node := func(i int) []byte {
+		entries := []any{}
+		for j := range 5000 {
+			d := sha256.Sum256(fmt.Appendf(nil, "%d %d", i, j))
+			p, k := 1000, ""
+			if j == 0 {
+				p, k = 0, typePost+"/"+strings.Repeat("x", 1000-len(typePost)-1)
+			}
+			entries = append(entries, m{"p": p, "k": []byte(k), "v": cidLink(d)})
 		}
-		_ = pw.Close()
-	}()
-	n, peak := 0, uint64(0)
-	err := carExtractor{}.Extract("repo.car", pr, func(provider.RawRecord) error {
-		if n++; n%20 == 0 {
-			runtime.GC()
-			var s runtime.MemStats
-			runtime.ReadMemStats(&s)
-			peak = max(peak, s.HeapAlloc)
+		return block(encode(m{"e": entries}))
+	}
+	for name, tc := range map[string]struct {
+		blocks int
+		block  func(i int) []byte
+	}{
+		"long posts": {200, func(i int) []byte {
+			return block(encode(m{"$type": typePost, "text": strings.Repeat("x", 1<<20), "createdAt": fmt.Sprint(i)}))
+		}},
+		"tiny posts": {400_000, tiny},
+		"long paths": {40, node},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr, pw := io.Pipe()
+			go func() {
+				_, _ = pw.Write(carHeader)
+				for i := range tc.blocks {
+					_, _ = pw.Write(tc.block(i))
+				}
+				_, _ = pw.Write(tc.block(0)[:3]) // the file ends in a block: nothing is handed on before
+				_ = pw.Close()
+			}()
+			n, peak := 0, uint64(0)
+			measure := func() {
+				runtime.GC()
+				var s runtime.MemStats
+				runtime.ReadMemStats(&s)
+				peak = max(peak, s.HeapAlloc)
+			}
+			err := carExtractor{}.Extract("repo.car", eofHook{pr, measure}, func(provider.RawRecord) error {
+				n++
+				return nil
+			})
+			if !errors.Is(err, io.ErrUnexpectedEOF) || peak == 0 || peak > maxHeld*3/2 {
+				t.Errorf("%d records, %v, %d MB held", n, err, peak>>20)
+			}
+			t.Logf("%d records handed on, %d MB held", n, peak>>20)
+		})
+	}
+}
+
+// eofHook calls atEOF when its reader is at its end.
+type eofHook struct {
+	r     io.Reader
+	atEOF func()
+}
+
+func (h eofHook) Read(p []byte) (int, error) {
+	n, err := h.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		h.atEOF()
+	}
+	return n, err
+}
+
+// Every record repeats the account, so its name is no longer than the
+// protocol allows.
+func TestAccountName(t *testing.T) {
+	for did, want := range map[string]string{
+		"did:plc:abc234": "did:plc:abc234", "did:web:example.org": "did:web:example.org",
+		"did:web:" + strings.Repeat("a", maxDID): "", "\x00": "", "https://a.example": "", "did:plc:": "",
+	} {
+		c := carReader{emitRaw: func(provider.RawRecord) error { return nil }}
+		commit := encode(m{"did": did, "sig": []byte("s")})
+		d := sha256.Sum256(commit)
+		if err := c.take(slices.Concat(cidPrefix[:], d[:], commit), 0); err != nil || c.did != want {
+			t.Errorf("%.40q: account %.40q, %v", did, c.did, err)
 		}
-		return nil
-	})
-	if err != nil || n != posts || peak > 2*maxHeld {
-		t.Errorf("%d posts, %v, %d MB held", n, err, peak>>20)
+	}
+}
+
+// Whatever claims the CID of a record does not take its place, and no two
+// reports are one.
+func TestDamagedBlocksKeepTheirOwnIDs(t *testing.T) {
+	rec := encode(m{"$type": "app.bsky.feed.threadgate", "post": "a"})
+	d := sha256.Sum256(rec)
+	node := func(k string) []byte { return block(encode(m{"e": []any{m{"p": 7, "k": []byte(k)}}})) }
+	evs := readRepo(t, car(block(rec), framed(cidPrefix[:], d[:], append(rec[:len(rec)-1:len(rec)-1], 'b')),
+		framed(cidPrefix[:], d[:], append(rec[:len(rec)-1:len(rec)-1], 'c')), node("a"), node("b")))
+	ids := map[string]bool{}
+	for _, ev := range evs {
+		ids[ev.ExternalID] = true
+	}
+	if len(ids) != 5 || !ids["unknown:"+digest(d).String()] {
+		t.Errorf("ids = %v", ids)
 	}
 }
 
@@ -344,6 +423,7 @@ func TestHostileRepository(t *testing.T) {
 		"long shared":  encode(m{"e": append([]any{entry(0, maxKey-1)}, entries(entry(maxKey-1, 0))...)}),
 		"long key":     encode(m{"e": []any{entry(0, 1_000_000)}}),
 		"shared, huge": encode(m{"e": []any{m{"p": uint64(1<<64 - 1), "k": []byte("abc"), "v": nil}}}),
+		"empty maps":   encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 600_000)}),
 		"facets":       encode(m{"$type": typePost, "facets": slices.Repeat([]any{m{"features": []m{{"tag": "a"}}}}, 50_000)}),
 		"control text": encode(m{"$type": typePost, "text": strings.Repeat("\x00", maxBlock-1000)}),
 	} {

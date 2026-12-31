@@ -418,8 +418,12 @@ func unknown(raw provider.RawRecord, rec record, reason string) []domain.Event {
 		doc = raw.Payload
 	}
 	sum := sha256.Sum256(raw.Payload)
+	id := "unknown:" + firstNonEmpty(rec.CID, hex.EncodeToString(sum[:16]))
+	if rec.Reason != "" { // a damaged block claims the CID of another record
+		id = "damaged:" + hex.EncodeToString(sum[:16])
+	}
 	ev := domain.Event{
-		SourceID: sourceID, ExternalID: "unknown:" + firstNonEmpty(rec.CID, hex.EncodeToString(sum[:16])),
+		SourceID: sourceID, ExternalID: id,
 		Type: "bluesky.unknown", Category: domain.CategoryOther, Title: "Unrecognized Bluesky record",
 		Metadata: map[string]any{"reason": reason, "preview": preview(doc), "bytes": len(doc)},
 	}
