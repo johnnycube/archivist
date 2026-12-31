@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,13 +102,21 @@ type facet struct {
 	} `json:"features"`
 }
 
+// entity is what a facet was in the first posts.
+type entity struct {
+	Type  string `json:"type"` // "link", "mention", "hashtag"
+	Value string `json:"value"`
+}
+
 type picture struct {
 	Alt string `json:"alt"`
 }
 
 // media is what a post shows with its text.
 type media struct {
+	Type     string          `json:"$type"`
 	Images   []picture       `json:"images"`
+	Items    []picture       `json:"items"` // of a gallery
 	Video    json.RawMessage `json:"video"`
 	Alt      string          `json:"alt"` // of the video
 	External *struct {
@@ -126,6 +135,19 @@ type embed struct {
 	} `json:"record"`
 }
 
+// known tells whether describeEmbed reads all that the embed can hold.
+func (e embed) known() bool {
+	kind := e.Type
+	if kind == "app.bsky.embed.recordWithMedia" && e.Media != nil {
+		kind = e.Media.Type
+	}
+	switch kind {
+	case "", "app.bsky.embed.images", "app.bsky.embed.gallery", "app.bsky.embed.video", "app.bsky.embed.external", "app.bsky.embed.record":
+		return true
+	}
+	return false
+}
+
 // content is a record of any of the types that are read.
 type content struct {
 	Type        string                       `json:"$type"`
@@ -134,6 +156,7 @@ type content struct {
 	Langs       []string                     `json:"langs"`
 	Tags        []string                     `json:"tags"`
 	Facets      []facet                      `json:"facets"`
+	Entities    []entity                     `json:"entities"`
 	Embed       json.RawMessage              `json:"embed"`
 	Subject     subject                      `json:"subject"`
 	List        string                       `json:"list"`
@@ -225,13 +248,8 @@ func describePost(ev *domain.Event, rec record, c content) {
 		}
 	}
 	setList(ev, "languages", c.Langs)
-	var links, mentions, warnings []string
-	tags := c.Tags
-	for _, f := range c.Facets {
-		for _, x := range f.Features {
-			links, tags, mentions = append(links, x.URI), append(tags, x.Tag), append(mentions, x.DID)
-		}
-	}
+	links, mentions, tags := c.marked()
+	var warnings []string
 	for _, l := range c.Labels.Values {
 		warnings = append(warnings, l.Val)
 	}
@@ -239,12 +257,36 @@ func describePost(ev *domain.Event, rec record, c content) {
 	setList(ev, "mentions", mentions)
 	setList(ev, "content_warnings", warnings)
 	var e embed
-	if len(c.Embed) > 0 && !decode(c.Embed, &e) { // of an app of its own kind; the text is still good
-		ev.Metadata["embed"] = preview(c.Embed)
-	} else {
-		links = append(links, describeEmbed(ev, e)...)
+	if len(c.Embed) > 0 && !decode(c.Embed, &e) {
+		e = embed{}
+		e.Type = "not readable"
 	}
+	if !e.known() { // of an app of its own kind; the text is still good
+		ev.Metadata["embed"] = preview(c.Embed)
+	}
+	links = append(links, describeEmbed(ev, e)...)
 	setList(ev, "links", links)
+}
+
+// marked are the links, accounts and hashtags in the text of a post.
+func (c content) marked() (links, mentions, tags []string) {
+	tags = slices.Clone(c.Tags)
+	for _, f := range c.Facets {
+		for _, x := range f.Features {
+			links, tags, mentions = append(links, x.URI), append(tags, x.Tag), append(mentions, x.DID)
+		}
+	}
+	for _, e := range c.Entities {
+		switch e.Type {
+		case "link":
+			links = append(links, e.Value)
+		case "mention":
+			mentions = append(mentions, e.Value)
+		default:
+			tags = append(tags, e.Value)
+		}
+	}
+	return links, mentions, tags
 }
 
 // describeEmbed adds what is shown with a post and returns its link.
@@ -264,13 +306,14 @@ func describeEmbed(ev *domain.Event, e embed) (links []string) {
 		}
 	}
 	var alts []string
-	for _, i := range m.Images {
+	images := slices.Concat(m.Images, m.Items)
+	for _, i := range images {
 		alts = append(alts, i.Alt)
 	}
-	if len(m.Images) > 0 {
-		ev.Metadata["images"] = len(m.Images)
+	if len(images) > 0 {
+		ev.Metadata["images"] = len(images)
 	}
-	if len(m.Video) > 0 {
+	if len(m.Video) > 0 && string(m.Video) != "null" {
 		ev.Metadata["videos"], alts = 1, append(alts, m.Alt)
 	}
 	setList(ev, "media_descriptions", alts)
@@ -290,6 +333,7 @@ func describeList(ev *domain.Event, rec record, c content) bool {
 		_, purpose, _ := strings.Cut(c.Purpose, "#")
 		set(ev, "purpose", purpose) // "modlist" or "curatelist"
 		if rec.DID != "" && rec.Path != "" {
+			ev.ExternalID = "list:" + rec.DID + "/" + rec.Path // it stays the same list when it is edited
 			set(ev, "url", webURL("at://"+rec.DID+"/"+rec.Path))
 		}
 		return c.Name != ""

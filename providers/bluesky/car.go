@@ -27,7 +27,10 @@ const (
 	maxBlock = 2 << 20
 	// maxValues is how many values a block may hold: each takes a byte of it at
 	// least, and a hundred or more in memory.
-	maxValues = 250_000
+	maxValues = 100_000
+	// maxOdd is how many blocks without a CID are reported before the rest of
+	// the file counts as something else than blocks.
+	maxOdd = 1000
 	// maxHeld bounds the memory of the records that wait for their path, and
 	// that of the paths that wait for their record. What is beyond is imported
 	// without its path. heldCost and pathCost are what each takes besides its
@@ -155,7 +158,7 @@ func (carExtractor) Match(member string) bool {
 }
 
 func (carExtractor) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
-	c := &carReader{r: bufio.NewReader(r), member: member, emitRaw: emit, paths: map[digest]string{}, held: map[digest]record{}}
+	c := &carReader{r: bufio.NewReader(r), member: member, emitRaw: emit, posts: newWaitingRoom(maxHeld), named: newWaitingRoom(maxHeld / 8)}
 	return c.read()
 }
 
@@ -165,11 +168,9 @@ type carReader struct {
 	emitRaw func(provider.RawRecord) error
 	did     string
 
-	paths     map[digest]string
-	pathsSize int
-	held      map[digest]record
-	heldSize  int
-	order     []digest // of held, and of some that no longer are
+	posts *waitingRoom
+	named *waitingRoom // the profile and the lists
+	odd   int          // blocks without a CID so far
 }
 
 func (c *carReader) read() error {
@@ -191,7 +192,9 @@ func (c *carReader) read() error {
 		if b, long, err = c.block(); err != nil {
 			break
 		}
-		if err := c.take(b, long); err != nil {
+		if err = c.take(b, long); errors.Is(err, errNoLength) {
+			break
+		} else if err != nil {
 			return err
 		}
 	}
@@ -205,7 +208,7 @@ func (c *carReader) read() error {
 	return c.emit(record{Reason: "the rest of the file is not made of blocks", Member: c.member})
 }
 
-var errNoLength = errors.New("no length of a block")
+var errNoLength = errors.New("not a block")
 
 // block reads the next block, with its CID. One that is too long is passed
 // over: long is its length then, and b its beginning. The error is io.EOF at
@@ -245,6 +248,9 @@ func (c *carReader) length() (uint64, error) {
 		}
 		n |= uint64(b&0x7f) << shift
 		if b < 0x80 {
+			if n == 0 { // a block has a CID at least; a file of zeros has none
+				return 0, errNoLength
+			}
 			return n, nil
 		}
 	}
@@ -265,7 +271,10 @@ func (c *carReader) take(b []byte, long uint64) error {
 	switch {
 	case long > 0:
 		return c.damaged(record{CID: cidOf(d, ok), Reason: fmt.Sprintf("a block of %d bytes, more than is read", long)}, b)
+	case !ok && c.odd == maxOdd:
+		return errNoLength
 	case !ok:
+		c.odd++
 		return c.damaged(record{Reason: fmt.Sprintf("a block of %d bytes that is no record", len(b)-n)}, b)
 	}
 	b = b[n:]
@@ -339,57 +348,88 @@ func (c *carReader) damaged(rec record, block []byte) error {
 	return c.emit(rec)
 }
 
-// hasPath tells the collections whose records are known by their path: they
-// have a web page, or, like the profile, stay the same one when they change.
-func hasPath(collection string) bool {
-	switch collection {
-	case typePost, typeList, typeProfile:
+// waitingRoom keeps the records that wait for their path, and the paths that
+// wait for their record, each within a limit of memory.
+type waitingRoom struct {
+	max       int // of heldSize and of pathsSize
+	held      map[digest]record
+	heldSize  int
+	order     []digest // of held, and of some that no longer are
+	paths     map[digest]string
+	pathsSize int
+}
+
+func newWaitingRoom(size int) *waitingRoom {
+	return &waitingRoom{max: size, held: map[digest]record{}, paths: map[digest]string{}}
+}
+
+// hold keeps the record; false says that there is no room for it.
+func (w *waitingRoom) hold(d digest, rec record) bool {
+	if _, twice := w.held[d]; twice {
 		return true
 	}
-	return false
+	size := heldCost + len(rec.Record)
+	if w.heldSize+size > w.max {
+		return false
+	}
+	rec.Record = slices.Clip(rec.Record)
+	w.held[d], w.order, w.heldSize = rec, append(w.order, d), w.heldSize+size
+	return true
+}
+
+func (w *waitingRoom) release(d digest) (rec record, waited bool) {
+	if rec, waited = w.held[d]; !waited {
+		return rec, false
+	}
+	delete(w.held, d)
+	w.heldSize -= heldCost + len(rec.Record)
+	if len(w.order) > 1000 && len(w.order) > 2*len(w.held) {
+		w.order = slices.DeleteFunc(w.order, func(d digest) bool { _, waits := w.held[d]; return !waits })
+	}
+	return rec, true
+}
+
+func (w *waitingRoom) keepPath(d digest, path string) {
+	if _, known := w.paths[d]; !known && w.pathsSize+pathCost+len(path) <= w.max {
+		w.paths[d], w.pathsSize = path, w.pathsSize+pathCost+len(path)
+	}
+}
+
+func (w *waitingRoom) takePath(d digest) string {
+	path, known := w.paths[d]
+	if known {
+		delete(w.paths, d)
+		w.pathsSize -= pathCost + len(path)
+	}
+	return path
+}
+
+// roomFor is where the records of a collection wait that are known by their
+// path; nil for the others. A post has a web page. The profile and the lists
+// stay the same ones when they change, so their id is their path: they have a
+// room of their own, which the posts cannot fill.
+func (c *carReader) roomFor(collection string) *waitingRoom {
+	switch collection {
+	case typePost:
+		return c.posts
+	case typeList, typeProfile:
+		return c.named
+	}
+	return nil
 }
 
 // place hands a record on, or keeps it until its path is known.
 func (c *carReader) place(d digest, kind string, doc json.RawMessage) error {
 	rec := record{CID: d.String(), DID: c.did, Record: doc}
-	if !hasPath(kind) {
+	room := c.roomFor(kind)
+	if room == nil {
 		return c.emit(rec)
 	}
-	path, known := c.paths[d]
-	if known && c.did != "" {
-		c.dropPath(d)
-		rec.Path = path
-		return c.emit(rec)
-	}
-	if _, twice := c.held[d]; twice {
+	if _, known := room.paths[d]; (!known || c.did == "") && room.hold(d, rec) {
 		return nil
 	}
-	if c.heldSize+heldCost+len(doc) > maxHeld {
-		rec.Path = path
-		return c.emit(rec)
-	}
-	rec.Record = slices.Clip(doc)
-	c.held[d], c.order, c.heldSize = rec, append(c.order, d), c.heldSize+heldCost+len(doc)
-	return nil
-}
-
-// release takes a record out of the waiting ones.
-func (c *carReader) release(d digest) (record, bool) {
-	rec, waits := c.held[d]
-	if !waits {
-		return rec, false
-	}
-	delete(c.held, d)
-	c.heldSize -= heldCost + len(rec.Record)
-	if len(c.order) > 1000 && len(c.order) > 2*len(c.held) {
-		c.order = slices.DeleteFunc(c.order, func(d digest) bool { _, waits := c.held[d]; return !waits })
-	}
-	return rec, true
-}
-
-func (c *carReader) dropPath(d digest) {
-	c.pathsSize -= pathCost + len(c.paths[d])
-	delete(c.paths, d)
+	rec.Path = room.takePath(d)
+	return c.emit(rec)
 }
 
 // takeNode reads the paths of a node of the tree. Each says how much of it is
@@ -410,8 +450,9 @@ func (c *carReader) takeNode(entries []any) (ok bool, err error) {
 			ok = false
 			continue
 		}
-		if collection, _, _ := strings.Cut(string(key), "/"); hasPath(collection) {
-			if err := c.found(d, string(key)); err != nil {
+		collection, _, _ := strings.Cut(string(key), "/")
+		if room := c.roomFor(collection); room != nil {
+			if err := c.found(room, d, string(key)); err != nil {
 				return false, err
 			}
 		}
@@ -419,30 +460,30 @@ func (c *carReader) takeNode(entries []any) (ok bool, err error) {
 	return ok, nil
 }
 
-func (c *carReader) found(d digest, path string) error {
+func (c *carReader) found(room *waitingRoom, d digest, path string) error {
 	if c.did != "" {
-		if rec, waits := c.release(d); waits {
+		if rec, waited := room.release(d); waited {
 			rec.DID, rec.Path = c.did, path
 			return c.emit(rec)
 		}
 	}
-	if _, known := c.paths[d]; !known && c.pathsSize+pathCost+len(path) <= maxHeld {
-		c.paths[d], c.pathsSize = path, c.pathsSize+pathCost+len(path)
-	}
+	room.keepPath(d, path)
 	return nil
 }
 
 // flush hands on what still waits: at the end no more is known.
 func (c *carReader) flush() error {
-	for _, d := range c.order {
-		rec, waits := c.held[d]
-		if !waits {
-			continue
-		}
-		delete(c.held, d)
-		rec.DID, rec.Path = c.did, c.paths[d]
-		if err := c.emit(rec); err != nil {
-			return err
+	for _, room := range []*waitingRoom{c.named, c.posts} {
+		for _, d := range room.order {
+			rec, waits := room.held[d]
+			if !waits {
+				continue
+			}
+			delete(room.held, d)
+			rec.DID, rec.Path = c.did, room.paths[d]
+			if err := c.emit(rec); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

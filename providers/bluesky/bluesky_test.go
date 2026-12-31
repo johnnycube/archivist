@@ -142,8 +142,16 @@ func testRecords() map[string]any {
 			"record": m{"$type": "app.bsky.embed.record", "record": other},
 			"media":  m{"$type": "app.bsky.embed.external", "external": m{"uri": "https://example.org/", "title": "An example", "description": "of a page"}},
 		}},
-		"app.bsky.feed.post/3k4":           m{"$type": typePost, "text": "", "createdAt": at(4), "embed": m{"$type": "app.bsky.embed.video", "video": m{"$type": "blob"}, "alt": "A cat"}},
-		"app.bsky.feed.post/3k5":           m{"$type": typePost, "text": "odd", "createdAt": "yesterday", "embed": m{"$type": "org.example.poll", "images": "none"}},
+		"app.bsky.feed.post/3k4": m{"$type": typePost, "text": "", "createdAt": at(4), "embed": m{"$type": "app.bsky.embed.video", "video": m{"$type": "blob"}, "alt": "A cat"}},
+		"app.bsky.feed.post/3k5": m{"$type": typePost, "text": "odd", "createdAt": "yesterday", "embed": m{"$type": "org.example.poll", "images": "none"}},
+		"app.bsky.feed.post/3k6": m{
+			"$type": typePost, "text": "old", "createdAt": at(16), "entities": []m{{"type": "link", "value": "https://example.org/old"}, {"type": "mention", "value": anna}, {"type": "hashtag", "value": "alt"}},
+			"embed": m{"$type": "app.bsky.embed.gallery", "items": []m{{"alt": "A bread"}, {"alt": "A roll"}}},
+		},
+		"app.bsky.feed.post/3k7": m{"$type": typePost, "text": "new", "createdAt": at(17), "embed": m{
+			"$type":  "app.bsky.embed.recordWithMedia",
+			"record": m{"record": other}, "media": m{"$type": "app.bsky.embed.next", "x": 1},
+		}},
 		"app.bsky.feed.repost/3k1":         m{"$type": "app.bsky.feed.repost", "createdAt": at(5), "subject": other},
 		"app.bsky.feed.like/3k1":           m{"$type": "app.bsky.feed.like", "createdAt": at(6), "subject": other},
 		"app.bsky.feed.like/3k2":           m{"$type": "app.bsky.feed.like", "createdAt": at(7), "subject": strongRef("at://"+anna+"/app.bsky.feed.generator/cats", 1)},
@@ -182,6 +190,8 @@ func TestRepository(t *testing.T) {
 		"post|09:03|Post|look|shared " + bsky + "did:plc:anna/post/3k9|map[link_description:of a page link_title:An example links:[https://example.org/] quoted:" + bsky + "did:plc:anna/post/3k9 url:" + bsky + "did:plc:me/post/3k3]",
 		"post|09:04|Post||map[media_descriptions:[A cat] url:" + bsky + "did:plc:me/post/3k4 videos:1]",
 		"post|undated|Post|odd|map[created_at:yesterday embed:{\"$type\":\"org.example.poll\",\"images\":\"none\"} url:" + bsky + "did:plc:me/post/3k5]",
+		"post|09:16|Post|old|map[hashtags:[alt] images:2 links:[https://example.org/old] media_descriptions:[A bread A roll] mentions:[did:plc:anna] url:" + bsky + "did:plc:me/post/3k6]",
+		"post|09:17|Post|new|shared " + bsky + "did:plc:anna/post/3k9|map[embed:{\"$type\":\"app.bsky.embed.recordWithMedia\",\"media\":{\"$type\":\"app.bsky.embed.next\",\"x\":1},\"record\":{\"record\":{\"cid\":\"bafyreibjk2zm52hfizr454i2vrctndr2q2oimlwxu36s3or2icabptr6by\",\"uri\":\"at://did:plc:anna/app.bsky.feed.post/3k9\"}}} quoted:" + bsky + "did:plc:anna/post/3k9 url:" + bsky + "did:plc:me/post/3k7]",
 		"repost|09:05|Reposted a post||shared " + bsky + "did:plc:anna/post/3k9|map[]",
 		"like|09:06|Liked a post||liked " + bsky + "did:plc:anna/post/3k9|map[]",
 		"like|09:07|Liked a feed||liked " + bsky + "did:plc:anna/feed/cats|map[]",
@@ -226,6 +236,42 @@ func TestRepository(t *testing.T) {
 	}
 }
 
+// The profile and the lists are the same ones in every export: when they were
+// edited, and however much there is before the commit.
+func TestIDsOfWhatChanges(t *testing.T) {
+	records := testRecords()
+	ids := func(file []byte) (out []string) {
+		err := carExtractor{}.Extract("repo.car", bytes.NewReader(file), func(raw provider.RawRecord) error {
+			evs, err := New().Normalize(context.Background(), raw)
+			for _, ev := range evs {
+				if ev.Type == "bluesky.profile" || strings.HasPrefix(ev.Title, "Created the list") {
+					out = append(out, ev.ExternalID)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(out)
+		return out
+	}
+	r := newRepo(records)
+	before := ids(car(r.commit, r.nodes, r.records))
+	for _, key := range []string{"app.bsky.graph.list/3k1", "app.bsky.actor.profile/self"} {
+		records[key].(m)["description"] = "edited"
+	}
+	r = newRepo(records)
+	var posts []byte
+	for i := range 70 {
+		posts = append(posts, block(encode(m{"$type": typePost, "text": strings.Repeat("x", 1<<20), "a": i}))...)
+	}
+	after := ids(car(posts, r.records, r.nodes, r.commit))
+	if want := []string{"list:did:plc:me/app.bsky.graph.list/3k1", "profile:did:plc:me"}; !slices.Equal(before, want) || !slices.Equal(after, want) {
+		t.Errorf("ids = %q, then %q", before, after)
+	}
+}
+
 func TestReplyBelongsToTheThread(t *testing.T) {
 	r := newRepo(testRecords())
 	var root, reply domain.Event
@@ -259,7 +305,8 @@ func TestDamagedRepository(t *testing.T) {
 		"a changed copy":     {car(framed(cidPrefix[:], d[:], post[1:]), good), []string{"the block does not have the hash", ""}},
 		"a picture":          {car(framed([]byte{1, 0x55, 0x12, 0x20}, d[:], []byte("JPEG")), good), []string{"a block of 4 bytes that is no record", ""}},
 		"no CID":             {car(framed([]byte("x")), good), []string{"a block of 1 bytes that is no record", ""}},
-		"empty block":        {car([]byte{0}, good), []string{"a block of 0 bytes that is no record", ""}},
+		"empty block":        {car(good, []byte{0}, good), []string{"", "the rest of the file"}},
+		"no blocks at all":   {car(good, bytes.Repeat([]byte{1, 0}, 5000)), []string{"", "a block of 1 bytes that is no record", "the rest of the file"}},
 		"no CBOR":            {car(block([]byte{0xff}), good), []string{"not readable", ""}},
 		"too long":           {car(block(encode(strings.Repeat("x", maxBlock))), good), []string{"a block of 2097193 bytes", ""}},
 		"too deep":           {car(block(append(bytes.Repeat([]byte{0x81}, 5000), 0)), good), []string{"not readable", ""}},
