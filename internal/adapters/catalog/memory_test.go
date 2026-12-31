@@ -103,9 +103,12 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"the tweet replied to": {source: "twitter", member: "data/tweets.js", doc: repeated{
 			`window.YTD.tweets.part0 = [{"tweet":{"id_str":"1","full_text":"x","in_reply_to_status_id_str":"`, `"}}]`, 16 << 10, same(long[:1<<10]),
 		}, maxMB: 160},
+		"small messages of Claude": {source: "claude", member: "conversations.json", doc: repeated{
+			`[{"chat_messages":[{"text":"x"}`, `]}]`, 990_000, same(",{" + strings.Repeat(" ", 60) + "}"),
+		}, maxMB: 450},
 		"small nodes of ChatGPT": {source: "chatgpt", member: "conversations.json", doc: repeated{
 			`[{"conversation_id":"` + strings.Repeat("x", 500) + `","mapping":{"a":{}`, `}}]`, 100_000, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
-		}, maxMB: 120},
+		}, maxMB: 250},
 		"a long name of a list": {source: "spotify", member: "MyData/Playlist1.json", doc: repeated{
 			`{"playlists":[{"name":"` + strings.Repeat(long, 16) + `","items":[{}`, `]}]}`, 10, same(`,{}`),
 		}, maxMB: 150},

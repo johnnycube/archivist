@@ -329,7 +329,8 @@ func invalidBytes(b []byte) (n int64) {
 	return n
 }
 
-// maxRecordText caps one text of a record, decoded. Events repeat ids, names and
+// maxRecordText caps one text of a record, as it is written in the file, bytes
+// that are no UTF-8 as the three each is decoded to. Events repeat ids, names and
 // addresses in several places, each of them a copy; and of the longest text, the
 // body, an event keeps 1 MiB.
 const maxRecordText = 16 << 20

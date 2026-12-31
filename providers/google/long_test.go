@@ -78,3 +78,22 @@ func TestLongPathIsTheSameInParts(t *testing.T) {
 		}
 	}
 }
+
+// The start of a segment is read once, however many parts repeat it.
+func TestLongStartOfALongPath(t *testing.T) {
+	for name, start := range map[string]string{"no time": strings.Repeat("x", 8<<20), "a time": strings.Repeat(" ", 8<<20) + "2024-01-02T03:04:05Z"} {
+		segment := `{"startTime":"` + start + `","timelinePath":[{}` + strings.Repeat(`,{"point":"1,1","durationMinutesOffsetFromStartTime":"1"}`, 2500) + `]}`
+		size := 0
+		err := splitSegment(json.RawMessage(segment), func(p json.RawMessage) error {
+			size += len(p)
+			evs, err := New().Normalize(context.Background(), rec("semantic_segment", p))
+			if err != nil || len(evs) == 0 || evs[0].OccurredAt.IsZero() != (name == "no time") {
+				t.Errorf("%s: %d events, %v", name, len(evs), err)
+			}
+			return err
+		})
+		if err != nil || size > 1<<20 {
+			t.Errorf("%s: parts of %d bytes, %v", name, size, err)
+		}
+	}
+}

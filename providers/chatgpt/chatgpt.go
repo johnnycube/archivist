@@ -241,12 +241,6 @@ func flatten(c cgptConversation, emit func(msgPayload) error) error {
 	// Each message repeats these, so they are bounded.
 	convID := domain.CompactExternalID(firstNonEmpty(c.ConversationID, c.ID, c.Title))
 	c.Title, c.ModelSlug = domain.TruncateUTF8(c.Title, domain.MaxTitleBytes), domain.TruncateUTF8(c.ModelSlug, domain.MaxTitleBytes)
-	msgID := func(nid string, n cgptNode) string {
-		if n.Message != nil && n.Message.ID != "" {
-			return n.Message.ID
-		}
-		return convID + "/" + nid
-	}
 
 	nodeIDs := make([]string, 0, len(c.Mapping))
 	for nid := range c.Mapping {
@@ -261,11 +255,13 @@ func flatten(c cgptConversation, emit func(msgPayload) error) error {
 	// Structurally empty nodes (system priming with parts [""]) are not emitted,
 	// and parent links skip them so a reply points at a message that exists.
 	content := c.contents(nodeIDs)
-	parents := ancestorValues(c.Mapping, nodeIDs, func(pid string, pn cgptNode) (string, bool) {
-		if _, emitted := content[pid]; emitted {
-			return msgID(pid, pn), true
-		}
-		return "", false
+	msgIDs := make(map[string]string, len(content)) // made once: each reply repeats that of its parent
+	for nid := range content {
+		msgIDs[nid] = domain.CompactExternalID(firstNonEmpty(c.Mapping[nid].Message.ID, convID+"/"+nid))
+	}
+	parents := ancestorValues(c.Mapping, nodeIDs, func(pid string, _ cgptNode) (string, bool) {
+		id, emitted := msgIDs[pid]
+		return id, emitted
 	})
 	onBranch := c.currentBranch()
 	nodeIDs = slices.DeleteFunc(nodeIDs, func(nid string) bool { _, ok := content[nid]; return !ok })
@@ -278,7 +274,7 @@ func flatten(c cgptConversation, emit func(msgPayload) error) error {
 			ConvID:       convID,
 			ConvTitle:    c.Title,
 			NodeID:       nid,
-			MsgID:        msgID(nid, n),
+			MsgID:        msgIDs[nid],
 			ParentMsgID:  parents[nid],
 			Role:         firstNonEmpty(m.Author.Role, "unknown"),
 			AuthorName:   m.Author.Name,

@@ -76,13 +76,13 @@ func (convExtractor) Match(memberPath string) bool {
 }
 
 type claudeConversation struct {
-	UUID         string          `json:"uuid"`
-	Name         string          `json:"name"`
-	Summary      string          `json:"summary"`
-	Model        string          `json:"model"`
-	CreatedAt    string          `json:"created_at"`
-	UpdatedAt    string          `json:"updated_at"`
-	ChatMessages []claudeMessage `json:"chat_messages"`
+	UUID         string           `json:"uuid"`
+	Name         string           `json:"name"`
+	Summary      string           `json:"summary"`
+	Model        string           `json:"model"`
+	CreatedAt    string           `json:"created_at"`
+	UpdatedAt    string           `json:"updated_at"`
+	ChatMessages bundle.ArrayMark `json:"chat_messages"`
 }
 
 type claudeMessage struct {
@@ -128,29 +128,25 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 	// Stream conversation by conversation: real exports run to hundreds of MB.
 	return bundle.StreamJSONArray(r, nil, func(el json.RawMessage) error {
 		var c claudeConversation
-		if err := json.Unmarshal(el, &c); err != nil {
+		err := json.Unmarshal(el, &c)
+		var msgs []place
+		if err == nil {
+			msgs, err = sortedMessages(el)
+		}
+		if err != nil {
 			// Not a conversation object: keep it rather than fail the member.
 			return emit(provider.RawRecord{Kind: "unknown", Payload: el})
 		}
-		msgs := c.ChatMessages
-		// Defensive ordering: by index when the export has one, else by time;
-		// ties keep the file order.
-		sort.SliceStable(msgs, func(i, j int) bool {
-			if msgs[i].Index != nil && msgs[j].Index != nil {
-				return *msgs[i].Index < *msgs[j].Index
-			}
-			ti, tj := parseTime(msgs[i].CreatedAt), parseTime(msgs[j].CreatedAt)
-			if ti.IsZero() || tj.IsZero() {
-				return false
-			}
-			return ti.Before(tj)
-		})
 		// Each message repeats these.
 		convID := domain.CompactExternalID(firstNonEmpty(c.UUID, c.Name))
 		c.UUID, c.Name = domain.CompactExternalID(c.UUID), domain.TruncateUTF8(c.Name, domain.MaxTitleBytes)
 		c.Model = domain.TruncateUTF8(c.Model, domain.MaxTitleBytes)
 		prev := ""
-		for i, m := range msgs {
+		for i, at := range msgs {
+			var m claudeMessage
+			if err := json.Unmarshal(at.raw, &m); err != nil {
+				return err
+			}
 			text, blockTypes := body(m)
 			if strings.TrimSpace(text) == "" && len(m.Attachments) == 0 && len(m.Files) == 0 {
 				continue // nothing to keep
@@ -184,7 +180,7 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 			if err := emit(provider.RawRecord{
 				ExternalID: "msg:" + id,
 				Kind:       "message",
-				OccurredAt: parseTime(m.CreatedAt),
+				OccurredAt: at.at,
 				Payload:    b,
 			}); err != nil {
 				return err
@@ -215,6 +211,38 @@ func body(m claudeMessage) (string, []string) {
 		return m.Text, types
 	}
 	return strings.Join(parts, "\n"), types
+}
+
+// place is a message of a conversation, not decoded, with what it is sorted by.
+type place struct {
+	raw   json.RawMessage
+	index *int
+	at    time.Time
+}
+
+// sortedMessages are the messages of a conversation: by index when the export
+// has one, else by time; ties keep the file order.
+func sortedMessages(conversation json.RawMessage) ([]place, error) {
+	var msgs []place
+	err := bundle.EachElement(conversation, "chat_messages", func(raw json.RawMessage) error {
+		var m claudeMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return err
+		}
+		msgs = append(msgs, place{raw, m.Index, parseTime(m.CreatedAt)})
+		return nil
+	})
+	sort.SliceStable(msgs, func(i, j int) bool {
+		if msgs[i].index != nil && msgs[j].index != nil {
+			return *msgs[i].index < *msgs[j].index
+		}
+		ti, tj := msgs[i].at, msgs[j].at
+		if ti.IsZero() || tj.IsZero() {
+			return false
+		}
+		return ti.Before(tj)
+	})
+	return msgs, err
 }
 
 // ---- extraction: projects ----

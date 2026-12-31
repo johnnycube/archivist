@@ -313,6 +313,7 @@ const (
 func splitSegment(el json.RawMessage, emit func(json.RawMessage) error) error {
 	var fields map[string]json.RawMessage
 	var path struct {
+		Start  flex             `json:"startTime"`
 		Points bundle.ArrayMark `json:"timelinePath"`
 	}
 	if json.Unmarshal(el, &path) != nil || !bool(path.Points) || json.Unmarshal(el, &fields) != nil {
@@ -320,6 +321,10 @@ func splitSegment(el json.RawMessage, emit func(json.RawMessage) error) error {
 	}
 	var points []json.RawMessage
 	start, n := fields["startTime"], 0
+	if len(start) > domain.MaxExternalIDBytes { // each part repeats it
+		start = shortStart(path.Start)
+		fields["startTime"] = start
+	}
 	flush := func() error {
 		if len(points) == 0 {
 			return nil
@@ -351,6 +356,14 @@ func splitSegment(el json.RawMessage, emit func(json.RawMessage) error) error {
 		return err
 	}
 	return flush()
+}
+
+// shortStart is the start of a segment as JSON, or what stands for one that is
+// too long, the same as in the ids of its points.
+func shortStart(start flex) json.RawMessage {
+	_, text := rawTime(start)
+	b, _ := json.Marshal(domain.CompactExternalID(strings.TrimSpace(text))) // a text always can be
+	return b
 }
 
 // strLocation is a coordinate as the on-device export writes it: Android
