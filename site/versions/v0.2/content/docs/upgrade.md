@@ -44,15 +44,21 @@ line, or give the database the new one before you start the server:
 docker compose exec db psql -U archivist -c "ALTER USER archivist PASSWORD '...'"
 ```
 
+Only letters and digits work in it. With another character, such as the `/` in many generated passwords, the server may
+not start; choose a new one then.
+
+**Make the backup [by hand](/docs/backup/#back-up-by-hand).** The script `deploy/backup.sh` comes with 0.2.0, so you do
+not have it before step 3.
+
 **Check the space your users take.** Pictures and other files from an export now count against `MAX_USER_ARCHIVE_GB`
 while an import runs, and an import that would go over it stops. If somebody is close to the 50 GiB of the default,
 raise it before you reprocess.
 
 **Check the proxy.** One address may now make 1200 requests to the API in a minute. If
-[`TRUSTED_PROXIES`](/docs/configuration/) is not set behind a proxy, all users share that number.
+[`TRUSTED_PROXIES`](/docs/configuration/) is not set behind a proxy, all users share that number. `API_RATE_LIMIT` changes it.
 
-**If people log in through a provider and have no password,** they confirm changes to their logins and the deletion of
-the account by logging in again. If the provider never says when somebody logged in, they cannot; there is a
+**If people log in through a provider and have no password,** they confirm a first password, changes to their
+logins and the deletion of the account by logging in again. If the provider never says when somebody logged in, they cannot; there is a
 [setting](/docs/oidc/) for such a provider.
 
 **Reprocess what is read better now.** These imports get new events from the ZIP that is already stored:
@@ -64,12 +70,17 @@ the account by logging in again. If the provider never says when somebody logged
 Events of other imports stay as they are. Only what has an extremely long name or id, of more than 512 bytes, can get
 another id and be replaced when it is reprocessed.
 
-The containers are more confined: the server's file system is read-only except for `/data` and `/tmp`. That matters only
-if your `compose.local.yml` makes it write elsewhere.
+**Look at your `compose.local.yml`.** The server's file system is now read-only except for `/data` and `/tmp`, and the
+container has no capabilities. A program of yours in it cannot write elsewhere, and with `user: root` the server may not
+be able to write to `/data`, which belongs to user 10001.
+
+**If a program of yours uses the API:** `POST /api/auth/oidc/{id}/link` now needs a JSON body with the password, and an
+address under `/api/` that does not exist answers 404 instead of the web page. See [the API](/docs/api/).
 
 ## From 0.1.0
 
-Do what is said here first, then what is said [from 0.1.1](#from-011). Go through these points before you start with the steps.
+Do what is said here first, then what is said [from 0.1.1](#from-011). Go through these points
+before you start with the steps.
 
 **Read your `.env`.** The Compose file of 0.1.0 passed five settings to the server and ignored the rest. Now every line
 counts, also one you tried out and forgot. Remove what you do not want. Look for these:

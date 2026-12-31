@@ -24,7 +24,8 @@ Read the [upgrade page](https://archivist.johanneskueber.com/docs/upgrade/#from-
 
 ### Changed
 - `deploy/deploy.sh` verifies the signature of the image when cosign is installed, and starts exactly what it verified
-- The containers of `docker-compose.yml` have no capabilities they do not need, and the server's file system is read-only
+- In `docker-compose.yml` the server runs without capabilities and with a read-only file system, and neither container can gain privileges
+- `POST /api/auth/oidc/{id}/link` needs a JSON body with the password, and unknown addresses under `/api/` answer 404
 - `POSTGRES_PASSWORD` in `.env` sets the password of the database. It was ignored before
 
 ### Fixed

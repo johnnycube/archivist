@@ -21,9 +21,10 @@ $ docker compose exec app env | grep MAX_UPLOAD
 MAX_UPLOAD_MB=20000
 ```
 
-Put values with a space, `$`, `#` or `"` in single quotes, values with a `'` in double quotes, and comments on a line of
+Put values with a space, `<`, `$`, `#` or `"` in single quotes, values with a `'` in double quotes, and comments on a line of
 their own. Compose replaces `$name` in a value without single quotes, which silently changes a password, and
-`deploy/deploy.sh` runs `.env` as a shell script, which fails at a value with spaces.
+`deploy/deploy.sh` and `deploy/backup.sh` run `.env` as a shell script, which fails at a value with spaces. The backup
+is not made then.
 
 Switches take `1` or `true` and `0` or `false`. Durations are written like `90m`, `12h` or `720h`; there is no unit for
 days.

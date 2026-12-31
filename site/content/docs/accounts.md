@@ -61,7 +61,7 @@ With one, users do it themselves. Set these in `.env` and run `docker compose up
 ```ini
 PUBLIC_URL=https://archive.example.org
 SMTP_HOST=mail.example.org
-SMTP_FROM=Archivist <archivist@example.org>
+SMTP_FROM='Archivist <archivist@example.org>'
 SMTP_USERNAME=archivist
 SMTP_PASSWORD=<its password>
 ```
