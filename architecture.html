@@ -109,7 +109,7 @@
     <span class="tag">PostgreSQL 16</span>
     <span class="tag">Hexagonal (ports &amp; adapters)</span>
     <span class="tag">Universal Event model</span>
-    <span class="tag">15 export-bundle providers</span>
+    <span class="tag">16 export-bundle providers</span>
   </div>
 </header>
 
@@ -202,10 +202,10 @@ flowchart TB
         SCHED["Scheduler<br/>periodic API syncs"]:::planned
         CRYPTO["Secrets service<br/>(envelope enc.)"]:::planned
     end
-    subgraph providers["providers/* (15 bundle providers, emit only)"]
+    subgraph providers["providers/* (16 bundle providers, emit only)"]
         P1["reddit, chatgpt,<br/>claude, twitter"]
         P2["instagram, facebook<br/>(shared meta code)"]
-        P3["google, whatsapp, tiktok,<br/>telegram, snapchat, spotify,<br/>linkedin, discord, mastodon"]
+        P3["google, whatsapp, tiktok,<br/>telegram, snapchat, spotify,<br/>linkedin, discord, mastodon,<br/>bluesky"]
     end
     subgraph data["Storage"]
         PG[("PostgreSQL<br/>users, accounts, events,<br/>event_targets, media,<br/>import_jobs, sessions")]

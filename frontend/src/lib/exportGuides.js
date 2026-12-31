@@ -622,6 +622,35 @@ export const EXPORT_GUIDES = [
       'The server e-mails you when the archive is ready and lists it on the same page, usually within minutes to hours.',
     upload: ['Source: Mastodon (`mastodon`). Upload the ZIP unchanged.'],
     events: ['post', 'reply', 'direct', 'boost', 'like', 'bookmark', 'profile']
+  },
+  {
+    id: 'bluesky',
+    name: 'Bluesky',
+    requestUrl: 'https://bsky.app/settings/account',
+    helpUrl: 'https://bsky.network/blog/repo-export/',
+    where: 'Settings → Account → Export my data',
+    format: 'one `.car` file (no choice)',
+    wait: 'at once',
+    hint: 'Settings → Account → "Export my data" → "Download profile data". Pack the file into a ZIP.',
+    steps: [
+      {
+        items: [
+          'Log in to Bluesky in a browser or open the app.',
+          'Open Settings → "Account" → "Export my data".',
+          'Under "Export my profile data" click "Download profile data". You get a file called `repo.car`.',
+          'Pack it into a ZIP: right-click it and choose "Compress" (macOS), "Send to → Compressed folder" (Windows) or the like.'
+        ]
+      }
+    ],
+    choose: [
+      'No options to pick. The file holds the public records of your account: posts, replies, reposts, likes, follows, blocks, lists and your profile.',
+      'Pictures and videos are not in it, only their descriptions. Nor are bookmarks, mutes and followers.',
+      'The same dialog offers your chat data (`chat.jsonl`, only the messages you sent). Archivist does not read it yet.',
+      'Accounts are named by their permanent id (`did:plc:…`), as the file does not know their handles.'
+    ],
+    delivery: 'The download starts at once.',
+    upload: ['Source: Bluesky (`bluesky`). Upload the ZIP with the `.car` file in it.'],
+    events: ['post', 'reply', 'repost', 'like', 'follow', 'block', 'list', 'profile']
   }
 ];
 

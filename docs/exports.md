@@ -36,6 +36,7 @@ from the import form).
 | [LinkedIn](#linkedin) | Settings & Privacy → Data privacy → Get a copy of your data | "Download larger data archive" (ZIP of CSV) | 10 minutes (first part) · 24 hours (complete) |
 | [Discord](#discord) | User Settings → Data & Privacy → Request all of my data | data package ZIP; keep "Messages" ticked | up to 30 days (often a few days) |
 | [Mastodon](#mastodon) | Preferences → Import and export → Data export → Request your archive | ZIP (no choice) | minutes to hours |
+| [Bluesky](#bluesky) | Settings → Account → Export my data | one `.car` file (no choice) | at once |
 
 ## Uploading to Archivist (all services)
 
@@ -500,6 +501,36 @@ The server e-mails you when the archive is ready and lists it on the same page, 
 - Source: Mastodon (`mastodon`). Upload the ZIP unchanged.
 
 **What you get:** `mastodon.post`, `mastodon.reply`, `mastodon.direct`, `mastodon.boost`, `mastodon.like`, `mastodon.bookmark`, `mastodon.profile` — everything else as `mastodon.unknown`.
+
+<a id="bluesky"></a>
+
+## Bluesky
+
+Source id: `bluesky` · Request page: <https://bsky.app/settings/account> · [Official help article](https://bsky.network/blog/repo-export/)
+
+### Where to request it
+
+1. Log in to Bluesky in a browser or open the app.
+2. Open Settings → "Account" → "Export my data".
+3. Under "Export my profile data" click "Download profile data". You get a file called `repo.car`.
+4. Pack it into a ZIP: right-click it and choose "Compress" (macOS), "Send to → Compressed folder" (Windows) or the like.
+
+### Choose these options
+
+- No options to pick. The file holds the public records of your account: posts, replies, reposts, likes, follows, blocks, lists and your profile.
+- Pictures and videos are not in it, only their descriptions. Nor are bookmarks, mutes and followers.
+- The same dialog offers your chat data (`chat.jsonl`, only the messages you sent). Archivist does not read it yet.
+- Accounts are named by their permanent id (`did:plc:…`), as the file does not know their handles.
+
+### How long it takes, how it arrives
+
+The download starts at once.
+
+### Upload to Archivist
+
+- Source: Bluesky (`bluesky`). Upload the ZIP with the `.car` file in it.
+
+**What you get:** `bluesky.post`, `bluesky.reply`, `bluesky.repost`, `bluesky.like`, `bluesky.follow`, `bluesky.block`, `bluesky.list`, `bluesky.profile` — everything else as `bluesky.unknown`.
 
 ## See also
 

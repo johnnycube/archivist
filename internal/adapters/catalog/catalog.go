@@ -8,6 +8,7 @@ import (
 	"github.com/johnnycube/archivist/internal/app"
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
+	"github.com/johnnycube/archivist/providers/bluesky"
 	"github.com/johnnycube/archivist/providers/chatgpt"
 	"github.com/johnnycube/archivist/providers/claude"
 	"github.com/johnnycube/archivist/providers/discord"
@@ -48,6 +49,7 @@ func New() *Catalog {
 		"linkedin":  linkedin.New(),
 		"discord":   discord.New(),
 		"mastodon":  mastodon.New(),
+		"bluesky":   bluesky.New(),
 	}}
 }
 

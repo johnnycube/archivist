@@ -249,7 +249,7 @@ and [Run it behind a reverse proxy](/docs/production/) to a server that other pe
 [Facebook](/docs/sources/facebook/), [Google Takeout](/docs/sources/google/) with YouTube, Search, Maps, Chrome, Keep,
 Chat, Photos, Calendar and Contacts, [WhatsApp](/docs/sources/whatsapp/), [Telegram](/docs/sources/telegram/),
 [Snapchat](/docs/sources/snapchat/), [Discord](/docs/sources/discord/), [TikTok](/docs/sources/tiktok/),
-[Spotify](/docs/sources/spotify/), [LinkedIn](/docs/sources/linkedin/), [Mastodon](/docs/sources/mastodon/),
+[Spotify](/docs/sources/spotify/), [LinkedIn](/docs/sources/linkedin/), [Mastodon](/docs/sources/mastodon/), [Bluesky](/docs/sources/bluesky/),
 [ChatGPT](/docs/sources/chatgpt/) and
 [Claude](/docs/sources/claude/).
 

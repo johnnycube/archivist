@@ -69,7 +69,7 @@ not know, is on [Import a data export](/docs/import/).
 
 ## Look around without an export
 
-The image can fill itself with an invented archive of all 15 sources, kept in memory:
+The image can fill itself with an invented archive of all 16 sources, kept in memory:
 
 ```sh
 docker run --rm -p 127.0.0.1:8081:8080 -e DATABASE_URL=memory -e SEED_DEMO=1 -e COOKIE_SECURE=0 \

@@ -59,6 +59,8 @@
   /* A label longer than the viewport (Google Takeout lists its services) may
      wrap inside itself; shorter ones stay on one line. */
   nav a {
+    padding: 4px 0; /* with the line, the 24 px a finger needs */
+    line-height: 16px;
     color: var(--muted);
     text-decoration: none;
     white-space: nowrap;
