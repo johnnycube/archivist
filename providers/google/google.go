@@ -511,6 +511,10 @@ func normalizeYouTubeActivity(base domain.Event, raw provider.RawRecord, a activ
 		meta(ev, "time", a.Time)
 	}
 
+	if a.Page && kind != "" { // what the JSON of YouTube does not have
+		meta(ev, "description", a.Description)
+		a.locations(ev)
+	}
 	switch kind {
 	case "watch":
 		ev.Type, ev.Category = "google.youtube.watch", domain.CategoryConsumption

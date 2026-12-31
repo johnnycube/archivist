@@ -429,15 +429,15 @@ func timeLine(lines []cellLine, answers bool) int {
 			at, best = first+i, rank
 		}
 	}
-	if at < len(lines) || len(lines) < 2 {
+	if len(lines) < 2 || at < len(lines) && (best > 1 || !answers) {
 		return at
 	}
-	// In a form that is not known.
+	// In a form that is not known. A time without a zone may be one of the answer.
 	if last := len(lines) - 1; !answers && lines[last].link == "" && looksLikeTime(lines[last].String()) {
 		return last
 	}
 	if i := slices.IndexFunc(lines[1:], func(l cellLine) bool { return looksLikeTime(l.String()) }); answers && i >= 0 {
-		return i + 1
+		return min(at, i+1)
 	}
 	return at
 }
@@ -505,6 +505,7 @@ func (a *activity) section(kind string, lines []cellLine) {
 var (
 	zoneRe       = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+−-]\d[\d:]*)$`)
 	unreadTimeRe = regexp.MustCompile(`^(.{0,60}?)\d{1,2}[:.]\d{2}[:.]\d{2}(?: ?[AaPp]\.? ?[Mm]\.?)?(?: (\S{1,12}))?$`)
+	utcOffsetRe  = regexp.MustCompile(`(?:^|[ (])(?:GMT|UTC) ?[+−-]\p{Nd}`)
 	yearRe       = regexp.MustCompile(`\d{4}`)
 	hoursRe      = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
@@ -532,14 +533,16 @@ var zoneOffsets = map[string]int{
 	"JST": 540, "KST": 540, "ACST": 570, "AEST": 600, "ACDT": 630, "AEDT": 660, "NZST": 720, "NZDT": 780,
 	"NST": -210, "NDT": -150, "AST": -240, "ADT": -180, "EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360,
 	"PST": -480, "PDT": -420, "AKST": -540, "AKDT": -480, "HST": -600, "BRT": -180, "ART": -180,
+	"TRT": 180, "WAT": 60, "CAT": 120, "EAT": 180, "PKT": 300, "NPT": 345, "ICT": 420, "WIB": 420, "WITA": 480, "WIT": 540, "MYT": 480, "PHT": 480,
+	"COT": -300, "PET": -300, "VET": -240, "CLT": -240, "CLST": -180, "UYT": -180,
 	// In Canadian French.
 	"HNT": -210, "HAT": -150, "HNA": -240, "HAA": -180, "HNE": -300, "HAE": -240, "HNC": -360, "HAC": -300, "HNR": -420, "HAR": -360,
 	"HNP": -480, "HAP": -420,
 }
 
 // ambiguousZones are India, Ireland and Israel; America and China or Cuba;
-// America and Arabia; Britain and Bangladesh.
-var ambiguousZones = map[string]bool{"IST": true, "CST": true, "AST": true, "BST": true}
+// America and Arabia; Britain and Bangladesh; America and the Philippines.
+var ambiguousZones = map[string]bool{"IST": true, "CST": true, "CDT": true, "AST": true, "BST": true, "PST": true}
 
 // timeRank is 0 if s is no time, 1 if it is one, and 2 if it ends in a zone as
 // Google's do, whether or not the rest can be read.
@@ -554,6 +557,9 @@ func timeRank(s string) int {
 		return 2
 	case ok:
 		return 1
+	}
+	if utcOffsetRe.MatchString(s) && looksLikeTime(s) {
+		return 2
 	}
 	if zone, isTime := unreadTime(s); isTime {
 		if _, known := zoneOffset(zone); known && zone != "" {

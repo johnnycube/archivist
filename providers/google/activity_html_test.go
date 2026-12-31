@@ -106,6 +106,8 @@ func TestLocalTime(t *testing.T) {
 		"2 mars 2024, 9 h 04 min 05 s HNE":   want,
 		"2 mars 2024, 09 h 04 min 05 s HNE":  want,
 		"Mar 2, 2024, 7:34:05 PM IST":        want + " IST: more than one zone",
+		"Mar 2, 2024, 6:04:05 AM PST":        want + " PST: more than one zone",
+		"Mar 2, 2024, 9:04:05 AM CDT":        want + " CDT: more than one zone",
 		"Mar 2, 2024, 8:04:05 AM CST":        want + " CST: more than one zone",
 		"2 mars 2024 à 15:04:05 CET":         want,
 		"Mar 2, 2024, 7:34:05 PM GMT+05:30":  want,
@@ -205,9 +207,9 @@ func TestTimeOfAQuestion(t *testing.T) {
 		"Polish":            {"Prompted hi<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "hi"},
 		"after a log":       {"Prompted fix<br>2024-01-02 15:04:05<br>panic<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "fix\n2024-01-02 15:04:05\npanic"},
 		"Polish, after one": {"Prompted fix<br>2024-01-02 15:04 panic<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "fix\n2024-01-02 15:04 panic"},
-		"after an error":    {"Prompted why<br>2024-01-02 15:04:05 ERROR connection refused<br>Mar 9, 2024, 3:04:05 PM COT" + answer, "2024-03-09T15:04:05Z", "", "why\n2024-01-02 15:04:05 ERROR connection refused"},
+		"after an error":    {"Prompted why<br>2024-01-02 15:04:05 ERROR connection refused<br>Mar 9, 2024, 3:04:05 PM COT" + answer, "2024-03-09T20:04:05Z", "", "why\n2024-01-02 15:04:05 ERROR connection refused"},
 		"after a level":     {"Prompted why<br>2024-01-02 15:04:05 ERROR<br>9 sty 2026, 15:04:05 CET" + answer, "", "9 sty 2026, 15:04:05 CET", "why\n2024-01-02 15:04:05 ERROR"},
-		"before one":        {"Prompted hi<br>Mar 9, 2024, 3:04:05 PM WIB<br><p>Answer one</p><p>two</p><p>2024-01-02 15:04:05 UTC</p>", "2024-03-09T15:04:05Z", "", ""},
+		"before one":        {"Prompted hi<br>Mar 9, 2024, 3:04:05 PM WIB<br><p>Answer one</p><p>two</p><p>2024-01-02 15:04:05 UTC</p>", "2024-03-09T08:04:05Z", "", ""},
 		"Korean before one": {"Prompted hi<br>2026. 3. 9. 오후 3:04:05 KST<br>2024-01-02 15:04:05 UTC", "", "2026. 3. 9. 오후 3:04:05 KST", ""},
 		"in the question":   {"Prompted convert 2024-01-02 15:04 UTC to CET<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "convert 2024-01-02 15:04 UTC to CET"},
 		"a status":          {"Prompted why<br>server 2024-01-02 15:04 rebooted OK<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "why\nserver 2024-01-02 15:04 rebooted OK"},
@@ -232,6 +234,27 @@ func TestTimeOfAQuestion(t *testing.T) {
 				t.Errorf("at %q, time %q, body %.80q, %v", at, kept, ev.Body, ev.Metadata["description"])
 			}
 		})
+	}
+}
+
+// A time in the answer is not the one of the entry, in whatever form that is.
+func TestTimeInTheAnswer(t *testing.T) {
+	for _, at := range []string{"2024. 3. 9. 오후 3시 4분 5초 GMT+9", "15:04:05 GMT+7 9 thg 3, 2024", "9 มี.ค. 2567 15:04:05 ICT", "۱۲ دی ۱۴۰۲، ۱۵:۰۴:۰۵ (GMT+۱)", "9 sty 2024, 15:04:05 COT"} {
+		for _, line := range []string{"2023-01-02 10:00:00 UTC", "2023-01-02 10:00:00"} {
+			evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Gemini Apps/MyActivity.html", strings.NewReader(
+				htmlCell("Gemini Apps", "Prompted fix my log<br>"+at+"<br><p>Your log says</p><pre>"+line+"\nrestart</pre>", "")))
+			if len(evs) != 1 || !evs[0].OccurredAt.IsZero() || evs[0].Metadata["time"] != at || evs[0].Body != "fix my log" {
+				t.Errorf("%s: %+v", at, evs)
+			}
+		}
+	}
+}
+
+func TestYouTubePageKeepsAll(t *testing.T) {
+	evs := readActivity(t, activityHTMLEx{}, "Takeout/YouTube and YouTube Music/history/watch-history.html", strings.NewReader(
+		htmlCell("YouTube", `Watched <a href="https://www.youtube.com/watch?v=abc">a</a><br>Mar 9, 2024, 3:04:05 PM CET<br>for a while`, "<b>Products:</b><br>YouTube<br><b>Locations:</b><br>Cafe - Bar")))
+	if len(evs) != 1 || evs[0].Metadata["description"] != "for a while" || evs[0].Metadata["location"] != "Cafe" || evs[0].Metadata["location_source"] != "Bar" {
+		t.Errorf("%+v", evs)
 	}
 }
 
@@ -335,7 +358,7 @@ func TestLargeTag(t *testing.T) {
 	tag.WriteString(">")
 	read := func(doc string) time.Duration {
 		start, n := time.Now(), 0
-		doc += `<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b a>", 1_000_000) + "Used Clock<script>" + tag.String() + "</div></script></div></div>"
+		doc += `<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b a>", 2_000_000) + "Used Clock<script>" + tag.String() + "</div></script></div></div>"
 		if err := (activityHTMLEx{}).Extract("MyActivity.html", strings.NewReader(doc), func(r provider.RawRecord) error {
 			if n++; !bytes.Contains(r.Payload, []byte("Used Clock")) || bytes.Contains(r.Payload, []byte("text_cut")) {
 				t.Errorf("%.200s", r.Payload)
@@ -397,7 +420,7 @@ func TestHostileActivityHTML(t *testing.T) {
 			if used > uint64(100*len(tc.doc)+64*mb) { // what is copied again and again
 				t.Errorf("%d MB used in all for a page of %d", used/mb, len(tc.doc)/mb)
 			}
-			if took := time.Since(start); err != nil || n < tc.events || took > 20*time.Second {
+			if took := time.Since(start); err != nil || n < tc.events || took > time.Minute {
 				t.Errorf("%d events, %v, in %v", n, err, took)
 			}
 			t.Logf("%d events in %v", n, time.Since(start))

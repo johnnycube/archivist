@@ -355,15 +355,23 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 		}
 	}
 	meta(ev, "subtitles", strings.Join(subs, ", "))
-	var locs []string
+	a.locations(ev)
+	return ev
+}
+
+func (a activity) locations(ev domain.Event) {
+	var locs, sources []string
 	for _, l := range a.LocationInfos {
 		if l.Name != "" {
 			locs = append(locs, l.Name)
+		}
+		if l.Source != "" {
+			sources = append(sources, l.Source)
 		}
 		if l.URL != "" {
 			meta(ev, "location_url", l.URL)
 		}
 	}
 	meta(ev, "location", strings.Join(locs, "; "))
-	return ev
+	meta(ev, "location_source", strings.Join(sources, "; "))
 }

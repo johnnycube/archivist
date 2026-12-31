@@ -72,7 +72,8 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning), and
   its ids are not those of the JSON flavour. Blank lines and indentation of a
   question to Gemini and its answer are lost, and a question with a line that is a whole time
-  with a zone gets that one. Google Chat's `created_date` and the
+  with a zone gets that one. So does a line of the answer when Google writes its own time in a
+  form that is not taken for one. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
