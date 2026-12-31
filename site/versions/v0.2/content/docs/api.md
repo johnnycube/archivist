@@ -147,6 +147,12 @@ The first two take the same filters:
 `facets` and `total` describe the whole result and are filled on the first page only. Times in answers are UTC.
 `occurred_at` is `0001-01-01T00:00:00Z` for an event without a date.
 
+## The server
+
+| Request | Answer |
+|---|---|
+| `GET /api/about` | which build runs: `version`, `commit`, `commit_date`, `modified` (built with uncommitted changes), `go_version`, `platform`. What the build does not know is left out |
+
 ## Without login
 
 | Request | Answer |

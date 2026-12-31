@@ -21,7 +21,8 @@ steps below is on this page: for the way [from 0.1.1](#from-011), and before tha
 4. Set the image in `.env`: `ARCHIVIST_IMAGE=ghcr.io/johnnycube/archivist:{{< version >}}`.
 5. Run `docker compose up -d` and check `curl http://localhost:8080/readyz`.
 
-`docker compose exec app /app/archivist -version` prints the version that runs.
+The footer shows the version that runs when you are logged in, and **About** next to it shows the build. On the server,
+`docker compose exec app /app/archivist -version` prints the version too.
 
 If the release improved an importer, open **Import** and press **Reprocess** on the imports it concerns. The stored ZIPs
 are read again; you need no new export.
@@ -31,6 +32,10 @@ second for a timeline index and 1.5 seconds for the search index; long texts tak
 
 PostgreSQL has its own versions. This release uses PostgreSQL 16, and a database of one major version cannot be opened
 by the next one: if a release changes it, dump the database before and restore it after, as for a backup.
+
+## From 0.2.0
+
+Nothing beyond the steps above. 0.2.1 changes neither the database nor the settings.
 
 ## From 0.1.1
 

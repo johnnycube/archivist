@@ -33,6 +33,10 @@ second for a timeline index and 1.5 seconds for the search index; long texts tak
 PostgreSQL has its own versions. This release uses PostgreSQL 16, and a database of one major version cannot be opened
 by the next one: if a release changes it, dump the database before and restore it after, as for a backup.
 
+## From 0.2.0
+
+Nothing beyond the steps above. 0.2.1 changes neither the database nor the settings.
+
 ## From 0.1.1
 
 Version 0.2.0 changes the database schema. Once its server has started, the way back is the [backup](/docs/backup/).
