@@ -114,13 +114,13 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 		"reactions to a message": {source: "instagram", member: "your_instagram_activity/messages/inbox/a_1/message_1.json", doc: repeated{
 			`{"participants":[],"messages":[{"sender_name":"a","timestamp_ms":1,"content":"x","reactions":[{}`, `]}]}`, 985_000, same(",{}"),
 		}, maxMB: 300},
-		"fields of a collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
-			`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}`, `}}]`, 45, func(i int) string {
+		"fields of a post in a collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{"string_map_data":{"A":{"value":"a","href":"h"}`, `}}]`, 45, func(i int) string {
 				switch i % 15 {
 				case 0:
-					return fmt.Sprintf(`,"%d`, i) + long
+					return fmt.Sprintf(`,"z%d`, i) + long
 				case 14:
-					return long + `":{"value":"v","href":"w","timestamp":7}`
+					return long + fmt.Sprintf(`":{"value":"v%d","href":"w%d","timestamp":%d}`, i, i, i)
 				}
 				return long
 			},
