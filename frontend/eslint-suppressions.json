@@ -33,19 +33,9 @@
       "count": 1
     }
   },
-  "src/lib/components/Login.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 24
-    }
-  },
   "src/lib/components/Overview.svelte": {
     "archivist/no-hardcoded-text": {
       "count": 8
-    }
-  },
-  "src/lib/components/Passkeys.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 10
     }
   },
   "src/lib/components/RangeBar.svelte": {
@@ -83,11 +73,6 @@
       "count": 2
     }
   },
-  "src/lib/components/TwoFactor.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 19
-    }
-  },
   "src/routes/+layout.svelte": {
     "svelte/require-each-key": {
       "count": 1
@@ -96,11 +81,6 @@
   "src/routes/+page.svelte": {
     "archivist/no-hardcoded-text": {
       "count": 12
-    }
-  },
-  "src/routes/account/+page.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 32
     }
   },
   "src/routes/help/exports/+page.svelte": {

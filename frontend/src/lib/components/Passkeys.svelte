@@ -1,4 +1,5 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatDate } from '#lib/i18n.js';
   // The passkeys card of the account page: the list, adding one (confirmed
   // with the password, or a recent login for an account without one) and
@@ -60,31 +61,28 @@
       // Before the device makes anything: a passkey the server then refuses
       // for its name would stay on the device, known nowhere.
       const label = name.trim() || describeClient(navigator.userAgent);
-      if (new TextEncoder().encode(label).length > 100)
-        throw new Error('That name is too long; use a shorter one.');
+      if (new TextEncoder().encode(label).length > 100) throw new Error(m.passkey_name_too_long());
       const start = await api.passkeyRegisterOptions(password);
       const response = await createPasskey(start.options);
       await api.passkeyRegister(start.ceremony, label, response);
       password = '';
       name = '';
-      msg = 'Passkey added. You can log in with it from the login page.';
+      msg = m.passkey_added();
     });
 
   const remove = (p) =>
     run(async () => {
       await api.passkeyRemove(p.id, password);
       password = '';
-      msg = 'Passkey removed.';
+      msg = m.passkey_removed();
     });
 </script>
 
 {#if status && status.available}
   <div class="card">
-    <h2>Passkeys</h2>
+    <h2>{m.passkey_title()}</h2>
     <p class="muted note">
-      A passkey logs you in with your fingerprint, face or device PIN instead of the password. It
-      lives on your device or in your password manager, and works only at this server's address.
-      Your password{user.has_password ? '' : ' or provider login'} stays as another way in.
+      {user.has_password ? m.passkey_intro() : m.passkey_intro_provider()}
     </p>
     {#if status.passkeys.length}
       <ul class="keys">
@@ -92,35 +90,35 @@
           <li>
             <span class="name">{p.name}</span>
             <span class="muted when">
-              added {day(p.created_at)}{p.last_used_at
-                ? ', last used ' + day(p.last_used_at)
-                : ', not used yet'}
+              {p.last_used_at
+                ? m.passkey_used({ added: day(p.created_at), used: day(p.last_used_at) })
+                : m.passkey_unused({ added: day(p.created_at) })}
             </span>
             <button
               disabled={busy || (user.has_password && !password)}
               on:click={() => remove(p)}
-              title={user.has_password && !password ? 'Enter your password below first' : ''}
+              title={user.has_password && !password ? m.password_first() : ''}
             >
-              Remove
+              {m.action_remove()}
             </button>
           </li>
         {/each}
       </ul>
     {/if}
     {#if user.has_password}
-      <label for="pk-pw">Password (confirms adding or removing)</label>
+      <label for="pk-pw">{m.passkey_password()}</label>
       <input id="pk-pw" type="password" bind:value={password} autocomplete="current-password" />
     {/if}
     {#if supported}
-      <label for="pk-name">Name for a new passkey (optional)</label>
-      <input id="pk-name" bind:value={name} maxlength="60" placeholder="e.g. Laptop" />
+      <label for="pk-name">{m.passkey_name()}</label>
+      <input id="pk-name" bind:value={name} maxlength="60" placeholder={m.passkey_name_example()} />
       <div class="row">
         <button class="primary" disabled={busy || (user.has_password && !password)} on:click={add}>
-          Add a passkey
+          {m.passkey_add()}
         </button>
       </div>
     {:else}
-      <p class="muted note">This browser cannot create passkeys.</p>
+      <p class="muted note">{m.passkey_unsupported()}</p>
     {/if}
     {#if msg}<div class="ok">{msg}</div>{/if}
     {#if err}<div class="err">{err}</div>{/if}

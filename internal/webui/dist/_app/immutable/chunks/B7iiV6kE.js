@@ -1,0 +1,1 @@
+import{i as e,l as t,u as n}from"./DiS2t9U3.js";function r(e){let t=/^#token=([A-Z2-7]{16,64})$/.exec(String(e||``));return t?t[1]:``}function i(r,i){return r?r.length<8?e({min:8}):r===i?``:n():t()}export{r as n,i as t};

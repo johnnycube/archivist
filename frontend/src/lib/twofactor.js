@@ -1,6 +1,7 @@
 // Helpers of the two-factor card on the account page: the QR code an
 // authenticator app scans, and the forms a secret and the recovery codes are
 // shown and saved in.
+import { m } from '#lib/paraglide/messages.js';
 import { encode } from 'uqr';
 
 // qrPath(text) is the QR code of text as one SVG path: {size, d}, for a
@@ -37,11 +38,11 @@ export function groupSecret(secret) {
 // download: what the codes are for, then one per line.
 export function recoveryFile(codes, email, at = new Date()) {
   return [
-    'Archivist recovery codes' + (email ? ' for ' + email : ''),
-    'Created ' + at.toISOString().slice(0, 10),
+    email ? m.recovery_file_title_for({ email }) : m.recovery_file_title(),
+    m.recovery_file_created({ date: at.toISOString().slice(0, 10) }),
     '',
-    'Each code logs you in once, in place of the code from your authenticator app.',
-    'Keep them where your password is not.',
+    m.recovery_file_use(),
+    m.recovery_file_keep(),
     '',
     ...(codes || []),
     ''

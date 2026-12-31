@@ -1,5 +1,6 @@
 <script>
-  import { formatDate } from '#lib/i18n.js';
+  import { m } from '#lib/paraglide/messages.js';
+  import { formatDate, formatNumber } from '#lib/i18n.js';
   // The two-factor card of the account page: switch the second factor of the
   // password login on (password → scan → first code → recovery codes), off,
   // or get new recovery codes.
@@ -35,9 +36,9 @@
     ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(recoveryFile(codes, user.email))
     : '';
 
-  const since = (iso) => {
+  const day = (iso) => {
     const d = new Date(iso);
-    return isNaN(d) ? '' : ' since ' + formatDate(d);
+    return isNaN(d) ? '' : formatDate(d);
   };
 
   // run(fn) is one request of the card: busy flag, messages, and afterwards
@@ -73,7 +74,7 @@
       codes = (await api.twoFactorEnable(cleanCode(code))).recovery_codes || [];
       setup = null;
       code = '';
-      msg = 'Two-factor login is on.';
+      msg = m.twofactor_switched_on();
     });
 
   const disable = () =>
@@ -81,14 +82,14 @@
       await api.twoFactorDisable(password);
       password = '';
       codes = null;
-      msg = 'Two-factor login is off. Your password logs in alone again.';
+      msg = m.twofactor_switched_off();
     });
 
   const newCodes = () =>
     run(async () => {
       codes = (await api.twoFactorRecoveryCodes(password)).recovery_codes || [];
       password = '';
-      msg = 'New recovery codes created. The old ones no longer work.';
+      msg = m.twofactor_codes_replaced();
     });
 
   // The pending secret goes on the server too; if that fails it expires there.
@@ -109,23 +110,24 @@
 
 {#if status && status.available && user.has_password}
   <div class="card">
-    <h2>Two-factor login</h2>
+    <h2>{m.twofactor_title()}</h2>
     {#if setup}
       <p class="muted note">
-        Scan this with an authenticator app (or type the key into it), then enter the six-digit code
-        the app shows, within 15 minutes. Nothing changes until you do.
+        {m.twofactor_scan()}
       </p>
       <svg
         class="qr"
         viewBox={'0 0 ' + qr.size + ' ' + qr.size}
         role="img"
-        aria-label="QR code for the authenticator app"
+        aria-label={m.twofactor_qr()}
       >
         <rect width={qr.size} height={qr.size} fill="#fff" />
         <path d={qr.d} fill="#000" />
       </svg>
-      <div class="key"><span class="muted">Key</span> <code>{groupSecret(setup.secret)}</code></div>
-      <label for="tf-code">Code from the app</label>
+      <div class="key">
+        <span class="muted">{m.twofactor_key()}</span> <code>{groupSecret(setup.secret)}</code>
+      </div>
+      <label for="tf-code">{m.twofactor_code()}</label>
       <input
         id="tf-code"
         inputmode="numeric"
@@ -135,41 +137,49 @@
         on:keydown={(e) => e.key === 'Enter' && code && !busy && enable()}
       />
       <div class="row">
-        <button class="primary" disabled={busy || !code} on:click={enable}>Switch on</button>
-        <button disabled={busy} on:click={cancel}>Cancel</button>
+        <button class="primary" disabled={busy || !code} on:click={enable}>
+          {m.action_switch_on()}
+        </button>
+        <button disabled={busy} on:click={cancel}>{m.action_cancel()}</button>
       </div>
     {:else}
       <p class="muted note">
         {#if status.enabled}
-          On{since(status.enabled_at)}: logging in with your password also asks for a code from your
-          authenticator app. {status.recovery_codes} recovery
-          {status.recovery_codes === 1 ? 'code is' : 'codes are'} left.
+          {day(status.enabled_at)
+            ? m.twofactor_on_since({ date: day(status.enabled_at) })
+            : m.twofactor_on()}
+          {m.twofactor_codes_left({
+            count: status.recovery_codes,
+            shown: formatNumber(status.recovery_codes)
+          })}
         {:else}
-          Off. With it on, logging in with your password also asks for a six-digit code from an
-          authenticator app on your phone, so a stolen password alone does not open your archive.
-          Logins through an identity provider are not asked for the code.
+          {m.twofactor_off()}
         {/if}
       </p>
       {#if codes}
         <p class="note">
-          <strong>Save these recovery codes now.</strong> Each one logs you in once if you lose your phone;
-          they are not shown again.
+          <strong>{m.twofactor_save_codes()}</strong>
+          {m.twofactor_save_codes_why()}
         </p>
         <ul class="codes">
           {#each codes as c (c)}<li><code>{c}</code></li>{/each}
         </ul>
         <a class="save" href={codesHref} download="archivist-recovery-codes.txt">
-          Download as a file
+          {m.action_download_file()}
         </a>
       {/if}
-      <label for="tf-pw">Password (confirms the change)</label>
+      <label for="tf-pw">{m.password_confirms_change()}</label>
       <input id="tf-pw" type="password" bind:value={password} autocomplete="current-password" />
       <div class="row">
         {#if status.enabled}
-          <button disabled={busy || !password} on:click={newCodes}>New recovery codes</button>
-          <button disabled={busy || !password} on:click={disable}>Switch off</button>
+          <button disabled={busy || !password} on:click={newCodes}>
+            {m.twofactor_new_codes()}
+          </button>
+          <button disabled={busy || !password} on:click={disable}>{m.action_switch_off()}</button>
         {:else}
-          <button class="primary" disabled={busy || !password} on:click={start}>Set up</button>
+          <button class="primary" disabled={busy || !password} on:click={start}>
+            {m.action_set_up()}
+          </button>
         {/if}
       </div>
     {/if}
