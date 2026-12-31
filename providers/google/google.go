@@ -456,8 +456,7 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 	case "chat_message":
 		return normalizeChatMessage(base, raw)
 	case "hangouts_conversation": // without events, or not readable
-		var c hangoutsConversation
-		if err := json.Unmarshal(raw.Payload, &c); err != nil {
+		if _, err := openHangouts(raw.Payload); err != nil {
 			return nil, err
 		}
 	case "hangouts_event":

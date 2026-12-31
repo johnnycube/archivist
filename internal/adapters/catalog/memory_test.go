@@ -1,3 +1,8 @@
+//go:build !race
+
+// The race detector makes these twenty times slower, minutes in all, and has
+// nothing to find in them; "make cover" runs them.
+
 package catalog
 
 import (
@@ -7,8 +12,11 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -38,36 +46,55 @@ func (r repeated) writeTo(w io.Writer) error {
 // neither with what each of many events, or files of an event, repeats nor with
 // a list that goes on for the whole file.
 func TestSmallArchivesTakeLittleMemory(t *testing.T) {
-	const maxHeap = 30 << 20
+	const maxHeap = 64 << 20
 	long := strings.Repeat("x", 1<<20)
 	same := func(s string) func(int) string { return func(int) string { return s } }
 	for name, tc := range map[string]struct {
 		source, member string
 		doc            repeated
+		refused        bool
+		maxMB          uint64 // if not maxHeap
 	}{
-		"participants": {"facebook", "messages/inbox/a_1/message_1.json", repeated{`{"participants":[{}`, `],"messages":[{}]}`, 2_500_000, same(",{}")}},
-		"events of a Hangouts conversation": {"google", "Takeout/Hangouts/Hangouts.json", repeated{
+		"participants": {source: "facebook", member: "messages/inbox/a_1/message_1.json", doc: repeated{`{"participants":[{}`, `],"messages":[{}]}`, 2_500_000, same(",{}")}},
+		"events of a Hangouts conversation": {source: "google", member: "Takeout/Hangouts/Hangouts.json", doc: repeated{
 			`{"conversations":[{"conversation":{"conversation":{"id":{"id":"` + long + `"},"name":"` + long + `"}},"events":[{}`, `]}]}`, 400, same(",{}"),
 		}},
-		"nodes of a ChatGPT conversation": {"chatgpt", "conversations.json", repeated{
+		"nodes of a ChatGPT conversation": {source: "chatgpt", member: "conversations.json", doc: repeated{
 			`[{"title":"` + long + `","conversation_id":"` + long + `","mapping":{"a":{}`, `}}]`, 400, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
 		}},
-		"fields of a Discord account": {"discord", "account/user.json", repeated{`{"a":1`, `}`, 500_000, func(i int) string { return fmt.Sprintf(`,"%d":1`, i) }}},
-		"points of a path": {"google", "Takeout/Location History/Timeline.json", repeated{
+		"fields of a Discord account": {source: "discord", member: "account/user.json", doc: repeated{`{"a":1`, `}`, 500_000, func(i int) string { return fmt.Sprintf(`,"%d":1`, i) }}},
+		"points of a path": {source: "google", member: "Takeout/Location History/Timeline.json", doc: repeated{
 			`{"semanticSegments":[{"startTime":"` + long + `","timelinePath":[{}`, `]}]}`, 400, same(`,{"point":"1,1"}`),
 		}},
-		"files of a tweet": {"twitter", "data/tweets.js", repeated{
+		"files of a tweet": {source: "twitter", member: "data/tweets.js", doc: repeated{
 			`window.YTD.tweets.part0 = [{"tweet":{"id_str":"` + long + `","full_text":"x","entities":{"media":[{}`, `]}}}]`, 400, same(`,{"media_url":"https://a.example/b.jpg"}`),
 		}},
-		"files of a direct message": {"twitter", "data/direct-messages.js", repeated{
+		"files of a direct message": {source: "twitter", member: "data/direct-messages.js", doc: repeated{
 			`window.YTD.direct_messages.part0 = [{"dmConversation":{"conversationId":"1","messages":[{"messageCreate":{"id":"` + long + `","text":"x","mediaUrls":[""`, `]}}]}}]`, 400, same(`,"https://a.example/b.jpg"`),
 		}},
-		"attachments of a note": {"google", "Takeout/Keep" + strings.Repeat("d", 1000) + "/a.json", repeated{
+		"attachments of a note": {source: "google", member: "Takeout/Keep" + strings.Repeat("d", 1000) + "/a.json", doc: repeated{
 			`{"title":"x","createdTimestampUsec":1,"attachments":[{}`, `]}`, 100_000, same(`,{"filePath":"a"}`),
 		}},
-		"folders of bookmarks": {"google", "Takeout/Chrome/Bookmarks.html", repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 60, same("<H3>" + long[1000:] + "</H3><DL>\n")}},
-		"levels of bookmarks":  {"google", "Takeout/Chrome/Bookmarks.html", repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 2_000_000, same("<DL>\n")}},
-		"heads of a chat":      {"whatsapp", "WhatsApp Chat with A.txt", repeated{"", "", 200, same(strings.Repeat("\u200e", 330_000) + "04.05.22, 14:03 - a: b\n")}},
+		"folders of bookmarks":       {source: "google", member: "Takeout/Chrome/Bookmarks.html", doc: repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 60, same("<H3>" + long[1000:] + "</H3><DL>\n")}},
+		"a text outside of a record": {source: "snapchat", member: "json/friends.json", doc: repeated{`{"a":"`, `"}`, 24 << 20, same("<")}, refused: true, maxMB: 150},
+		"a name of an account":       {source: "discord", member: "account/user.json", doc: repeated{`{"a":"`, `"}`, 24 << 20, same("<")}, refused: true, maxMB: 150},
+		"files of a Discord message": {source: "discord", member: "messages/c1/messages.json", doc: repeated{
+			`[{"ID":1,"Timestamp":"2024-01-01 00:00:00","Contents":"x","Attachments":"`, `"}]`, 8 << 20, same("a "),
+		}, maxMB: 150},
+		"lines of a status": {source: "mastodon", member: "outbox.json", doc: repeated{
+			`{"orderedItems":[{"id":"https://a.example/1","type":"Create","object":{"id":"https://a.example/1","type":"Note","content":"&`, `"}}]}`, 4 << 20, same(`\nb\n\n`),
+		}, maxMB: 320},
+		"a long path": {source: "google", member: "Takeout/Location History/Timeline.json", doc: repeated{
+			`{"semanticSegments":[{"startTime":"` + strings.Repeat("x", 500) + `","timelinePath":[{}`, `]}]}`, 400_000, same(`,{"point":"1,1"}`),
+		}, maxMB: 150},
+		"small nodes of ChatGPT": {source: "chatgpt", member: "conversations.json", doc: repeated{
+			`[{"conversation_id":"` + strings.Repeat("x", 500) + `","mapping":{"a":{}`, `}}]`, 100_000, func(i int) string { return fmt.Sprintf(`,"%d":{"message":{"content":"x"}}`, i) },
+		}, maxMB: 120},
+		"a long name of a list": {source: "spotify", member: "MyData/Playlist1.json", doc: repeated{
+			`{"playlists":[{"name":"` + strings.Repeat(long, 16) + `","items":[{}`, `]}]}`, 10, same(`,{}`),
+		}, maxMB: 150},
+		"levels of bookmarks": {source: "google", member: "Takeout/Chrome/Bookmarks.html", doc: repeated{"", `<DT><A HREF="https://a.example/">a</A>`, 2_000_000, same("<DL>\n")}},
+		"heads of a chat":     {source: "whatsapp", member: "WhatsApp Chat with A.txt", doc: repeated{"", "", 200, same(strings.Repeat("\u200e", 330_000) + "04.05.22, 14:03 - a: b\n")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b bytes.Buffer
@@ -86,42 +113,37 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 			if !ok {
 				t.Fatalf("no source %q", tc.source)
 			}
-			// What is alive at an event, and at the end of the file.
-			events, reads, peak := 0, 0, uint64(0)
-			measure := func() {
-				var m runtime.MemStats
-				runtime.GC()
-				runtime.ReadMemStats(&m)
-				peak = max(peak, m.HeapAlloc)
-			}
-			_, err = bundle.NewImporter(p).ImportParts(context.Background(), []bundle.Part{{
-				Name: "export.zip", ReaderAt: watched{bytes.NewReader(b.Bytes()), func() {
-					if reads++; reads%4 == 1 {
-						measure()
+			// What is alive at any time, with a tenth of garbage.
+			defer debug.SetGCPercent(debug.SetGCPercent(10))
+			runtime.GC()
+			stop, peaks := make(chan struct{}), make(chan uint64)
+			go func() {
+				sample, peak := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}, uint64(0)
+				for {
+					select {
+					case <-stop:
+						peaks <- peak
+						return
+					case <-time.After(time.Millisecond):
+						metrics.Read(sample)
+						peak = max(peak, sample[0].Value.Uint64())
 					}
-				}}, Size: int64(b.Len()),
-			}}, func(ev domain.Event) error {
-				if events++; events%50 == 1 && events < 1000 {
-					measure()
-					runtime.KeepAlive(ev)
 				}
-				return nil
-			})
-			if err != nil || events == 0 || peak > maxHeap {
+			}()
+			events := 0
+			_, err = bundle.NewImporter(p).ImportParts(context.Background(), []bundle.Part{{
+				Name: "export.zip", ReaderAt: bytes.NewReader(b.Bytes()), Size: int64(b.Len()),
+			}}, func(domain.Event) error { events++; return nil })
+			close(stop)
+			peak := <-peaks
+			limit := uint64(maxHeap)
+			if tc.maxMB > 0 {
+				limit = tc.maxMB << 20
+			}
+			if (err != nil) != tc.refused || events == 0 && !tc.refused || peak > limit {
 				t.Errorf("%d events, %v, %d MB alive from an archive of %d KB", events, err, peak>>20, b.Len()>>10)
 			}
 			t.Logf("%d events, %d MB alive", events, peak>>20)
 		})
 	}
-}
-
-// watched measures at each read of the archive.
-type watched struct {
-	*bytes.Reader
-	measure func()
-}
-
-func (w watched) ReadAt(p []byte, off int64) (int, error) {
-	w.measure()
-	return w.Reader.ReadAt(p, off)
 }

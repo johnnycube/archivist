@@ -204,6 +204,7 @@ func (playlistEx) Extract(member string, r io.Reader, emit func(provider.RawReco
 		}
 		items := pl.Items
 		pl.Items = nil
+		pl.Name = domain.TruncateUTF8(pl.Name, domain.MaxTitleBytes) // each item repeats it
 		payload, err := json.Marshal(playlistInfo{playlist: pl, ItemCount: len(items)})
 		if err != nil {
 			return err

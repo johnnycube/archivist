@@ -22,13 +22,71 @@ var ErrRecordTooLarge = errors.New("json record exceeds the per-record byte limi
 // MaxRecordValues caps how many values one record may hold. The limit in bytes
 // is not enough: "{}," is three bytes, and in the struct or the map an
 // extractor decodes it into a hundred and more, so a record of 64 MiB (of
-// which a ZIP makes some KiB) took gigabytes. A long chat
-// has some hundred thousand values.
+// which a ZIP makes some KiB) took gigabytes. A chat that is one record can
+// honestly have more: see LongRecords.
 const MaxRecordValues = 1_000_000
 
 // ErrTooManyValues is returned (wrapped) when one JSON record holds more than
 // MaxRecordValues.
 var ErrTooManyValues = errors.New("json record holds too many values")
+
+// maxTokenBytes caps a name or a text that is read as a token: extractors repeat
+// it, or collect several, where a record is handed on. The texts people write
+// are in records.
+const maxTokenBytes = 1 << 20
+
+// LongRecords is r for an extractor whose records hold a whole conversation:
+// they may have more than MaxRecordValues. It must not decode a record as a
+// whole, but its messages with EachElement and the rest with DecodeRecord.
+func LongRecords(r io.Reader) io.Reader {
+	l := longRecords{Reader: r}
+	if rl, ok := r.(recordLimiter); ok {
+		l.max = rl.MaxRecordBytes()
+	}
+	return l
+}
+
+type longRecords struct {
+	io.Reader
+	max int64
+}
+
+func (l longRecords) MaxRecordBytes() int64 { return l.max }
+
+// EachElement hands on the elements of the array under key in a record, each
+// within the limits of a record.
+func EachElement(record json.RawMessage, key string, fn func(json.RawMessage) error) error {
+	return StreamJSONArray(bytes.NewReader(record), []string{key}, fn, nil)
+}
+
+// DecodeRecord is json.Unmarshal within the limit of MaxRecordValues.
+func DecodeRecord(record json.RawMessage, v any) error {
+	if err := CheckRecord(record); err != nil {
+		return err
+	}
+	return json.Unmarshal(record, v)
+}
+
+// CheckRecord is an error if the record holds more than MaxRecordValues.
+func CheckRecord(record json.RawMessage) error {
+	if tooManyValues(record) {
+		return fmt.Errorf("%w (more than %d)", ErrTooManyValues, MaxRecordValues)
+	}
+	return nil
+}
+
+// ArrayMark tells whether there is an array with elements, without keeping them.
+type ArrayMark bool
+
+// UnmarshalJSON accepts an array and null.
+func (m *ArrayMark) UnmarshalJSON(b []byte) error {
+	rest, isArray := bytes.CutPrefix(b, []byte("["))
+	if !isArray && string(b) != "null" {
+		return errors.New("not an array")
+	}
+	*m = ArrayMark(isArray && bytes.TrimLeft(rest, " \t\r\n")[0] != ']')
+	return nil
+}
 
 // MaxTokenDepth caps how deeply the values a RecordDecoder walks token by
 // token may nest. Real exports nest a dozen levels; json.Decoder.Token keeps
@@ -66,6 +124,7 @@ type RecordDecoder struct {
 	lr        *recordLimitReader
 	depth     int // containers opened by Token and not yet closed
 	useNumber bool
+	long      bool // see LongRecords
 }
 
 // NewRecordLimitedDecoder returns a decoder over r that fails with
@@ -80,7 +139,8 @@ func NewRecordLimitedDecoder(r io.Reader, max int64) *RecordDecoder {
 		}
 	}
 	lr := &recordLimitReader{r: r, max: max}
-	return &RecordDecoder{Decoder: json.NewDecoder(lr), lr: lr}
+	_, long := r.(longRecords)
+	return &RecordDecoder{Decoder: json.NewDecoder(lr), lr: lr, long: long}
 }
 
 // mark starts a new window at the decoder's current position. Bytes the
@@ -88,10 +148,14 @@ func NewRecordLimitedDecoder(r io.Reader, max int64) *RecordDecoder {
 // they are part of the upcoming record (or already in memory either way).
 func (d *RecordDecoder) mark() { d.lr.start = d.Decoder.InputOffset() }
 
-// Token is json.Decoder.Token, bounded to the record limit and MaxTokenDepth.
+// Token is json.Decoder.Token, bounded to the record limit, maxTokenBytes and
+// MaxTokenDepth.
 func (d *RecordDecoder) Token() (json.Token, error) {
 	d.mark()
 	tok, err := d.Decoder.Token()
+	if text, ok := tok.(string); ok && len(text) > maxTokenBytes {
+		return nil, fmt.Errorf("%w (%d bytes for a text outside of a record)", ErrRecordTooLarge, maxTokenBytes)
+	}
 	if delim, ok := tok.(json.Delim); ok {
 		switch delim {
 		case '[', '{':
@@ -125,8 +189,10 @@ func (d *RecordDecoder) Decode(v any) error {
 	if escapedSize(*raw) > d.lr.max {
 		return fmt.Errorf("%w (%d bytes, with <, > and & escaped)", ErrRecordTooLarge, d.lr.max)
 	}
-	if tooManyValues(*raw) {
-		return fmt.Errorf("%w (more than %d)", ErrTooManyValues, MaxRecordValues)
+	if !d.long {
+		if err := CheckRecord(*raw); err != nil {
+			return err
+		}
 	}
 	if asIs {
 		return nil

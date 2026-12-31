@@ -100,6 +100,7 @@ These limits protect the server from broken and hostile files. They are fixed, n
 | size after unpacking, all parts together | 20 GiB |
 | the path of a file in the archive | 4,096 bytes |
 | one JSON record | 64 MiB and 1,000,000 values |
+| files of one event | 10,000; the event says how many more there were |
 | one CSV row | 4 MiB, 1,024 columns |
 | title and text of one event | 4 KiB and 1 MiB; longer ones are cut and counted in the report |
 | metadata of one event | 256 KiB; larger metadata is replaced by a note of its size and counted in the report |

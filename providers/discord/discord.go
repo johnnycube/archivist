@@ -395,8 +395,12 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 		ev.Title = "Message in channel " + channel
 		ev.Body = string(m.Contents)
 		ev.Metadata["channel_id"] = channel
-		if urls := attachments(m.Attachments); len(urls) > 0 {
+		urls, more := attachments(m.Attachments)
+		if len(urls) > 0 {
 			ev.Metadata["attachments"] = urls // remote CDN links, not archive members
+		}
+		if more > 0 {
+			ev.Metadata["attachments_omitted"] = more
 		}
 		return one(ev), nil
 
@@ -627,15 +631,21 @@ func snowflakeTime(id string) time.Time {
 }
 
 // attachments reads the Attachments field: URLs separated by spaces (an array
-// is accepted too).
-func attachments(raw json.RawMessage) []string {
+// is accepted too), the first ones, and how many more there are.
+func attachments(raw json.RawMessage) (urls []string, more int) {
 	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return strings.Fields(s)
+	if json.Unmarshal(raw, &s) != nil {
+		_ = json.Unmarshal(raw, &urls)
+		return urls, 0
 	}
-	var list []string
-	_ = json.Unmarshal(raw, &list)
-	return list
+	for u := range strings.FieldsSeq(s) {
+		if len(urls) == domain.MaxEventMedia {
+			more++
+			continue
+		}
+		urls = append(urls, u)
+	}
+	return urls, more
 }
 
 func one(ev domain.Event) []domain.Event { return []domain.Event{ev} }

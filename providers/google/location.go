@@ -6,6 +6,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -292,9 +293,62 @@ func (timelineEx) Extract(member string, r io.Reader, emit func(provider.RawReco
 		kind := "semantic_segment"
 		if key == "rawSignals" {
 			kind = "raw_signal"
+		} else if len(el) > longSegment {
+			return splitSegment(el, func(part json.RawMessage) error { return emit(rec(kind, part)) })
 		}
 		return emit(rec(kind, el))
 	}, bundle.ReportSkipped(member, emit))
+}
+
+// A segment is a few hours of a path. Each point of it becomes an event, so one
+// that is much longer goes on in parts.
+const (
+	longSegment   = 256 << 10 // bytes
+	segmentPoints = 1000      // of a part
+)
+
+// splitSegment hands on a segment with the first points of its path, and then
+// parts with only the others. A segment without a path stays whole.
+func splitSegment(el json.RawMessage, emit func(json.RawMessage) error) error {
+	var fields map[string]json.RawMessage
+	var path struct {
+		Points bundle.ArrayMark `json:"timelinePath"`
+	}
+	if json.Unmarshal(el, &path) != nil || !bool(path.Points) || json.Unmarshal(el, &fields) != nil {
+		return emit(el)
+	}
+	var points []json.RawMessage
+	start, n := fields["startTime"], 0
+	flush := func() error {
+		if len(points) == 0 {
+			return nil
+		}
+		part, err := json.Marshal(points)
+		if err != nil {
+			return err
+		}
+		fields["timelinePath"], fields["pathOffset"] = part, json.RawMessage(strconv.Itoa(n))
+		whole, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		n, points = n+len(points), points[:0]
+		fields = map[string]json.RawMessage{}
+		if len(start) > 0 {
+			fields["startTime"] = start
+		}
+		return emit(whole)
+	}
+	err := bundle.EachElement(el, "timelinePath", func(p json.RawMessage) error {
+		if points = append(points, p); len(points) < segmentPoints {
+			return nil
+		}
+		return flush()
+	})
+	if err != nil {
+		return err
+	}
+	return flush()
 }
 
 // strLocation is a coordinate as the on-device export writes it: Android
@@ -346,6 +400,7 @@ type semanticSegment struct {
 		Time                               flex   `json:"time"`
 		DurationMinutesOffsetFromStartTime flex   `json:"durationMinutesOffsetFromStartTime"`
 	} `json:"timelinePath"`
+	PathOffset int `json:"pathOffset"` // of a part, see splitSegment
 }
 
 func normalizeSemanticSegment(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
@@ -390,11 +445,11 @@ func normalizeSemanticSegment(base domain.Event, raw provider.RawRecord) ([]doma
 			}
 		}
 		if t.IsZero() {
-			rawT = firstNonEmpty(rawT, rawStart) + "#" + fmt.Sprint(i)
+			rawT = firstNonEmpty(rawT, rawStart) + "#" + fmt.Sprint(s.PathOffset+i)
 		}
 		out = append(out, locationPoint(base, t, rawT, lat, lon, "timeline_path"))
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && s.PathOffset == 0 {
 		return one(unknown(base, raw, "", nil)), nil
 	}
 	return out, nil

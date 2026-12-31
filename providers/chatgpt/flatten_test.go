@@ -32,7 +32,7 @@ func longChain(n int) cgptConversation {
 
 func TestFlattenLongChainIsLinear(t *testing.T) {
 	start := time.Now()
-	got := flatten(longChain(50_000))
+	got := flattened(longChain(50_000))
 	if d := time.Since(start); d > 20*time.Second {
 		t.Fatalf("flatten of a 50k-node chain took %v; want linear time", d)
 	}
@@ -64,7 +64,12 @@ func TestFlattenSurvivesCycles(t *testing.T) {
 	n0.Parent = "n2" // n0 → n2 → n1 → n0
 	n0.Message.CreateTime = nil
 	c.Mapping["n0"] = n0
-	if got := flatten(c); len(got) != 3 {
+	if got := flattened(c); len(got) != 3 {
 		t.Fatalf("payloads = %d, want 3", len(got))
 	}
+}
+
+func flattened(c cgptConversation) (out []msgPayload) {
+	_ = flatten(c, func(pl msgPayload) error { out = append(out, pl); return nil })
+	return out
 }

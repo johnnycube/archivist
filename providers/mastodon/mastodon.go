@@ -836,6 +836,10 @@ func plain(s string) string {
 
 const maxUnclosedPasses = 4
 
+// maxText is how much text of a status is read: more than an event keeps, so
+// that the event says that it was cut.
+const maxText = 2 * domain.MaxBodyBytes
+
 // htmlText writes the text of s to b and returns what an unclosed <script>,
 // <style> or comment swallowed ("" when none did).
 func htmlText(b *strings.Builder, s string) (unclosed string) {
@@ -843,6 +847,9 @@ func htmlText(b *strings.Builder, s string) (unclosed string) {
 	raw := false             // inside <script> or <style>
 	var held strings.Builder // its content so far
 	for {
+		if b.Len() > maxText {
+			return ""
+		}
 		tt := z.Next()
 		switch tt {
 		case html.ErrorToken:
@@ -1011,22 +1018,24 @@ func notMarkup(b, held *strings.Builder, z *html.Tokenizer, doctype bool) {
 // tidy drops empty lines around the text and leaves at most one between
 // paragraphs. Indentation stays: Mastodon shows it.
 func tidy(s string) string {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	var out []string
-	empty := 0
-	for _, l := range lines {
-		l = strings.TrimRight(l, " \t")
+	var b strings.Builder
+	empty := false
+	for l := range strings.SplitSeq(s, "\n") {
+		l = strings.TrimRight(strings.TrimSuffix(l, "\r"), " \t")
 		if strings.TrimSpace(l) == "" {
-			empty++
+			empty = true
 			continue
 		}
-		if len(out) > 0 && empty > 0 {
-			out = append(out, "")
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+			if empty {
+				b.WriteByte('\n')
+			}
 		}
-		empty = 0
-		out = append(out, l)
+		empty = false
+		b.WriteString(l)
 	}
-	return strings.Join(out, "\n")
+	return b.String()
 }
 
 func parseTime(s string) time.Time {

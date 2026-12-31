@@ -402,7 +402,8 @@ flowchart TB
 > a typed `*bundle.LimitError`), 20 GiB total and per
 > member (all mail of an account is one), 4096
 > bytes per member path, 64 MiB (as `json.Marshal` writes it) and
-> 1 million values per JSON record, 5 million dedupe entries (beyond that
+> 1 million values per JSON record (per message, where a whole conversation is
+> one record: `bundle.LongRecords`), 1 MiB per name or text outside of a record, 5 million dedupe entries (beyond that
 > `Coverage.DedupeTruncated` is set and the store's upsert is the dedupe),
 > JSON object nesting depth 32 (64 in `jsonwalk`). The coverage report lists
 > at most 1000 generic member names; the count stays exact.

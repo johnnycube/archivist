@@ -37,6 +37,7 @@ import (
 	"io"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,92 +213,149 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 			// dropped and not fatal to the rest of the member.
 			return emit(provider.RawRecord{Kind: "unknown", Payload: el})
 		}
-		for _, pl := range flatten(c) {
+		return flatten(c, func(pl msgPayload) error {
 			b, err := json.Marshal(pl)
 			if err != nil {
 				return err
 			}
-			if err := emit(provider.RawRecord{
+			return emit(provider.RawRecord{
 				ExternalID: "msg:" + pl.MsgID,
 				Kind:       "message",
 				OccurredAt: unixFloat(pl.CreateTime),
 				Payload:    b,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
+			})
+		})
 	}, bundle.ReportSkipped(member, emit))
 }
 
-// flatten turns a conversation's node tree into the ordered list of message
-// payloads: every node with content, on any branch, dated by itself or its
+// flatten emits the message payloads of a conversation's node tree in order:
+// every node with content, on any branch, dated by itself or its
 // nearest dated ancestor, sorted by time (ties keep tree order).
-func flatten(c cgptConversation) []msgPayload {
+//
+// Every per-node value is defined over the node's parent chain. Each is
+// resolved once per node (memoised, iteratively, in a fixed order), so a
+// conversation costs O(nodes): walking the chain per node — let alone per
+// comparison inside the sort — is quadratic, and a 1 MiB single-chain
+// conversation then blocks the import worker for hours.
+func flatten(c cgptConversation, emit func(msgPayload) error) error {
 	// Each message repeats these, so they are bounded.
 	convID := domain.CompactExternalID(firstNonEmpty(c.ConversationID, c.ID, c.Title))
 	c.Title, c.ModelSlug = domain.TruncateUTF8(c.Title, domain.MaxTitleBytes), domain.TruncateUTF8(c.ModelSlug, domain.MaxTitleBytes)
-
-	// The current branch: current_node up through the parents. A visited set
-	// guards against exports whose node is its own ancestor.
-	onBranch := map[string]bool{}
-	for id := c.CurrentNode; id != "" && !onBranch[id]; {
-		onBranch[id] = true
-		n, ok := c.Mapping[id]
-		if !ok {
-			break
-		}
-		id = n.Parent
-	}
-
-	// The message id a node's parent chain resolves to (skipping structural
-	// nodes without a message), and the nearest dated ancestor's time.
 	msgID := func(nid string, n cgptNode) string {
 		if n.Message != nil && n.Message.ID != "" {
 			return n.Message.ID
 		}
 		return convID + "/" + nid
 	}
-	// Every per-node value below is defined over the node's parent chain.
-	// Each is resolved once per node (memoised, iteratively, in a fixed
-	// order), so a conversation costs O(nodes): walking the chain per node —
-	// let alone per comparison inside the sort — is quadratic, and a 1 MiB
-	// single-chain conversation then blocks the import worker for hours.
+
 	nodeIDs := make([]string, 0, len(c.Mapping))
 	for nid := range c.Mapping {
 		nodeIDs = append(nodeIDs, nid)
 	}
 	sort.Strings(nodeIDs)
-
-	// The nearest dated ancestor's time.
-	dated := ancestorValues(c.Mapping, nodeIDs, func(_ string, pn cgptNode) (float64, bool) {
-		if pn.Message != nil && pn.Message.CreateTime != nil && *pn.Message.CreateTime > 0 {
-			return *pn.Message.CreateTime, true
-		}
-		return 0, false
-	})
-	inheritedTime := func(nid string) float64 {
-		if v, ok := dated[nid]; ok {
-			return v
-		}
-		if c.CreateTime != nil {
-			return *c.CreateTime
-		}
-		return 0
-	}
-
+	dates := c.dates(nodeIDs)
 	// Tree order (root first) as the tiebreaker: depth, then node id.
 	depth := chainDepths(c.Mapping, nodeIDs)
 	sort.SliceStable(nodeIDs, func(i, j int) bool { return depth[nodeIDs[i]] < depth[nodeIDs[j]] })
 
-	// First pass: which nodes carry content at all. Structurally empty ones
-	// (system priming with parts [""]) are not emitted, and parent links skip
-	// them so a reply points at a message that exists.
-	type rendered struct {
-		text, ctype, lang string
-		assets            []asset
+	// Structurally empty nodes (system priming with parts [""]) are not emitted,
+	// and parent links skip them so a reply points at a message that exists.
+	content := c.contents(nodeIDs)
+	parents := ancestorValues(c.Mapping, nodeIDs, func(pid string, pn cgptNode) (string, bool) {
+		if _, emitted := content[pid]; emitted {
+			return msgID(pid, pn), true
+		}
+		return "", false
+	})
+	onBranch := c.currentBranch()
+	nodeIDs = slices.DeleteFunc(nodeIDs, func(nid string) bool { _, ok := content[nid]; return !ok })
+	sort.SliceStable(nodeIDs, func(i, j int) bool { return dates[nodeIDs[i]].at < dates[nodeIDs[j]].at })
+
+	for _, nid := range nodeIDs {
+		n, r := c.Mapping[nid], content[nid]
+		m := n.Message
+		err := emit(msgPayload{
+			ConvID:       convID,
+			ConvTitle:    c.Title,
+			NodeID:       nid,
+			MsgID:        msgID(nid, n),
+			ParentMsgID:  parents[nid],
+			Role:         firstNonEmpty(m.Author.Role, "unknown"),
+			AuthorName:   m.Author.Name,
+			Recipient:    m.Recipient,
+			Text:         r.text,
+			ContentType:  r.ctype,
+			Language:     r.lang,
+			CreateTime:   dates[nid].at,
+			TimeInferred: dates[nid].inferred,
+			OnBranch:     onBranch[nid],
+			Hidden:       m.Metadata.Hidden,
+			ModelSlug:    firstNonEmpty(m.Metadata.ModelSlug, c.ModelSlug),
+			Status:       m.Status,
+			Assets:       r.assets,
+			Attachments:  m.Metadata.Attachments,
+		})
+		if err != nil {
+			return err
+		}
 	}
-	content := map[string]rendered{}
+	return nil
+}
+
+// currentBranch is current_node and up through the parents. A visited set
+// guards against exports whose node is its own ancestor.
+func (c cgptConversation) currentBranch() map[string]bool {
+	on := map[string]bool{}
+	for id := c.CurrentNode; id != "" && !on[id]; {
+		on[id] = true
+		n, ok := c.Mapping[id]
+		if !ok {
+			break
+		}
+		id = n.Parent
+	}
+	return on
+}
+
+// date is the time of a message, in Unix seconds; 0 if there is none.
+type date struct {
+	at       float64
+	inferred bool // from the nearest dated ancestor, or the conversation
+}
+
+// dates resolves the time of every node with a message.
+func (c cgptConversation) dates(nodeIDs []string) map[string]date {
+	own := func(n cgptNode) float64 {
+		if n.Message == nil || n.Message.CreateTime == nil {
+			return 0
+		}
+		return max(*n.Message.CreateTime, 0)
+	}
+	inherited := ancestorValues(c.Mapping, nodeIDs, func(_ string, pn cgptNode) (float64, bool) { return own(pn), own(pn) > 0 })
+	out := make(map[string]date, len(nodeIDs))
+	for _, nid := range nodeIDs {
+		d := date{at: own(c.Mapping[nid])}
+		if d.at == 0 {
+			t, ok := inherited[nid]
+			if !ok && c.CreateTime != nil {
+				t = max(*c.CreateTime, 0)
+			}
+			d = date{at: t, inferred: t > 0}
+		}
+		out[nid] = d
+	}
+	return out
+}
+
+// rendered is what a message shows.
+type rendered struct {
+	text, ctype, lang string
+	assets            []asset
+}
+
+// contents renders the nodes that carry content at all.
+func (c cgptConversation) contents(nodeIDs []string) map[string]rendered {
+	out := map[string]rendered{}
 	for _, nid := range nodeIDs {
 		m := c.Mapping[nid].Message
 		if m == nil {
@@ -307,52 +365,9 @@ func flatten(c cgptConversation) []msgPayload {
 		if strings.TrimSpace(text) == "" && len(assets) == 0 && len(m.Metadata.Attachments) == 0 {
 			continue
 		}
-		content[nid] = rendered{text, ctype, lang, assets}
+		out[nid] = rendered{text, ctype, lang, assets}
 	}
-	parents := ancestorValues(c.Mapping, nodeIDs, func(pid string, pn cgptNode) (string, bool) {
-		if _, emitted := content[pid]; emitted {
-			return msgID(pid, pn), true
-		}
-		return "", false
-	})
-
-	var payloads []msgPayload
-	for _, nid := range nodeIDs {
-		r, ok := content[nid]
-		if !ok {
-			continue
-		}
-		n := c.Mapping[nid]
-		m := n.Message
-		text, ctype, lang, assets := r.text, r.ctype, r.lang, r.assets
-		pl := msgPayload{
-			ConvID:      convID,
-			ConvTitle:   c.Title,
-			NodeID:      nid,
-			MsgID:       msgID(nid, n),
-			ParentMsgID: parents[nid],
-			Role:        firstNonEmpty(m.Author.Role, "unknown"),
-			AuthorName:  m.Author.Name,
-			Recipient:   m.Recipient,
-			Text:        text,
-			ContentType: ctype,
-			Language:    lang,
-			OnBranch:    onBranch[nid],
-			Hidden:      m.Metadata.Hidden,
-			ModelSlug:   firstNonEmpty(m.Metadata.ModelSlug, c.ModelSlug),
-			Status:      m.Status,
-			Assets:      assets,
-			Attachments: m.Metadata.Attachments,
-		}
-		if m.CreateTime != nil && *m.CreateTime > 0 {
-			pl.CreateTime = *m.CreateTime
-		} else if t := inheritedTime(nid); t > 0 {
-			pl.CreateTime, pl.TimeInferred = t, true
-		}
-		payloads = append(payloads, pl)
-	}
-	sort.SliceStable(payloads, func(i, j int) bool { return payloads[i].CreateTime < payloads[j].CreateTime })
-	return payloads
+	return out
 }
 
 // ancestorValues maps every node to the value of its nearest proper ancestor

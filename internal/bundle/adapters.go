@@ -245,6 +245,7 @@ func StreamJSVarArray(r io.Reader, fn func(json.RawMessage) error) error {
 	if rl, ok := r.(recordLimiter); ok {
 		max = rl.MaxRecordBytes()
 	}
+	_, long := r.(longRecords)
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
@@ -263,6 +264,7 @@ func StreamJSVarArray(r io.Reader, fn func(json.RawMessage) error) error {
 		return err
 	}
 	dec := NewRecordLimitedDecoder(br, max)
+	dec.long = long
 	if _, err := dec.Token(); err != nil {
 		return fmt.Errorf("parse JS-wrapped array: %w", err)
 	}

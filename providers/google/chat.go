@@ -2,6 +2,7 @@ package google
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"path"
 	"strconv"
@@ -184,18 +185,34 @@ func (hangoutsEx) Match(member string) bool {
 // limit). Each event becomes a record of its own: as events of one record,
 // all of them would be held at once.
 func (hangoutsEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
-	return bundle.StreamJSONArray(r, []string{"conversations"}, func(el json.RawMessage) error {
-		var c hangoutsConversation
-		if json.Unmarshal(el, &c) != nil {
-			return emit(rec("hangouts_conversation", el))
+	return bundle.StreamJSONArray(bundle.LongRecords(r), []string{"conversations"}, func(el json.RawMessage) error {
+		c, err := openHangouts(el)
+		if errors.Is(err, bundle.ErrTooManyValues) {
+			return err
 		}
-		return c.each(func(e hangoutsRecord) error {
-			payload, err := json.Marshal(e)
+		n := 0
+		if err == nil && c.events {
+			record := c.record()
+			err := bundle.EachElement(c.source, c.key, func(e json.RawMessage) error {
+				record.Index, record.Event, record.Sender = n, e, c.sender(e)
+				n++
+				payload, err := json.Marshal(record)
+				if err != nil {
+					return err
+				}
+				return emit(rec("hangouts_event", payload))
+			})
 			if err != nil {
 				return err
 			}
-			return emit(rec("hangouts_event", payload))
-		}, func() error { return emit(rec("hangouts_conversation", el)) })
+		}
+		if n > 0 {
+			return nil
+		}
+		if err := bundle.CheckRecord(el); err != nil {
+			return err
+		}
+		return emit(rec("hangouts_conversation", el)) // without events, or not readable
 	}, bundle.ReportSkipped(member, emit))
 }
 
@@ -253,68 +270,103 @@ type hangoutsEvent struct {
 	} `json:"chat_message"`
 }
 
-// hangoutsConversation accepts both layouts: the current
-// {"conversation":{"conversation":{…}}, "events":[…]} and the older
-// {"conversation_state":{"conversation":{…}, "event":[…]}}.
+// hangoutsConversation is a conversation without its events, which are the
+// array under key of source.
 type hangoutsConversation struct {
-	Conversation struct {
-		Conversation hangoutsConversationInfo `json:"conversation"`
-	} `json:"conversation"`
-	Events            []json.RawMessage `json:"events"`
-	ConversationState struct {
-		Conversation hangoutsConversationInfo `json:"conversation"`
-		Event        []json.RawMessage        `json:"event"`
-	} `json:"conversation_state"`
+	info   hangoutsConversationInfo
+	names  map[string]string // of the participants, by id
+	source json.RawMessage
+	key    string
+	events bool
 }
 
-// each hands on the events, or calls none if there is no event. What all events
-// repeat is bounded.
-func (c hangoutsConversation) each(event func(hangoutsRecord) error, none func() error) error {
-	info := c.Conversation.Conversation
-	events := c.Events
-	if info.ID.ID == "" && len(events) == 0 {
-		info, events = c.ConversationState.Conversation, c.ConversationState.Event
+// openHangouts accepts both layouts: the current
+// {"conversation":{"conversation":{…}},"events":[…]} and the older
+// {"conversation_state":{"conversation":{…},"event":[…]}}.
+func openHangouts(el json.RawMessage) (hangoutsConversation, error) {
+	var outer struct {
+		Conversation json.RawMessage  `json:"conversation"`
+		Events       bundle.ArrayMark `json:"events"`
+		State        json.RawMessage  `json:"conversation_state"`
 	}
-	if len(events) == 0 {
-		return none()
+	var current struct {
+		Conversation hangoutsConversationInfo `json:"conversation"`
 	}
-	names := map[string]string{}
-	var participants strings.Builder
-	for _, p := range info.ParticipantData {
+	if err := json.Unmarshal(el, &outer); err != nil {
+		return hangoutsConversation{}, err
+	}
+	if err := decodeIfThere(outer.Conversation, &current); err != nil {
+		return hangoutsConversation{}, err
+	}
+	c := hangoutsConversation{info: current.Conversation, source: el, key: "events", events: bool(outer.Events)}
+	if c.info.ID.ID == "" && !c.events && len(outer.State) > 0 {
+		var state struct {
+			Conversation json.RawMessage  `json:"conversation"`
+			Event        bundle.ArrayMark `json:"event"`
+		}
+		if err := json.Unmarshal(outer.State, &state); err != nil {
+			return c, err
+		}
+		if err := decodeIfThere(state.Conversation, &c.info); err != nil {
+			return c, err
+		}
+		c.source, c.key, c.events = outer.State, "event", bool(state.Event)
+	}
+	c.names = make(map[string]string, len(c.info.ParticipantData))
+	for _, p := range c.info.ParticipantData {
+		if p.FallbackName != "" {
+			c.names[p.ID.ChatID] = domain.TruncateUTF8(p.FallbackName, domain.MaxTitleBytes)
+		}
+	}
+	return c, nil
+}
+
+func decodeIfThere(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	return bundle.DecodeRecord(raw, v)
+}
+
+// record is what all events say of the conversation, bounded.
+func (c hangoutsConversation) record() hangoutsRecord {
+	r := hangoutsRecord{
+		Thread: domain.CompactExternalID(c.info.ID.ID),
+		Name:   domain.TruncateUTF8(c.info.Name, domain.MaxTitleBytes),
+		Title:  "Hangouts message",
+	}
+	var names strings.Builder
+	for _, p := range c.info.ParticipantData {
 		if p.FallbackName == "" {
 			continue
 		}
-		names[p.ID.ChatID] = p.FallbackName
-		if participants.Len() > 0 {
-			participants.WriteString(", ")
+		if names.Len() > domain.MaxTitleBytes {
+			break
 		}
-		participants.WriteString(p.FallbackName)
-	}
-	rec := hangoutsRecord{
-		Thread: domain.CompactExternalID(info.ID.ID),
-		Name:   domain.TruncateUTF8(info.Name, domain.MaxTitleBytes),
-		Title:  "Hangouts message",
-	}
-	if rec.Name != "" {
-		rec.Title = "Message in " + rec.Name
-	} else if participants.Len() > 0 {
-		rec.Title = "Hangouts with " + domain.TruncateUTF8(participants.String(), domain.MaxTitleBytes)
-	}
-	for i, e := range events {
-		var from struct {
-			SenderID struct {
-				ChatID string `json:"chat_id"`
-			} `json:"sender_id"`
+		if names.Len() > 0 {
+			names.WriteString(", ")
 		}
-		if json.Unmarshal(e, &from) != nil {
-			from.SenderID.ChatID = ""
-		}
-		rec.Index, rec.Event, rec.Sender = i, e, domain.TruncateUTF8(names[from.SenderID.ChatID], domain.MaxTitleBytes)
-		if err := event(rec); err != nil {
-			return err
-		}
+		names.WriteString(p.FallbackName)
 	}
-	return nil
+	if r.Name != "" {
+		r.Title = "Message in " + r.Name
+	} else if names.Len() > 0 {
+		r.Title = "Hangouts with " + domain.TruncateUTF8(names.String(), domain.MaxTitleBytes)
+	}
+	return r
+}
+
+// sender is the name of who sent the event, if the conversation says it.
+func (c hangoutsConversation) sender(event json.RawMessage) string {
+	var from struct {
+		SenderID struct {
+			ChatID string `json:"chat_id"`
+		} `json:"sender_id"`
+	}
+	if json.Unmarshal(event, &from) != nil {
+		return ""
+	}
+	return c.names[from.SenderID.ChatID]
 }
 
 func normalizeHangoutsEvent(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {

@@ -193,39 +193,59 @@ type dmRecord struct {
 	Index          int             `json:"index"` // position in the conversation (for events without an id)
 }
 
+// Extract reads a conversation, which is one record, message by message: a long
+// one has more values than a record may have.
 func (e dmExtractor) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error) error {
-	return bundle.StreamJSVarArray(r, func(raw json.RawMessage) error {
-		var conv struct {
-			ConversationID string            `json:"conversationId"`
-			Messages       []json.RawMessage `json:"messages"`
+	return bundle.StreamJSVarArray(bundle.LongRecords(r), func(raw json.RawMessage) error {
+		var outer struct {
+			Conversation json.RawMessage `json:"dmConversation"`
 		}
-		if err := json.Unmarshal(unwrap(raw, "dmConversation"), &conv); err != nil || (conv.ConversationID == "" && conv.Messages == nil) {
+		var conv struct {
+			ConversationID string           `json:"conversationId"`
+			Messages       bundle.ArrayMark `json:"messages"`
+		}
+		record := raw
+		if json.Unmarshal(raw, &outer) == nil && len(outer.Conversation) > 0 {
+			record = outer.Conversation
+		}
+		if err := json.Unmarshal(record, &conv); err != nil || (conv.ConversationID == "" && !bool(conv.Messages)) {
+			if err := bundle.CheckRecord(raw); err != nil {
+				return err
+			}
 			return emit(provider.RawRecord{Kind: "unknown", Payload: raw})
 		}
-		for i, m := range conv.Messages {
-			var wrap map[string]json.RawMessage
-			if err := json.Unmarshal(m, &wrap); err != nil || len(wrap) != 1 {
-				if err := emit(provider.RawRecord{Kind: "unknown", Payload: m}); err != nil {
-					return err
-				}
-				continue
-			}
-			for event, body := range wrap {
-				kind := "dm_event"
-				if event == "messageCreate" {
-					kind = "dm"
-				}
-				payload, err := json.Marshal(dmRecord{ConversationID: conv.ConversationID, Group: e.group, Event: event, Body: body, Index: i})
-				if err != nil {
-					return err
-				}
-				if err := emit(provider.RawRecord{Kind: kind, Payload: payload}); err != nil {
-					return err
-				}
-			}
+		if !conv.Messages {
+			return nil
 		}
-		return nil
+		i := -1
+		return bundle.EachElement(record, "messages", func(m json.RawMessage) error {
+			i++
+			// Each message repeats the id of the conversation.
+			return e.message(dmRecord{ConversationID: domain.CompactExternalID(conv.ConversationID), Group: e.group, Index: i}, m, emit)
+		})
 	})
+}
+
+func (dmExtractor) message(rec dmRecord, m json.RawMessage, emit func(provider.RawRecord) error) error {
+	var wrap map[string]json.RawMessage
+	if err := json.Unmarshal(m, &wrap); err != nil || len(wrap) != 1 {
+		return emit(provider.RawRecord{Kind: "unknown", Payload: m})
+	}
+	for event, body := range wrap {
+		kind := "dm_event"
+		if event == "messageCreate" {
+			kind = "dm"
+		}
+		rec.Event, rec.Body = event, body
+		payload, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if err := emit(provider.RawRecord{Kind: kind, Payload: payload}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- on-disk shapes ----
@@ -790,7 +810,7 @@ func unknown(raw provider.RawRecord, reason string) []domain.Event {
 const previewRunes = 240
 
 func preview(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
+	s := strings.ToValidUTF8(string(b[:min(len(b), (previewRunes+1)*utf8.UTFMax)]), "")
 	if utf8.RuneCountInString(s) <= previewRunes {
 		return s
 	}
