@@ -37,7 +37,8 @@ const (
 	maxCellBytes  = 256 << 10 // of the text of a cell, an answer of Gemini at most
 	maxCellLines  = 2000
 	maxLineBytes  = 200 // of a line that may be a time, and is read when the cell is full
-	maxHTMLToken  = 2 << 20
+	maxHTMLToken  = 1 << 20
+	largeTag      = 16 << 10
 	maxAnswerText = 64 << 10 // of what follows the time, which is metadata
 )
 
@@ -46,25 +47,55 @@ type activityHTMLEx struct{}
 func (activityHTMLEx) Match(member string) bool { return isActivity(member, ".html") }
 
 func (activityHTMLEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
-	z := html.NewTokenizer(r)
-	z.SetMaxBuf(maxHTMLToken)
+	z := newTokenizer(r)
 	p := &activityPage{member: member, emit: emit}
+	large := false
 	for {
-		switch z.Next() {
-		case html.ErrorToken:
+		tt := z.Next()
+		if tt == html.ErrorToken {
 			return p.end(z.Err())
-		case html.TextToken:
-			p.text(z.Text())
-		case html.StartTagToken, html.SelfClosingTagToken:
-			if err := p.open(z); err != nil {
-				return err
-			}
-		case html.EndTagToken:
-			name, _ := z.TagName()
-			p.shut(string(name))
-		case html.CommentToken, html.DoctypeToken: // nothing of the records
+		}
+		large = large || len(z.Raw()) > largeTag
+		if err := p.token(tt, z); err != nil {
+			return err
+		}
+		if large && !p.raw && (tt == html.StartTagToken || tt == html.EndTagToken) {
+			// The tokenizer keeps room for as many attributes as the largest tag
+			// had, and clears it for each tag that follows.
+			z, large = newTokenizer(io.MultiReader(bytes.NewReader(bytes.Clone(z.Buffered())), r)), false
 		}
 	}
+}
+
+func (p *activityPage) token(tt html.TokenType, z *html.Tokenizer) error {
+	switch tt {
+	case html.TextToken:
+		if !p.code {
+			p.text(z.Text())
+		}
+	case html.StartTagToken, html.SelfClosingTagToken:
+		tag, err := p.open(z)
+		p.raw, p.code = rawElements[tag], tag == "script" || tag == "style"
+		return err
+	case html.EndTagToken:
+		p.raw, p.code = false, false
+		name, _ := z.TagName()
+		p.shut(string(name))
+	case html.ErrorToken, html.CommentToken, html.DoctypeToken: // nothing of the records
+	}
+	return nil
+}
+
+func newTokenizer(r io.Reader) *html.Tokenizer {
+	z := html.NewTokenizer(r)
+	z.SetMaxBuf(maxHTMLToken)
+	return z
+}
+
+// rawElements hold text up to their end tag, whatever is in it.
+var rawElements = map[string]bool{
+	"iframe": true, "noembed": true, "noframes": true, "noscript": true, "plaintext": true, "script": true,
+	"style": true, "textarea": true, "title": true, "xmp": true,
 }
 
 // activityPage collects the cell the tokenizer is in.
@@ -74,6 +105,8 @@ type activityPage struct {
 	cells  int
 	cell   *activityCell
 	part   *[]cellLine // where text goes; nil outside of what is read
+	raw    bool        // in an element whose end only the tokenizer knows
+	code   bool        // in one whose text is none
 }
 
 // activityCell is a record: the lines of its three parts.
@@ -82,7 +115,7 @@ type activityCell struct {
 	size                     int
 	cut                      bool
 	over                     []byte // the line at hand when there is no room for more
-	late                     string // the first time in what there was no room for
+	late                     string // the time in what there was no room for
 }
 
 type cellLine struct {
@@ -120,9 +153,9 @@ func (p *activityPage) unread(what string) error {
 	return p.emit(rec("activity_unread", b))
 }
 
-func (p *activityPage) open(z *html.Tokenizer) error {
+func (p *activityPage) open(z *html.Tokenizer) (tag string, err error) {
 	name, more := z.TagName()
-	tag := string(name)
+	tag = string(name)
 	var class, href string
 	for more {
 		var k, v []byte
@@ -134,7 +167,7 @@ func (p *activityPage) open(z *html.Tokenizer) error {
 		}
 	}
 	if tag == "div" && strings.Contains(class, "-cell") {
-		return p.div(strings.Fields(class))
+		return tag, p.div(strings.Fields(class))
 	}
 	switch tag {
 	case "a":
@@ -149,7 +182,7 @@ func (p *activityPage) open(z *html.Tokenizer) error {
 	default:
 		p.breakAt(tag)
 	}
-	return nil
+	return tag, nil
 }
 
 func isWebURL(s string) bool {
@@ -232,12 +265,16 @@ func (p *activityPage) full() bool {
 // question to an assistant, which can be long: it is not lost with the rest.
 func (p *activityPage) overLine() {
 	c := p.cell
-	if c.late == "" && p.part == &c.content {
-		if s := (cellLine{words: c.over}).String(); isTime(s) {
-			c.late = s
-		}
+	if p.part == &c.content {
+		c.lateTime()
 	}
 	c.over = c.over[:0]
+}
+
+func (c *activityCell) lateTime() {
+	if s := (cellLine{words: c.over}).String(); timeRank(s) > timeRank(c.late) {
+		c.late = s
+	}
 }
 
 func (p *activityPage) text(b []byte) {
@@ -248,7 +285,12 @@ func (p *activityPage) text(b []byte) {
 		p.cell.cut = p.cell.cut || len(bytes.TrimSpace(b)) > 0
 		p.cell.over = append(p.cell.over, b[:min(len(b), maxLineBytes-min(len(p.cell.over), maxLineBytes))]...)
 	default:
-		l.words = append(l.words, p.keep(strings.ToValidUTF8(string(b), "\uFFFD"))...)
+		s := strings.ToValidUTF8(string(b), "\uFFFD")
+		if len(s) > maxCellBytes-p.cell.size { // this may be the line with the time
+			line := append(bytes.Clone(l.words[:min(len(l.words), maxLineBytes)]), s[:min(len(s), maxLineBytes)]...)
+			p.cell.over = line[:min(len(line), maxLineBytes)]
+		}
+		l.words = append(l.words, p.keep(s)...)
 	}
 }
 
@@ -275,9 +317,7 @@ func (p *activityPage) finish() error {
 		header = append(header, l.String())
 	}
 	a.Header = clip(strings.Join(header, " "), 1000)
-	if isTime(string(bytes.TrimSpace(c.over))) && c.late == "" {
-		c.late = string(bytes.TrimSpace(c.over))
-	}
+	c.lateTime() // of a page that ends here
 	if c.late != "" {
 		c.content = append(c.content, cellLine{words: []byte(c.late)})
 	}
@@ -298,18 +338,16 @@ func written(lines []cellLine) []cellLine {
 // content reads the main part: the sentence, what belongs to it, the time, and
 // after it, of Gemini, the answer.
 func (a *activity) content(lines []cellLine) {
-	at := slices.IndexFunc(lines, func(l cellLine) bool { return isTime(l.String()) })
-	after := at + 1
-	if at < 0 {
-		at, after = len(lines), len(lines)
-		if last := len(lines) - 1; last > 0 && timeLikeRe.MatchString(lines[last].String()) {
-			at, a.Time = last, lines[last].String() // in a form that is not known
+	gemini := productOf(activity{Header: a.Header}, "") == "gemini"
+	at := timeLine(lines, gemini)
+	after := min(at+1, len(lines))
+	if at < len(lines) {
+		a.Time = lines[at].String()
+		if t, note, ok := localTime(a.Time); ok {
+			a.Time, a.ZoneNote = t.Format(time.RFC3339), note
 		}
-	} else {
-		t, note, _ := localTime(lines[at].String())
-		a.Time, a.ZoneNote = t.Format(time.RFC3339), note
 	}
-	if at > 1 && productOf(activity{Header: a.Header}, "") == "gemini" { // all lines are the question
+	if at > 1 && gemini { // all lines are the question
 		var question []string
 		for _, l := range lines[:at] {
 			question = append(question, l.String())
@@ -330,6 +368,36 @@ func (a *activity) content(lines []cellLine) {
 	text := strings.Join(answer, "\n")
 	a.Description = clip(text, maxAnswerText)
 	a.Cut = a.Cut || a.Description != text
+}
+
+// timeLine is where the time is, or the end. A question can have a time in it,
+// a line of a log, but seldom one with a zone. A time in a form that is not
+// known is the last line, but of Gemini, where the answer follows.
+func timeLine(lines []cellLine, answers bool) int {
+	at, best := len(lines), 0
+	for i, l := range lines {
+		if rank := timeRank(l.String()); rank > best {
+			at, best = i, rank
+		}
+	}
+	if best > 0 || len(lines) < 2 {
+		return at
+	}
+	looksLikeOne := func(l cellLine) bool { s := l.String(); return len(s) <= maxLineBytes/2 && timeLikeRe.MatchString(s) }
+	if !answers {
+		if looksLikeOne(lines[len(lines)-1]) {
+			return len(lines) - 1
+		}
+		return at
+	}
+	for i, l := range lines[1:] {
+		if looksLikeOne(l) {
+			if at = min(at, i+1); zoneAtEndRe.MatchString(l.String()) {
+				return i + 1
+			}
+		}
+	}
+	return at
 }
 
 // The labels of the last part. A label in another language is told by where it
@@ -385,8 +453,9 @@ func (a *activity) section(kind string, lines []cellLine) {
 
 var (
 	// What looks like a time: a year and a clock.
-	timeLikeRe = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
-	hoursRe    = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
+	timeLikeRe  = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
+	zoneAtEndRe = regexp.MustCompile(` (?:[A-Z]{2,5}|(?:GMT|UTC)?[+-]\d[\d:]*)$`)
+	hoursRe     = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
 	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
 	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
@@ -420,10 +489,19 @@ var zoneOffsets = map[string]int{
 // America and Arabia; Britain and Bangladesh.
 var ambiguousZones = map[string]bool{"IST": true, "CST": true, "AST": true, "BST": true}
 
-func isTime(s string) bool {
-	_, _, ok := localTime(s)
-	return ok
+// timeRank is 0 if s is no time, and higher if its zone is known.
+func timeRank(s string) int {
+	_, note, ok := localTime(s)
+	switch {
+	case !ok:
+		return 0
+	case strings.HasSuffix(note, noZone):
+		return 1
+	}
+	return 2
 }
+
+const noZone = "treated as UTC"
 
 // localTime reads a line that is nothing but a time. zoneNote says why it is
 // taken for UTC, if its zone does not say so.
@@ -458,9 +536,9 @@ func localTime(s string) (t time.Time, zoneNote string, ok bool) {
 	offset, known := zoneOffset(m[6])
 	switch {
 	case m[6] == "":
-		zoneNote = "not given, treated as UTC"
+		zoneNote = "not given, " + noZone
 	case !known:
-		zoneNote = m[6] + ": not known, treated as UTC"
+		zoneNote = m[6] + ": not known, " + noZone
 	case ambiguousZones[strings.ToUpper(m[6])]:
 		zoneNote = fmt.Sprintf("%s: more than one zone, treated as UTC%+03d:%02d", m[6], offset/60, max(offset, -offset)%60)
 	}

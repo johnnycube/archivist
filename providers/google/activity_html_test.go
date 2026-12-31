@@ -1,8 +1,10 @@
 package google
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"runtime"
@@ -192,6 +194,61 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // A page as long as a person's life is read as a stream, and nothing in it
 // takes long or much memory.
+// The time of a question to Gemini stands between it and the answer.
+func TestTimeOfAQuestion(t *testing.T) {
+	const answer = "<br><p>Answer one</p><p>two</p>"
+	full := "Prompted " + strings.Repeat("x", maxCellBytes-30)
+	for name, tc := range map[string]struct{ content, at, time, body string }{
+		"Korean":            {"Prompted hi<br>2024. 1. 2. 오후 3:04:05 KST" + answer, "", "2024. 1. 2. 오후 3:04:05 KST", "hi"},
+		"Polish":            {"Prompted hi<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "hi"},
+		"after a log":       {"Prompted fix<br>2024-01-02 15:04:05<br>panic<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "fix\n2024-01-02 15:04:05\npanic"},
+		"Polish, after one": {"Prompted fix<br>2024-01-02 15:04 panic<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "fix\n2024-01-02 15:04 panic"},
+		"at the limit":      {full + "<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Gemini Apps/MyActivity.html", strings.NewReader(htmlCell("Gemini Apps", tc.content, "")))
+			if len(evs) != 1 {
+				t.Fatalf("%d events", len(evs))
+			}
+			ev, at := evs[0], ""
+			if !ev.OccurredAt.IsZero() {
+				at = ev.OccurredAt.Format(time.RFC3339)
+			}
+			kept, _ := ev.Metadata["time"].(string)
+			if at != tc.at || kept != tc.time || tc.body != "" && (ev.Body != tc.body || ev.Metadata["description"] != "Answer one\ntwo") {
+				t.Errorf("at %q, time %q, body %.80q, %v", at, kept, ev.Body, ev.Metadata["description"])
+			}
+		})
+	}
+}
+
+// What follows a tag with a great many attributes costs no more than before.
+func TestLargeTag(t *testing.T) {
+	var tag strings.Builder
+	tag.WriteString("<div")
+	for i := range 130_000 {
+		fmt.Fprintf(&tag, " a%x", i)
+	}
+	tag.WriteString(">")
+	read := func(doc string) time.Duration {
+		start, n := time.Now(), 0
+		doc += `<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b a>", 1_000_000) + "Used Clock<script>" + tag.String() + "</div></script></div></div>"
+		if err := (activityHTMLEx{}).Extract("MyActivity.html", strings.NewReader(doc), func(r provider.RawRecord) error {
+			if n++; !bytes.Contains(r.Payload, []byte("Used Clock")) || bytes.Contains(r.Payload, []byte("text_cut")) {
+				t.Errorf("%.200s", r.Payload)
+			}
+			return nil
+		}); err != nil || n != 1 {
+			t.Errorf("%d records, %v", n, err)
+		}
+		return time.Since(start)
+	}
+	small, large := read(""), read(tag.String())
+	if t.Logf("%v after a large tag, %v without", large, small); large > 4*small+time.Second/2 {
+		t.Error("a large tag slows down what follows")
+	}
+}
+
 func TestHostileActivityHTML(t *testing.T) {
 	const mb = 1 << 20
 	for name, tc := range map[string]struct {
