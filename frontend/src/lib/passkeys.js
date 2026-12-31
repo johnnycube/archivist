@@ -3,6 +3,7 @@
 // back into JSON. Browsers do both themselves by now
 // (PublicKeyCredential.parseCreationOptionsFromJSON, credential.toJSON); the
 // conversions here are the same thing for the ones that do not.
+import { m } from '#lib/paraglide/messages.js';
 
 // passkeysSupported(win) says whether this browser can use passkeys at all.
 export function passkeysSupported(win = globalThis) {
@@ -103,14 +104,14 @@ export function passkeyError(e) {
   switch (e && e.name) {
     case 'NotAllowedError':
     case 'AbortError':
-      return 'Nothing was chosen: the request was cancelled or timed out.';
+      return m.passkey_error_cancelled();
     case 'InvalidStateError':
-      return 'This device already holds a passkey for this account.';
+      return m.passkey_error_exists();
     case 'SecurityError':
-      return 'Passkeys do not work at this address. They need the address the server was set up for, over https.';
+      return m.passkey_error_address();
     case 'NotSupportedError':
-      return 'This device cannot make the kind of passkey the server asks for.';
+      return m.passkey_error_unsupported();
     default:
-      return (e && e.message) || 'The passkey could not be used.';
+      return (e && e.message) || m.passkey_error_failed();
   }
 }

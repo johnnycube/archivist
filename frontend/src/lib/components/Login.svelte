@@ -1,6 +1,8 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '#lib/api.js';
+  import { MIN_PASSWORD } from '#lib/passwordreset.js';
   import { cleanCode } from '#lib/twofactor.js';
   import { getPasskey, passkeyError, passkeysSupported } from '#lib/passkeys.js';
 
@@ -26,21 +28,19 @@
 
   // Why an OIDC login came back here (the callback redirects to /?auth_error=).
   const AUTH_ERRORS = {
-    expired: 'The login attempt expired or did not match; try again.',
-    denied: 'The identity provider refused the login.',
-    no_account: 'There is no account for this login. Ask the operator to create one.',
-    no_email: 'The identity provider did not supply an email address.',
-    email_in_use:
-      'An account with this email already exists. Log in with its password, then link the provider on the account page.',
-    email_unverified:
-      'The identity provider has not verified your email address, so no account can be created from it.',
-    failed: 'Login with the identity provider failed; try again.'
+    expired: () => m.login_error_expired(),
+    denied: () => m.login_error_denied(),
+    no_account: () => m.login_error_no_account(),
+    no_email: () => m.login_error_no_email(),
+    email_in_use: () => m.login_error_email_in_use(),
+    email_unverified: () => m.login_error_email_unverified(),
+    failed: () => m.login_error_failed()
   };
 
   onMount(async () => {
     const code = new URLSearchParams(location.search).get('auth_error');
     if (code) {
-      error = AUTH_ERRORS[code] || AUTH_ERRORS.failed;
+      error = (Object.hasOwn(AUTH_ERRORS, code) ? AUTH_ERRORS[code] : AUTH_ERRORS.failed)();
       history.replaceState(null, '', location.pathname);
     }
     try {
@@ -122,20 +122,23 @@
 <main class="wrap">
   <img class="logo" src="/favicon.svg" alt="" width="56" height="56" />
   <div class="kicker" style="text-align:center">Archivist</div>
-  <h1>Your personal archive</h1>
+  <h1>{m.login_title()}</h1>
   <div class="card">
     {#if signup && mode !== 'forgot'}
       <div class="tabs">
-        <button class:sel={mode === 'login'} on:click={() => (mode = 'login')}>Log in</button>
-        <button class:sel={mode === 'signup'} on:click={() => (mode = 'signup')}>Sign up</button>
+        <button class:sel={mode === 'login'} on:click={() => (mode = 'login')}>
+          {m.action_log_in()}
+        </button>
+        <button class:sel={mode === 'signup'} on:click={() => (mode = 'signup')}>
+          {m.action_sign_up()}
+        </button>
       </div>
     {/if}
     {#if needCode}
       <p class="muted step">
-        Enter the six-digit code from your authenticator app for {email}, or one of your recovery
-        codes.
+        {m.login_code_intro({ email })}
       </p>
-      <label for="auth-code">Code</label>
+      <label for="auth-code">{m.login_code()}</label>
       <input
         id="auth-code"
         inputmode="numeric"
@@ -151,7 +154,7 @@
         disabled={busy || !code}
         on:click={submit}
       >
-        Log in
+        {m.action_log_in()}
       </button>
       <button
         style="width:100%;margin-top:8px"
@@ -160,24 +163,23 @@
           error = '';
         }}
       >
-        Back
+        {m.action_back()}
       </button>
       {#if error}<div class="err">{error}</div>{/if}
     {:else if mode === 'forgot'}
       {#if resetSent}
         <p class="muted step">
-          If an account has the address {email}, a mail with a link is on its way. The link works
-          once, for 30 minutes. Look in the spam folder too.
+          {m.login_reset_sent({ email })}
         </p>
       {:else}
-        <p class="muted step">Enter the email address of your account to get a link by mail.</p>
-        <label for="reset-email">Email</label>
+        <p class="muted step">{m.login_reset_intro()}</p>
+        <label for="reset-email">{m.login_email()}</label>
         <input
           id="reset-email"
           type="email"
           autocomplete="username"
           bind:value={email}
-          placeholder="you@example.com"
+          placeholder={m.login_email_example()}
           use:focus
           on:keydown={(e) => e.key === 'Enter' && email && requestReset()}
         />
@@ -187,23 +189,28 @@
           disabled={busy || !email}
           on:click={requestReset}
         >
-          Send the link
+          {m.login_reset_send()}
         </button>
         {#if error}<div class="err">{error}</div>{/if}
       {/if}
-      <button style="width:100%;margin-top:8px" on:click={leaveReset}>Back to the login</button>
+      <button style="width:100%;margin-top:8px" on:click={leaveReset}>
+        {m.action_back_to_login()}
+      </button>
     {:else}
-      <label for="auth-email">Email</label>
+      <label for="auth-email">{m.login_email()}</label>
       <input
         id="auth-email"
         type="email"
         autocomplete="username"
         bind:value={email}
-        placeholder="you@example.com"
+        placeholder={m.login_email_example()}
         on:keydown={(e) => e.key === 'Enter' && submit()}
       />
       <label for="auth-password">
-        Password {#if mode === 'signup'}<span class="muted">(min 8 chars)</span>{/if}
+        {m.password()}
+        {#if mode === 'signup'}<span class="muted">
+            {m.password_new_hint({ min: MIN_PASSWORD })}
+          </span>{/if}
       </label>
       <input
         id="auth-password"
@@ -214,7 +221,7 @@
         on:keydown={(e) => e.key === 'Enter' && submit()}
       />
       <button class="primary" style="width:100%;margin-top:10px" disabled={busy} on:click={submit}>
-        {mode === 'login' ? 'Log in' : 'Create account'}
+        {mode === 'login' ? m.action_log_in() : m.action_create_account()}
       </button>
       {#if error}<div class="err">{error}</div>{/if}
       {#if reset && mode === 'login'}
@@ -225,24 +232,24 @@
             error = '';
           }}
         >
-          Forgot your password?
+          {m.login_forgot()}
         </button>
       {/if}
       {#if !signup}
-        <p class="muted hint">New accounts are created by the operator of this server.</p>
+        <p class="muted hint">{m.login_no_signup()}</p>
       {/if}
       {#if providers.length || (passkeys && mode === 'login')}
-        <div class="or"><span>or</span></div>
+        <div class="or"><span>{m.login_or()}</span></div>
       {/if}
       {#if passkeys && mode === 'login'}
         <button class="provider" style="width:100%" disabled={busy} on:click={withPasskey}>
-          Log in with a passkey
+          {m.login_with_passkey()}
         </button>
       {/if}
       {#if providers.length}
         {#each providers as p (p.id)}
           <a class="btn provider" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start'}>
-            Continue with {p.name}
+            {m.login_continue_with({ provider: p.name })}
           </a>
         {/each}
       {/if}

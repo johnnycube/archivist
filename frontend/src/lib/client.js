@@ -3,6 +3,8 @@
 // text, so this is a hint for the account's owner and nothing else; the page
 // renders it as text.
 
+import { m } from '#lib/paraglide/messages.js';
+
 // Order matters: Edge and Opera also say "Chrome", Chrome also says "Safari".
 const BROWSERS = [
   [/\bEdg(?:e|A|iOS)?\//, 'Edge'],
@@ -30,10 +32,10 @@ const first = (table, ua) => {
 
 export function describeClient(ua) {
   const s = typeof ua === 'string' ? ua.trim() : '';
-  if (!s) return 'Unknown device';
+  if (!s) return m.client_unknown();
   const browser = first(BROWSERS, s);
   const system = first(SYSTEMS, s);
-  if (browser && system) return browser + ' on ' + system;
+  if (browser && system) return m.client_on({ browser, system });
   if (browser || system) return browser || system;
   // Not a browser we know: its own name, shortened.
   return s.length > 40 ? s.slice(0, 40) + '…' : s;

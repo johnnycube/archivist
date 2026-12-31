@@ -1,8 +1,10 @@
 <script>
-  import { formatDate, formatDateTime } from '#lib/i18n.js';
+  import { m } from '#lib/paraglide/messages.js';
+  import { formatDate, formatDateTime, formatNumber } from '#lib/i18n.js';
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { describeClient } from '#lib/client.js';
+  import { MIN_PASSWORD } from '#lib/passwordreset.js';
   import { describeActivity } from '#lib/activity.js';
   import Login from '#lib/components/Login.svelte';
   import Header from '#lib/components/Header.svelte';
@@ -40,15 +42,17 @@
 
   // Why linking a provider came back here (/account?link_error=<code>).
   const LINK_ERRORS = {
-    expired: 'The link attempt expired or did not match; try again.',
-    denied: 'The identity provider refused the request.',
-    identity_taken: 'That login already belongs to another account.',
-    failed: 'Linking failed; try again.'
+    expired: () => m.logins_error_expired(),
+    denied: () => m.logins_error_denied(),
+    identity_taken: () => m.logins_error_identity_taken(),
+    failed: () => m.logins_error_failed()
   };
 
   let delPw = '';
   let delConfirm = '';
   let delErr = '';
+  // The phrase is set in bold, wherever a language puts it in the sentence.
+  const deleteLabel = m.account_delete_type({ phrase: '\n' }).split('\n');
   let delBusy = false;
 
   onMount(async () => {
@@ -73,9 +77,9 @@
     if (user) await Promise.all([loadLogins(), loadSessions(), loadActivity()]);
     if (linked) {
       const p = providers.find((x) => x.id === linked);
-      linkMsg = 'Linked ' + (p ? p.name : linked) + '. You can now log in through it.';
+      linkMsg = m.logins_linked({ provider: p ? p.name : linked });
     } else if (failed) {
-      linkErr = LINK_ERRORS[failed] || LINK_ERRORS.failed;
+      linkErr = (Object.hasOwn(LINK_ERRORS, failed) ? LINK_ERRORS[failed] : LINK_ERRORS.failed)();
     }
   });
 
@@ -125,7 +129,7 @@
     sessBusy = s.id;
     try {
       await api.revokeSession(s.id);
-      sessMsg = 'Signed out ' + describeClient(s.client) + '.';
+      sessMsg = m.sessions_signed_out({ device: describeClient(s.client) });
     } catch (e) {
       // Already gone is what was wanted; the reloaded list shows it.
       if (e.status !== 404) sessErr = e.message;
@@ -141,8 +145,7 @@
     sessBusy = 'others';
     try {
       const { revoked } = await api.revokeOtherSessions();
-      sessMsg =
-        revoked === 1 ? 'Signed out one other session.' : `Signed out ${revoked} other sessions.`;
+      sessMsg = m.sessions_others_signed_out({ count: revoked, shown: formatNumber(revoked) });
     } catch (e) {
       sessErr = e.message;
     } finally {
@@ -156,7 +159,7 @@
   function refusal(e) {
     if (e.code === 'reauth_required') {
       reauth = true;
-      return 'Log in again to confirm this (see below), then repeat it within 10 minutes.';
+      return m.reauth_needed();
     }
     return e.message;
   }
@@ -191,7 +194,7 @@
     try {
       await api.unlinkLogin(l.provider, l.subject, linkPw);
       linkPw = '';
-      linkMsg = 'Removed the login. Other devices were signed out.';
+      linkMsg = m.logins_removed();
       await authed();
     } catch (e) {
       linkErr = refusal(e);
@@ -204,13 +207,13 @@
     pwMsg = '';
     pwErr = '';
     if (next !== next2) {
-      pwErr = 'New passwords do not match';
+      pwErr = m.password_not_repeated();
       return;
     }
     pwBusy = true;
     try {
       await api.changePassword(cur, next);
-      pwMsg = 'Password changed. Other devices were signed out.';
+      pwMsg = m.password_changed();
       await Promise.all([loadSessions(), loadActivity()]);
       cur = next = next2 = '';
       user = { ...user, has_password: true };
@@ -223,8 +226,8 @@
 
   async function deleteAccount() {
     delErr = '';
-    if (delConfirm !== 'delete my archive') {
-      delErr = 'Type the confirmation phrase exactly';
+    if (delConfirm !== m.account_delete_phrase()) {
+      delErr = m.account_delete_mistyped();
       return;
     }
     delBusy = true;
@@ -244,33 +247,31 @@
 </script>
 
 {#if !ready}
-  <div class="center muted">Loading…</div>
+  <div class="center muted">{m.loading()}</div>
 {:else if !user}
   <Login on:authed={authed} />
 {:else}
   <Header {user} on:logout={logout} />
 
   <main>
-    <h1 class="vh">Account</h1>
+    <h1 class="vh">{m.nav_account()}</h1>
     <div class="card">
-      <h2>Signed in as</h2>
+      <h2>{m.account_signed_in_as()}</h2>
       <div>{user.email}</div>
     </div>
 
     <div class="card">
-      <h2>{user.has_password ? 'Change password' : 'Set a password'}</h2>
+      <h2>{user.has_password ? m.password_change() : m.password_set_one()}</h2>
       <p class="muted note">
-        {user.has_password
-          ? 'Changing your password signs out every other session.'
-          : 'This account logs in through an identity provider. A password lets you log in without it; setting one signs out every other session. You must have logged in within the last 10 minutes.'}
+        {user.has_password ? m.password_change_note() : m.password_set_note()}
       </p>
       {#if user.has_password}
-        <label for="pw-cur">Current password</label>
+        <label for="pw-cur">{m.password_current()}</label>
         <input id="pw-cur" type="password" bind:value={cur} autocomplete="current-password" />
       {/if}
-      <label for="pw-new">New password (min. 8 characters)</label>
+      <label for="pw-new">{m.password_new_long({ min: MIN_PASSWORD })}</label>
       <input id="pw-new" type="password" bind:value={next} autocomplete="new-password" />
-      <label for="pw-new2">Repeat new password</label>
+      <label for="pw-new2">{m.password_repeat_new()}</label>
       <input id="pw-new2" type="password" bind:value={next2} autocomplete="new-password" />
       <button
         class="primary"
@@ -278,7 +279,7 @@
         disabled={pwBusy || (user.has_password && !cur) || !next}
         on:click={changePassword}
       >
-        Change password
+        {m.password_change()}
       </button>
       {#if pwMsg}<div class="ok">{pwMsg}</div>{/if}
       {#if pwErr}<div class="err">{pwErr}</div>{/if}
@@ -289,29 +290,25 @@
 
     {#if reauth}
       <div class="card">
-        <h2>Log in again to confirm</h2>
+        <h2>{m.reauth_title()}</h2>
         <p class="muted note">
-          This account has no password, so changes like this one are confirmed by a recent login.
-          Log in through your provider again, come back to this page and repeat the change within 10
-          minutes.
+          {m.reauth_note()}
         </p>
         {#each reauthProviders as p (p.id)}
           <a class="relogin" href={'/api/auth/oidc/' + encodeURIComponent(p.id) + '/start?fresh=1'}>
-            Continue with {p.name}
+            {m.login_continue_with({ provider: p.name })}
           </a>
         {:else}
-          <p class="muted note">Log out, log in again, and come back to this page.</p>
+          <p class="muted note">{m.reauth_no_provider()}</p>
         {/each}
       </div>
     {/if}
 
     {#if providers.length || logins.length}
       <div class="card">
-        <h2>Linked logins</h2>
+        <h2>{m.logins_title()}</h2>
         <p class="muted note">
-          Each linked login can open this account, as your password does. Remove any you do not
-          recognise; removing one signs out every other session. Linking takes you to the provider
-          and back.
+          {m.logins_note()}
         </p>
         {#each logins as l (l.provider + '/' + l.subject)}
           <div class="provider">
@@ -319,33 +316,35 @@
               {l.provider_name || l.provider}
               <span class="muted detail">
                 {l.email || l.subject}{linkedDate(l.linked_at)
-                  ? ' · linked ' + linkedDate(l.linked_at)
-                  : ''}{l.provider_name ? '' : ' · provider no longer configured'}
+                  ? ' · ' + m.logins_linked_on({ date: linkedDate(l.linked_at) })
+                  : ''}{l.provider_name ? '' : ' · ' + m.logins_provider_gone()}
               </span>
             </span>
             <button
               disabled={!!linkBusy || (user.has_password && !linkPw)}
               on:click={() => unlink(l)}
             >
-              {linkBusy === l.provider + '/' + l.subject ? 'Removing…' : 'Remove'}
+              {linkBusy === l.provider + '/' + l.subject ? m.action_removing() : m.action_remove()}
             </button>
           </div>
         {/each}
         {#each providers as p (p.id)}
           <div class="provider">
             <span>
-              {logins.some((l) => l.provider === p.id) ? 'Another login at ' + p.name : p.name}
+              {logins.some((l) => l.provider === p.id)
+                ? m.logins_another({ provider: p.name })
+                : p.name}
             </span>
             <button
               disabled={!!linkBusy || (user.has_password && !linkPw)}
               on:click={() => link(p.id)}
             >
-              {linkBusy === p.id ? 'Opening…' : 'Link'}
+              {linkBusy === p.id ? m.action_opening() : m.action_link()}
             </button>
           </div>
         {/each}
         {#if user.has_password}
-          <label for="link-pw">Password (confirms linking or removing a login)</label>
+          <label for="link-pw">{m.logins_password()}</label>
           <input id="link-pw" type="password" bind:value={linkPw} autocomplete="current-password" />
         {/if}
         {#if linkMsg}<div class="ok">{linkMsg}</div>{/if}
@@ -354,32 +353,35 @@
     {/if}
 
     <div class="card">
-      <h2>Sessions</h2>
+      <h2>{m.sessions_title()}</h2>
       <p class="muted note">
-        Where this account is signed in. Sign out any you do not recognise, then change your
-        password. The device name is what the browser reported at login.
+        {m.sessions_note()}
       </p>
       {#each sessions as s (s.id)}
         <div class="provider">
           <span>
-            {describeClient(s.client)}{s.current ? ' (this one)' : ''}
+            {s.current
+              ? m.sessions_this_one({ device: describeClient(s.client) })
+              : describeClient(s.client)}
             <span class="muted detail">
-              signed in {when(s.created_at)} · last used {when(s.last_seen_at)}
+              {m.sessions_since({ date: when(s.created_at) })} · {m.sessions_last_used({
+                date: when(s.last_seen_at)
+              })}
             </span>
           </span>
           {#if !s.current}
             <button disabled={!!sessBusy} on:click={() => revokeSession(s)}>
-              {sessBusy === s.id ? 'Signing out…' : 'Sign out'}
+              {sessBusy === s.id ? m.action_signing_out() : m.action_sign_out()}
             </button>
           {/if}
         </div>
       {/each}
       {#if sessFailed}
-        <p class="muted note">The sessions could not be loaded.</p>
+        <p class="muted note">{m.sessions_unavailable()}</p>
       {/if}
       {#if sessions.length > 1}
         <button disabled={!!sessBusy} on:click={revokeOtherSessions}>
-          {sessBusy === 'others' ? 'Signing out…' : 'Sign out all other sessions'}
+          {sessBusy === 'others' ? m.action_signing_out() : m.sessions_sign_out_others()}
         </button>
       {/if}
       {#if sessMsg}<div class="ok">{sessMsg}</div>{/if}
@@ -388,10 +390,9 @@
 
     {#if activity.length}
       <div class="card">
-        <h2>Recent activity</h2>
+        <h2>{m.activity_title()}</h2>
         <p class="muted note">
-          Logins and changes to this account, newest first. If something here was not you, change
-          your password and sign out the other sessions.
+          {m.activity_note()}
         </p>
         {#each activity.slice(0, 20) as a, i (i)}
           <div class="provider">
@@ -409,35 +410,34 @@
     {/if}
 
     <div class="card">
-      <h2>Export</h2>
+      <h2>{m.export_title()}</h2>
       <p class="muted note">
-        Every event of your archive as one file, one JSON object per line, newest first. The last
-        line says that the export is complete; a file without it was cut off. Photos and other media
-        are not part of it — your original archives are kept on the server.
+        {m.export_note()}
       </p>
       <a class="relogin" href="/api/export/events" download="archivist-events.ndjson">
-        Download events
+        {m.export_download()}
       </a>
     </div>
 
     <div class="card danger">
-      <h2>Delete account</h2>
+      <h2>{m.account_delete_title()}</h2>
       <p class="muted note">
-        Deletes your account and your entire archive — every imported event, media file, and import
-        record. There is no undo.
+        {m.account_delete_note()}
       </p>
       {#if user.has_password}
-        <label for="del-pw">Password</label>
+        <label for="del-pw">{m.password()}</label>
         <input id="del-pw" type="password" bind:value={delPw} autocomplete="current-password" />
       {/if}
-      <label for="del-confirm">Type <strong>delete my archive</strong> to confirm</label>
-      <input id="del-confirm" bind:value={delConfirm} placeholder="delete my archive" />
+      <label for="del-confirm">
+        {deleteLabel[0]}<strong>{m.account_delete_phrase()}</strong>{deleteLabel[1]}
+      </label>
+      <input id="del-confirm" bind:value={delConfirm} placeholder={m.account_delete_phrase()} />
       <button
         class="del"
         disabled={delBusy || (user.has_password && !delPw)}
         on:click={deleteAccount}
       >
-        Delete my account and all data
+        {m.account_delete_button()}
       </button>
       {#if delErr}<div class="err">{delErr}</div>{/if}
     </div>
