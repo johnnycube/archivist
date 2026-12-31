@@ -398,28 +398,26 @@ func (a *activity) content(lines []cellLine) {
 	a.Cut = a.Cut || a.Description != text
 }
 
-// timeLine is where the time is, or the end. Google writes it with a zone; a
-// question can have a time in it, a line of a log, but seldom such a one. A time
-// in a form that is not known at all is the last line, but of Gemini, where the
-// answer follows.
+// timeLine is where the time is, or the end. The first line is the sentence, and
+// never the time if there are more. Google writes the time with a zone; a
+// question can have one in it, a line of a log, but seldom such a one. It is the
+// last line, but of Gemini, where the answer follows: there the first one counts.
 func timeLine(lines []cellLine, answers bool) int {
-	at, best := len(lines), 0
-	for i, l := range lines {
-		if rank := timeRank(l.String()); rank > best {
-			at, best = i, rank
+	first := min(1, max(len(lines)-1, 0))
+	at, best := len(lines), 1
+	for i, l := range lines[first:] {
+		if rank := timeRank(l.String()); rank > best || rank == best && (!answers || at == len(lines)) {
+			at, best = first+i, rank
 		}
 	}
-	if best > 0 || len(lines) < 2 {
+	if at < len(lines) || len(lines) < 2 {
 		return at
 	}
-	looksLikeOne := func(l cellLine) bool { s := l.String(); return len(s) <= maxLineBytes/2 && timeLikeRe.MatchString(s) }
-	if !answers {
-		if looksLikeOne(lines[len(lines)-1]) {
-			return len(lines) - 1
-		}
-		return at
+	// In a form that is not known.
+	if last := len(lines) - 1; !answers && timeLikeRe.MatchString(clip(lines[last].String(), maxLineBytes)) {
+		return last
 	}
-	if i := slices.IndexFunc(lines[1:], looksLikeOne); i >= 0 {
+	if i := slices.IndexFunc(lines[1:], func(l cellLine) bool { _, ok := unreadTime(l.String()); return ok }); answers && i >= 0 {
 		return i + 1
 	}
 	return at
@@ -487,9 +485,11 @@ func (a *activity) section(kind string, lines []cellLine) {
 
 var (
 	// What looks like a time: a year and a clock.
-	timeLikeRe = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
-	zoneRe     = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+-]\d[\d:]*)$`)
-	hoursRe    = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
+	timeLikeRe   = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
+	zoneRe       = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+−-]\d[\d:]*)$`)
+	unreadTimeRe = regexp.MustCompile(`^(.{0,60}?)\d{1,2}[:.]\d{2}[:.]\d{2}(?: ?[AaPp]\.? ?[Mm]\.?)?(?: (\S{1,12}))?$`)
+	yearRe       = regexp.MustCompile(`\d{4}`)
+	hoursRe      = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
 	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
 	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
@@ -532,12 +532,30 @@ func timeRank(s string) int {
 	_, _, ok := localTime(s)
 	last := s[strings.LastIndexByte(s, ' ')+1:]
 	switch {
-	case zoneRe.MatchString(last) && !logLevels[last] && (ok || len(s) <= 80 && timeLikeRe.MatchString(s)):
+	case ok && zoneRe.MatchString(last) && !logLevels[last]:
 		return 2
 	case ok:
 		return 1
 	}
+	if zone, isTime := unreadTime(s); isTime {
+		if _, known := zoneOffset(zone); known && zone != "" {
+			return 2
+		}
+	}
 	return 0
+}
+
+// unreadTime tells whether s is nothing but a time in a language that is not
+// read: a few words with a year, a clock with seconds, and a zone.
+func unreadTime(s string) (zone string, ok bool) {
+	if len(s) < minTimeBytes || len(s) > maxLineBytes/2 {
+		return "", false
+	}
+	m := unreadTimeRe.FindStringSubmatch(s)
+	if m == nil || !yearRe.MatchString(m[1]) || len(strings.Fields(m[1])) > 6 {
+		return "", false
+	}
+	return m[2], true
 }
 
 const minTimeBytes = len("1/1/2024 1:01:01")
@@ -604,7 +622,7 @@ func localDate(s string) (year int, month time.Month, day int, ok bool) {
 		switch {
 		case number(f) >= 0:
 			numbers = append(numbers, f)
-		case strings.EqualFold(f, "de"): // 2 de mar. de 2024
+		case strings.EqualFold(f, "de"), strings.EqualFold(f, "à"): // 2 de mar. de 2024, 2 mars 2024 à 15:04:05
 		case month != 0 || monthNamed(f) == 0:
 			return 0, 0, 0, false
 		default:

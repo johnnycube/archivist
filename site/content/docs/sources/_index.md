@@ -7,7 +7,7 @@ weight: 40
 
 Archivist reads the official data exports of 16 services. In the EU and the UK the GDPR obliges them to hand you your
 data, and most offer the same file everywhere. Read the page of a service before you request its export: where there is a
-choice of format, the preselected one is often HTML, which Archivist cannot read.
+choice of format, the preselected one is often HTML, which Archivist reads only from Google.
 
 | Service | Choose | Usual waiting time |
 |---|---|---|

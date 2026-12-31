@@ -70,7 +70,9 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   of My Activity and the YouTube history is read from a layout known from
   public descriptions, not from a real export: its times are in whole seconds
   with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning), and
-  its ids are not those of the JSON flavour. Google Chat's `created_date` and the
+  its ids are not those of the JSON flavour. Blank lines and indentation of a
+  question to Gemini are lost, and a question with a line that is a whole time
+  with a zone gets that one. Google Chat's `created_date` and the
   My Activity sentence frames are only understood in English and German (the
   search query is still read from the URL in any language); other languages
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
@@ -106,7 +108,7 @@ as an ordering, not as precise figures.
 
 | # | Platform | Users (MAU) | Export | What it would add | Effort |
 |---|---|---|---|---|---|
-| 1 | **Google Takeout** (YouTube, Search, Maps, Chrome, Gemini) | YouTube 2.5–2.85 B | ZIP, split into 2–50 GB parts; JSON/CSV/HTML selectable per product | `youtube.watch`, `.search`, `.comment`, `.subscribe`, `.like`, playlists; later `google.search`, Maps timeline, `gemini.message`. First big `consumption` source | Medium. Multi-part import already exists. Must require JSON for My Activity (the default is HTML) |
+| 1 | **Google Takeout** (YouTube, Search, Maps, Chrome, Gemini) | YouTube 2.5–2.85 B | ZIP, split into 2–50 GB parts; JSON/CSV/HTML selectable per product | `youtube.watch`, `.search`, `.comment`, `.subscribe`, `.like`, playlists; later `google.search`, Maps timeline, `gemini.message`. First big `consumption` source | Medium. Multi-part import already exists. JSON is better for My Activity; the default, HTML, is read too |
 | 2 | **WhatsApp** | 2.8–3 B | Per-chat "Export chat" → ZIP with `_chat.txt` + media. No whole-account export (the "account info" report has no messages) | `whatsapp.message` — for most people the most valuable history there is | Medium. Plain-text parser; the line/date format depends on phone locale and OS, so it needs a tolerant parser and fixtures per variant. One upload per chat |
 | 3 | **TikTok** | ~2 B | ZIP with one large `user_data_tiktok.json` (JSON must be chosen; default is TXT) | watch history, likes, favourites, comments, DMs, searches, own posts (as links), follows | Low–medium. Deeply nested arrays in a single file — what `bundle.StreamJSONArrays` is for |
 | 4 | **Telegram** | ~1 B | Telegram Desktop → "Export Telegram data" → `result.json` + media folders (a folder; the user zips it) | `telegram.message` across private chats, groups and channels, contacts | Low–medium. One big JSON; message `text` is a string *or* an array of entities |

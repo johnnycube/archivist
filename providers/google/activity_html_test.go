@@ -107,7 +107,7 @@ func TestLocalTime(t *testing.T) {
 		"2 mars 2024, 09 h 04 min 05 s HNE":  want,
 		"Mar 2, 2024, 7:34:05 PM IST":        want + " IST: more than one zone",
 		"Mar 2, 2024, 8:04:05 AM CST":        want + " CST: more than one zone",
-		"2 mars 2024 à 15:04:05 CET":         "",
+		"2 mars 2024 à 15:04:05 CET":         want,
 		"Mar 2, 2024, 7:34:05 PM GMT+05:30":  want,
 		"Mar 2, 2024, 10:34:05 AM GMT-3:30":  want,
 		"Mar 2, 2024, 12:04:05 AM UTC":       "2024-03-02T00:04:05Z",
@@ -192,8 +192,6 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-// A page as long as a person's life is read as a stream, and nothing in it
-// takes long or much memory.
 // The time of a question to Gemini stands between it and the answer.
 func TestTimeOfAQuestion(t *testing.T) {
 	const answer = "<br><p>Answer one</p><p>two</p>"
@@ -207,6 +205,11 @@ func TestTimeOfAQuestion(t *testing.T) {
 		"after a level":     {"Prompted why<br>2024-01-02 15:04:05 ERROR<br>9 sty 2026, 15:04:05 CET" + answer, "", "9 sty 2026, 15:04:05 CET", "why\n2024-01-02 15:04:05 ERROR"},
 		"before one":        {"Prompted hi<br>Mar 9, 2024, 3:04:05 PM WIB<br><p>Answer one</p><p>two</p><p>2024-01-02 15:04:05 UTC</p>", "2024-03-09T15:04:05Z", "", ""},
 		"Korean before one": {"Prompted hi<br>2026. 3. 9. 오후 3:04:05 KST<br>2024-01-02 15:04:05 UTC", "", "2026. 3. 9. 오후 3:04:05 KST", ""},
+		"in the question":   {"Prompted convert 2024-01-02 15:04 UTC to CET<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "convert 2024-01-02 15:04 UTC to CET"},
+		"a status":          {"Prompted why<br>server 2024-01-02 15:04 rebooted OK<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "why\nserver 2024-01-02 15:04 rebooted OK"},
+		"other minus":       {"Prompted why<br>2024-01-02 15:04:05<br>9 mars 2024, 09:04:05 UTC−5" + answer, "2024-03-09T14:04:05Z", "", "why\n2024-01-02 15:04:05"},
+		"Chinese":           {"Prompted hi<br>2024年1月2日 下午3:04:05 CST" + answer, "", "2024年1月2日 下午3:04:05 CST", "hi"},
+		"unknown zone":      {"Prompted hi<br>2 sty 2024, 15:04:05 XYZT" + answer, "", "2 sty 2024, 15:04:05 XYZT", "hi"},
 		"at the limit":      {full + "<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -223,6 +226,23 @@ func TestTimeOfAQuestion(t *testing.T) {
 				t.Errorf("at %q, time %q, body %.80q, %v", at, kept, ev.Body, ev.Metadata["description"])
 			}
 		})
+	}
+}
+
+// A title or a search that looks like a time is none.
+func TestTitleThatLooksLikeATime(t *testing.T) {
+	const at = "Mar 9, 2024, 3:04:05 PM CET"
+	for _, title := range []string{"Tagesschau 02.01.2024 20:00 HD", "Best of 2023 Mix 10:30 HD", "Jan 2, 2024, 3:04:05 PM CET", "2 sty 2024, 15:04:05 CET"} {
+		evs := readActivity(t, activityHTMLEx{}, "Takeout/YouTube and YouTube Music/history/watch-history.html", strings.NewReader(
+			htmlCell("YouTube", `Watched <a href="https://www.youtube.com/watch?v=abc">`+title+`</a><br><a href="https://www.youtube.com/channel/x">`+title+`</a><br>`+at, "")))
+		if len(evs) != 1 || evs[0].Title != title || evs[0].OccurredAt.Format(time.RFC3339) != "2024-03-09T14:04:05Z" || evs[0].Metadata["channel"] != title {
+			t.Errorf("%s: %+v", title, evs)
+		}
+	}
+	evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Search/MyActivity.html", strings.NewReader(
+		htmlCell("Search", `Searched for <a href="https://www.google.com/search?q=x">2024-01-02 15:04 UTC to CET</a><br>`+at, "")))
+	if len(evs) != 1 || evs[0].Type != "google.search" || evs[0].OccurredAt.IsZero() {
+		t.Errorf("%+v", evs)
 	}
 }
 
@@ -292,6 +312,8 @@ func TestLargeTag(t *testing.T) {
 	}
 }
 
+// A page as long as a person's life is read as a stream, and nothing in it
+// takes long or much memory.
 func TestHostileActivityHTML(t *testing.T) {
 	const mb = 1 << 20
 	for name, tc := range map[string]struct {
