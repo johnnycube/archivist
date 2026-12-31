@@ -1,6 +1,8 @@
 // Tags: the labels a user puts on their events (the `tags` part of
 // POST /api/events/{id}/annotation, GET /api/tags, the `tag` filter).
 // The rules mirror the server's (app.NormalizeTags), which decides.
+import { m } from '#lib/paraglide/messages.js';
+import { formatNumber } from './i18n.js';
 
 export const MAX_TAG_BYTES = 64;
 export const MAX_TAGS = 20;
@@ -32,14 +34,14 @@ function badTagChar(ch) {
 // problem: adding it changes nothing.
 export function tagProblem(tag, tags = []) {
   const t = normalizeTag(tag);
-  if (!t) return 'A tag needs at least one character.';
-  if (t.includes(',')) return 'A tag cannot contain a comma.';
-  if ([...t].some(badTagChar))
-    return 'A tag cannot contain control or invisible formatting characters.';
+  if (!t) return m.tag_empty();
+  if (t.includes(',')) return m.tag_comma();
+  if ([...t].some(badTagChar)) return m.tag_control();
   const bytes = new TextEncoder().encode(t).length;
   if (bytes > MAX_TAG_BYTES)
-    return `A tag is at most ${MAX_TAG_BYTES} bytes; this one has ${bytes}.`;
-  if (!tags.includes(t) && tags.length >= MAX_TAGS) return `An event has at most ${MAX_TAGS} tags.`;
+    return m.tag_too_long({ max: formatNumber(MAX_TAG_BYTES), bytes: formatNumber(bytes) });
+  if (!tags.includes(t) && tags.length >= MAX_TAGS)
+    return m.tag_too_many({ max: formatNumber(MAX_TAGS) });
   return '';
 }
 

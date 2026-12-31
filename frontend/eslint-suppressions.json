@@ -1,21 +1,10 @@
 {
   "src/lib/components/Cluster.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 8
-    },
     "svelte/infinite-reactive-loop": {
       "count": 2
     }
   },
-  "src/lib/components/EventCard.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 5
-    }
-  },
   "src/lib/components/EventModal.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 14
-    },
     "svelte/require-each-key": {
       "count": 1
     }
@@ -25,15 +14,7 @@
       "count": 1
     }
   },
-  "src/lib/components/Overview.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 8
-    }
-  },
   "src/lib/components/RangeBar.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 5
-    },
     "complexity": {
       "count": 2
     },
@@ -47,17 +28,11 @@
     }
   },
   "src/lib/components/Sidebar.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 17
-    },
     "svelte/require-each-key": {
       "count": 2
     }
   },
   "src/lib/components/Timeline.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 7
-    },
     "complexity": {
       "count": 1
     },
@@ -68,11 +43,6 @@
   "src/routes/+layout.svelte": {
     "svelte/require-each-key": {
       "count": 1
-    }
-  },
-  "src/routes/+page.svelte": {
-    "archivist/no-hardcoded-text": {
-      "count": 12
     }
   },
   "src/routes/help/exports/+page.svelte": {

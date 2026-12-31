@@ -1,8 +1,10 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatTime } from '#lib/i18n.js';
   import { isImage, mediaUrl, externalUrl, attachmentName } from '#lib/media.js';
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
+  import { categoryName } from '#lib/categories.js';
   import { platform } from '#lib/platform.js';
 
   export let event;
@@ -46,19 +48,24 @@
       {#if time}<span class="mono">{time}</span>{/if}
       <span class="mono dim">{event.type}</span>
       <span class="grow"></span>
-      {#if event.favourite}<span class="star" role="img" title="Favourite" aria-label="Favourite">
+      {#if event.favourite}<span
+          class="star"
+          role="img"
+          title={m.event_favourite()}
+          aria-label={m.event_favourite()}
+        >
           ★
         </span>{/if}
-      <span class="badge cat-{cat}">{cat}</span>
+      <span class="badge cat-{cat}">{categoryName(cat)}</span>
     </div>
     <button class="open" type="button">
       {#if event.title}<span class="title">{event.title}</span>{:else}<span class="vh">
-          {event.body ? event.body.slice(0, 80) : 'Open this ' + event.type + ' event'}
+          {event.body ? event.body.slice(0, 80) : m.event_open({ type: event.type })}
         </span>{/if}
     </button>
-    {#if event.note}<div class="note" title="Your note">✎ {event.note}</div>{/if}
+    {#if event.note}<div class="note" title={m.event_your_note()}>✎ {event.note}</div>{/if}
     {#if event.tags?.length}
-      <div class="tags" title="Your tags">
+      <div class="tags" title={m.event_your_tags()}>
         {#each event.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
       </div>
     {/if}
@@ -94,13 +101,15 @@
       target={mediaUrl(event, file.i) ? undefined : '_blank'}
       rel={mediaUrl(event, file.i) ? undefined : 'noopener noreferrer'}
       on:click|stopPropagation
-      title="{mediaUrl(event, file.i) ? 'Download' : 'Open (external)'} {attachmentName(file.m)}"
+      title={mediaUrl(event, file.i)
+        ? m.attachment_download({ name: attachmentName(file.m) })
+        : m.attachment_open({ name: attachmentName(file.m) })}
     >
       📎 <span class="fname">{attachmentName(file.m)}</span>{#if files.length > 1}
         +{files.length - 1}{/if}
     </a>
   {:else if file}
-    <span class="file" title="Not stored with the import">
+    <span class="file" title={m.attachment_not_stored_title()}>
       📎 <span class="fname">{attachmentName(file.m)}</span>
     </span>
   {/if}

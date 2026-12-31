@@ -27,6 +27,7 @@ export default mergeConfig(
           'src/lib/annotations.js',
           'src/lib/threads.js',
           'src/lib/tags.js',
+          'src/lib/categories.js',
           'src/lib/i18n.js',
           'src/lib/richtext.js',
           'src/lib/exportGuides.js'

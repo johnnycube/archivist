@@ -2,9 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import settings from '../../project.inlang/settings.json';
 import {
+  calendarCaps,
+  calendarName,
   formatDate,
   formatDateTime,
   formatNumber,
+  formatShortNumber,
   formatTime,
   readLocale,
   regionFor
@@ -95,6 +98,21 @@ describe('formats', () => {
     expect(formatTime(at.toISOString())).toBe('21:05');
     expect(formatDateTime(at)).toBe('31.12.2026, 21:05:00');
     expect(formatDateTime(at, { month: 'long' })).toBe('Dezember');
+  });
+  it('name months and shorten numbers in the language shown, not the browser’s', () => {
+    browser(null, ['de-DE']);
+    expect(calendarName(at, { month: 'long', year: 'numeric' })).toBe('December 2026');
+    expect(calendarCaps(at, { month: 'short', year: '2-digit' })).toBe('DEC 26');
+    expect([950, 1234, 12345, 1234567].map(formatShortNumber)).toEqual([
+      '950',
+      '1.2K',
+      '12K',
+      '1.2M'
+    ]);
+    shown = 'de';
+    browser(null, ['de-AT']);
+    expect(calendarName(new Date(2026, 0, 5), { month: 'long' })).toBe('Jänner');
+    expect(formatShortNumber(1234567)).toMatch(/^1,2\sMio\.$/);
   });
   it('are those of the browser in English', () => {
     browser(null, ['de-DE']);

@@ -1,5 +1,6 @@
 // Platform identity: brand color + glyph per source. Single source of truth for
 // color-coding events across the timeline, sidebar, and modal.
+import { m } from '#lib/paraglide/messages.js';
 export const PLATFORMS = {
   reddit: { label: 'Reddit', color: '#ff4500', glyph: 'R' },
   twitter: { label: 'Twitter / X', color: '#1d9bf0', glyph: 'X' },
@@ -22,7 +23,7 @@ export const PLATFORMS = {
 export function platform(sourceId) {
   return (
     PLATFORMS[sourceId] || {
-      label: sourceId || 'unknown',
+      label: sourceId || m.source_unknown(),
       color: '#8b93a7',
       glyph: (sourceId || '?')[0].toUpperCase()
     }

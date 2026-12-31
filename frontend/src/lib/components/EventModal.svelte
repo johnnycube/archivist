@@ -1,8 +1,10 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatDateTime } from '#lib/i18n.js';
   import { isImage, mediaUrl, externalUrl, attachmentName } from '#lib/media.js';
   import { safeHref } from '#lib/url.js';
   import { createEventDispatcher } from 'svelte';
+  import { categoryName } from '#lib/categories.js';
   import { platform } from '#lib/platform.js';
   import { api } from '#lib/api.js';
   import { applyAnnotation, changed, noteProblem } from '#lib/annotations.js';
@@ -103,11 +105,7 @@
 
   // Leaving with a note that was typed and not saved asks first.
   function mayLeave() {
-    return (
-      !dirty ||
-      (event?.note || '') === note.trim() ||
-      confirm('Discard the note you have not saved?')
-    );
+    return !dirty || (event?.note || '') === note.trim() || confirm(m.event_discard_note());
   }
   function close() {
     if (mayLeave()) dispatch('close');
@@ -155,7 +153,7 @@
   $: when =
     event?.occurred_at && !event.occurred_at.startsWith('0001')
       ? formatDateTime(event.occurred_at)
-      : 'undated';
+      : m.event_undated();
 </script>
 
 <!-- Escape is taken at the window, wherever the focus is: a key press that is
@@ -182,7 +180,7 @@
     <div class="card inner">
       <div class="row" style="gap:8px">
         <span class="chip">{p.label}</span>
-        <span class="badge cat-{cat}">{cat}</span>
+        <span class="badge cat-{cat}">{categoryName(cat)}</span>
         <span class="type">{event.type}</span>
         <span style="flex:1"></span>
         <button
@@ -190,26 +188,27 @@
           class:on={favourite}
           disabled={saving}
           aria-pressed={favourite}
-          title={favourite ? 'Remove from your favourites' : 'Mark as a favourite'}
+          title={favourite ? m.event_favourite_remove() : m.event_favourite_add()}
           on:click={toggleStar}
         >
-          {favourite ? '★' : '☆'} Favourite
+          {favourite ? '★' : '☆'}
+          {m.event_favourite()}
         </button>
       </div>
-      <h2 id="ev-title" tabindex="-1">{event.title || '(no title)'}</h2>
-      <div class="muted">{event.actor ? 'by ' + event.actor + ' · ' : ''}{when}</div>
+      <h2 id="ev-title" tabindex="-1">{event.title || m.event_no_title()}</h2>
+      <div class="muted">{event.actor ? m.event_by({ name: event.actor }) + ' · ' : ''}{when}</div>
       {#if event.media && event.media.length}
         {#if isImage(event.media[0]) && mediaUrl(event, 0) && !imgBroken}
           <img
             class="mimg"
             src={mediaUrl(event, 0)}
-            alt="attached media"
+            alt={m.attachment_alt()}
             on:error={() => (imgBroken = true)}
           />
         {/if}
         <ul class="files">
-          {#each event.media as m, i}
-            {#if !isImage(m) || i > 0 || !mediaUrl(event, 0) || imgBroken}
+          {#each event.media as file, i}
+            {#if !isImage(file) || i > 0 || !mediaUrl(event, 0) || imgBroken}
               <li>
                 {#if mediaUrl(event, i) || externalUrl(event, i)}
                   <a
@@ -217,13 +216,13 @@
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    📎 {attachmentName(m)}
+                    📎 {attachmentName(file)}
                   </a>{#if !mediaUrl(event, i)}
-                    <span class="muted">(external link)</span>{/if}
+                    <span class="muted">{m.attachment_external()}</span>{/if}
                 {:else}
-                  📎 {attachmentName(m)} <span class="muted">(not stored)</span>
-                {/if}{#if m.mime}
-                  <span class="muted">({m.mime})</span>{/if}
+                  📎 {attachmentName(file)} <span class="muted">{m.attachment_not_stored()}</span>
+                {/if}{#if file.mime}
+                  <span class="muted">({file.mime})</span>{/if}
               </li>
             {/if}
           {/each}
@@ -251,15 +250,15 @@
         </div>
       {/if}
       <div class="mytags">
-        <label for="ev-tag">Your tags</label>
+        <label for="ev-tag">{m.event_your_tags()}</label>
         <div class="taglist">
           {#each event.tags || [] as tag (tag)}
             <span class="tag">
               {tag}<button
                 class="x"
                 disabled={saving}
-                aria-label={'Remove the tag ' + tag}
-                title="Remove this tag"
+                aria-label={m.event_tag_remove_named({ tag })}
+                title={m.event_tag_remove()}
                 on:click={() => setTags(event, withoutTag(event.tags, tag))}
               >
                 ×
@@ -271,27 +270,27 @@
             list="ev-known-tags"
             bind:value={newTag}
             on:keydown={tagKey}
-            placeholder="Add a tag, then Enter"
+            placeholder={m.event_tag_hint()}
             autocomplete="off"
           />
           <datalist id="ev-known-tags">
             {#each knownTags as t (t.tag)}<option value={t.tag}></option>{/each}
           </datalist>
-          <button disabled={saving || !newTag.trim()} on:click={addTag}>Add</button>
+          <button disabled={saving || !newTag.trim()} on:click={addTag}>{m.action_add()}</button>
         </div>
         {#if tagError}<div class="err" style="margin:4px 0 0">{tagError}</div>{/if}
       </div>
       <div class="mynote">
-        <label for="ev-note">Your note</label>
+        <label for="ev-note">{m.event_your_note()}</label>
         <textarea
           id="ev-note"
           rows="3"
           bind:value={note}
           disabled={saving}
-          placeholder="Only you see this. It is not part of the imported data."></textarea>
+          placeholder={m.event_note_hint()}></textarea>
         <div class="row" style="gap:8px">
           <button class="primary" disabled={saving || !dirty} on:click={saveNote}>
-            Save the note
+            {m.event_note_save()}
           </button>
           {#if noteError}<span class="err" style="margin:0">{noteError}</span>{/if}
         </div>
@@ -299,11 +298,11 @@
       <pre>{JSON.stringify(meta, null, 2)}</pre>
       <div class="row" style="justify-content:flex-end">
         {#if hasThread(event) && !inThread}
-          <button on:click={showThread} title="Show only the events of this conversation">
-            Show the conversation
+          <button on:click={showThread} title={m.event_thread_note()}>
+            {m.event_thread()}
           </button>
         {/if}
-        <button on:click={() => close()}>Close</button>
+        <button on:click={() => close()}>{m.action_close()}</button>
       </div>
     </div>
   </dialog>

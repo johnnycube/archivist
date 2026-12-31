@@ -52,3 +52,12 @@ export const formatDateTime = (d, options) => new Date(d).toLocaleString(region(
 export const formatDate = (d) => new Date(d).toLocaleDateString(region());
 export const formatTime = (d) =>
   new Date(d).toLocaleTimeString(region(), { hour: '2-digit', minute: '2-digit' });
+
+// Names of months and weekdays, and short numbers with their words (12K), in
+// the language of the interface: a page in English does not say "Dez" or "Mio.",
+// whatever the browser formats dates with.
+const words = () => region() ?? baseLocale;
+
+export const calendarName = (d, options) => new Date(d).toLocaleDateString(words(), options);
+export const calendarCaps = (d, options) => calendarName(d, options).toLocaleUpperCase(words());
+export const formatShortNumber = (n) => n.toLocaleString(words(), { notation: 'compact' });

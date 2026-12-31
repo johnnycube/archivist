@@ -1,5 +1,6 @@
 <script>
-  import { formatNumber } from '#lib/i18n.js';
+  import { m } from '#lib/paraglide/messages.js';
+  import { calendarCaps, formatNumber } from '#lib/i18n.js';
   import { createEventDispatcher } from 'svelte';
   import { platform, chartColor, CHART_STACK } from '#lib/platform.js';
 
@@ -16,7 +17,6 @@
   export let to = '';
 
   const DAY = 86400000;
-  const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
   let scaleMode = 'auto'; // auto | linear | log  (see useLog below)
 
@@ -72,12 +72,9 @@
 
   function labelOf(key, g) {
     if (g === 'year') return key;
-    if (g === 'month') {
-      const [y, m] = key.split('-');
-      return `${MON[+m - 1]} ${y.slice(2)}`;
-    }
-    const [, m, d] = key.split('-');
-    return `${MON[+m - 1]} ${d}`;
+    const options =
+      g === 'month' ? { month: 'short', year: '2-digit' } : { month: 'short', day: '2-digit' };
+    return calendarCaps(bucketStart(key, g), { ...options, timeZone: 'UTC' });
   }
 
   $: buckets = buildBuckets(domainDays, gran, domFrom, domTo);
@@ -264,39 +261,55 @@
   $: hovered = hoverIdx >= 0 ? buckets[hoverIdx] : null;
   $: tipX = Math.max(70, Math.min(plotW - 70, hoverX));
 
-  const scaleTitle = {
-    auto: 'Auto: log scale when one bucket or source dwarfs the rest (≥ 20× the median bucket, or ≥ 90 % of all events)',
-    linear: 'Linear stacked bars — segments add up to the bucket total',
-    log: 'Log scale — one row per source on a shared log1p axis; true counts in the tooltip'
+  // What one bar stands for, as "peak 5 / day" and "events per day" say it.
+  const UNIT = {
+    day: () => m.overview_day(),
+    week: () => m.overview_week(),
+    month: () => m.overview_month(),
+    year: () => m.overview_year()
   };
+  const PER_UNIT = {
+    day: () => m.overview_per_day(),
+    week: () => m.overview_per_week(),
+    month: () => m.overview_per_month(),
+    year: () => m.overview_per_year()
+  };
+  const peak = (n, g) => m.overview_peak({ shown: formatNumber(n), unit: UNIT[g]() });
+
+  const SCALES = [
+    { id: 'auto', label: () => m.overview_auto(), title: () => m.overview_auto_note() },
+    { id: 'linear', label: () => m.overview_linear(), title: () => m.overview_linear_note() },
+    { id: 'log', label: () => m.overview_log(), title: () => m.overview_log_note() }
+  ];
+  function logReason(mode, source) {
+    if (mode !== 'auto') return m.overview_log_chosen();
+    return source
+      ? m.overview_log_source({ source: platform(source).label })
+      : m.overview_log_bucket();
+  }
 </script>
 
 {#if buckets.length}
-  <section class="ov" aria-label="Archive overview: events over time by source">
+  <section class="ov" aria-label={m.overview_title()}>
     <div class="head">
       <span class="mono muted">
-        ARCHIVE · {domFrom} → {domTo} · peak {formatNumber(maxTotal)} / {gran}
+        {m.overview_range({ from: domFrom, to: domTo })} · {peak(maxTotal, gran)}
       </span>
       {#if useLog}
-        <span
-          class="lgbadge mono"
-          title={scaleMode === 'auto'
-            ? `Switched to a log scale automatically: ${dominant ? platform(dominant).label + ' is ≥ 90 % of all events' : 'the busiest bucket is ≥ 20× the median bucket'}. Rows are not stacked; heights are log1p(count) on a shared axis.`
-            : 'Log scale: one row per source, heights are log1p(count) on a shared axis.'}
-        >
-          LOG SCALE{scaleMode === 'auto' ? ' · auto' : ''}
+        <span class="lgbadge mono" title={logReason(scaleMode, dominant)}>
+          {m.overview_log_scale()}{scaleMode === 'auto' ? ` · ${m.overview_automatic()}` : ''}
         </span>
       {/if}
       <span class="grow"></span>
-      <div class="seg" role="group" aria-label="Value scale">
-        {#each [['auto', 'AUTO'], ['linear', 'LIN'], ['log', 'LOG']] as [m, lbl] (m)}
+      <div class="seg" role="group" aria-label={m.overview_scale()}>
+        {#each SCALES as scale (scale.id)}
           <button
-            class:on={scaleMode === m}
-            on:click={() => (scaleMode = m)}
-            title={scaleTitle[m]}
-            aria-pressed={scaleMode === m}
+            class:on={scaleMode === scale.id}
+            on:click={() => (scaleMode = scale.id)}
+            title={scale.title()}
+            aria-pressed={scaleMode === scale.id}
           >
-            {lbl}
+            {scale.label()}
           </button>
         {/each}
       </div>
@@ -309,9 +322,12 @@
             <div
               class="rowlabel"
               style="height:{rowH + ROWGAP}px"
-              title="{platform(s).label}: {formatNumber(
-                perSource[s]
-              )} events in range, peak {formatNumber(rowPeak[s])} / {gran}"
+              title={m.overview_row({
+                count: perSource[s],
+                shown: formatNumber(perSource[s]),
+                source: platform(s).label,
+                peak: peak(rowPeak[s], gran)
+              })}
             >
               <i style="background:{chartColor(s)}"></i>
               <span class="rl-name">{platform(s).label}</span>
@@ -332,8 +348,11 @@
           on:pointerleave={leave}
           role="img"
           aria-label={useLog
-            ? `Small multiples: one bar chart row per source (${sources.map((s) => platform(s).label).join(', ')}) of archived events per ${gran}, log scale, shared time axis. Drag or click to narrow the date range.`
-            : `Stacked bar chart of archived events per ${gran}, colored by source. Drag or click to narrow the date range.`}
+            ? m.overview_chart_rows({
+                sources: sources.map((s) => platform(s).label).join(', '),
+                per: PER_UNIT[gran]()
+              })
+            : m.overview_chart_stacked({ per: PER_UNIT[gran]() })}
         >
           {#if useLog}
             {#each sources as s, r (s)}
@@ -401,7 +420,10 @@
         {#if hovered && !dragging}
           <div class="tip" style="left:{tipX}px">
             <div class="mono tiplabel">
-              {labelOf(hovered.key, gran)} · {formatNumber(hovered.total)} events
+              {labelOf(hovered.key, gran)} · {m.count_events({
+                count: hovered.total,
+                shown: formatNumber(hovered.total)
+              })}
             </div>
             {#each sources as s (s)}
               {#if hovered.by[s]}
@@ -422,7 +444,7 @@
       {/each}
       <span class="grow"></span>
       <span class="mono muted hint">
-        drag or click to narrow the range{useLog ? ' · rows share a log axis' : ''}
+        {m.overview_hint()}{useLog ? ` · ${m.overview_hint_log()}` : ''}
       </span>
     </div>
   </section>
