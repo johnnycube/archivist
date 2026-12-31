@@ -77,7 +77,10 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
   messages only) is not read. Thread and post gates, starter packs and the records
   of other apps on the protocol stay `bluesky.unknown`. A post is linked to its
-  page on bsky.app unless 64 MiB of posts come before the index of the file.
+  page on bsky.app unless too much of the file comes between it and its place in
+  the index (64 MiB, each post counting 400 bytes more than its length). A
+  repository names its account itself, its signature is not checked: one that is
+  made up can replace the profile and lists of an earlier import.
 - **WhatsApp (iOS)**: the chat name exists only in the uploaded ZIP's file
   name. The provider reads it from there (`RawRecord.Archive`) as long as the
   upload keeps WhatsApp's own name (`WhatsApp Chat - <name>.zip`); a renamed

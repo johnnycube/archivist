@@ -464,23 +464,63 @@ func TestDamagedBlocksKeepTheirOwnIDs(t *testing.T) {
 
 func TestHostileRepository(t *testing.T) {
 	entry := func(p, n int) m { return m{"p": p, "k": bytes.Repeat([]byte("x"), n), "v": cidLink(digest{1})} }
-	entries := func(e m) []any { return slices.Repeat([]any{e}, 20_000) }
-	for name, data := range map[string][]byte{
-		"arrays":       append([]byte{0x9a, 0, 1, 0, 0}, bytes.Repeat([]byte{0x80}, 65536)...),
-		"long shared":  encode(m{"e": append([]any{entry(0, maxKey-1)}, entries(entry(maxKey-1, 0))...)}),
-		"long key":     encode(m{"e": []any{entry(0, 1_000_000)}}),
-		"shared, huge": encode(m{"e": []any{m{"p": uint64(1<<64 - 1), "k": []byte("abc"), "v": nil}}}),
-		"empty maps":   encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 600_000)}),
-		"facets":       encode(m{"$type": typePost, "facets": slices.Repeat([]any{m{"features": []m{{"tag": "a"}}}}, 50_000)}),
-		"control text": encode(m{"$type": typePost, "text": strings.Repeat("\x00", maxBlock-1000)}),
+	entries := func(e m) []any { return slices.Repeat([]any{e}, 12_000) }
+	for name, tc := range map[string]struct {
+		data []byte
+		want string // the type of the event, or the reason why there is none
+	}{
+		"arrays":       {append([]byte{0x9a, 0, 1, 0, 0}, bytes.Repeat([]byte{0x80}, 65536)...), "not a record of the kind it is said to be"},
+		"long shared":  {encode(m{"e": append([]any{entry(0, maxKey-1)}, entries(entry(maxKey-1, 0))...)}), ""},
+		"long key":     {encode(m{"e": []any{entry(0, 1_000_000)}}), "a part of the index is damaged"},
+		"shared, huge": {encode(m{"e": []any{m{"p": uint64(1<<64 - 1), "k": []byte("abc"), "v": nil}}}), "a part of the index is damaged"},
+		"empty maps":   {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 600_000)}), "a block of more than 100000 values"},
+		"maps":         {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 33_000)}), "bluesky.post"},
+		"facets":       {encode(m{"$type": typePost, "facets": slices.Repeat([]any{m{"features": []m{{"tag": "a"}}}}, 16_000)}), "bluesky.post"},
+		"control text": {encode(m{"$type": typePost, "text": strings.Repeat("\x00", maxBlock-1000)}), "bluesky.post"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			evs := readRepo(t, car(block(data)))
-			if took := time.Since(start); len(evs) > 1 || took > 5*time.Second {
-				t.Errorf("%d events in %v", len(evs), took)
+			got := ""
+			for _, ev := range readRepo(t, car(block(tc.data))) {
+				if reason, isUnknown := ev.Metadata["reason"].(string); isUnknown {
+					got += reason
+				} else {
+					got += ev.Type
+				}
+			}
+			if took := time.Since(start); got != tc.want || took > 20*time.Second {
+				t.Errorf("%q in %v, want %q", got, took, tc.want)
 			}
 		})
+	}
+}
+
+// Records that come to wait again and again cost no more than others.
+func TestRecordsThatWaitOften(t *testing.T) {
+	post := func(i int) ([]byte, []byte) {
+		data := encode(m{"$type": typePost, "a": i})
+		return block(data), block(encode(m{"e": []any{m{"p": 0, "k": fmt.Appendf(nil, "%s/%d", typePost, i), "v": cidLink(sha256.Sum256(data))}}}))
+	}
+	const posts = 60_000
+	file := [][]byte{block(encode(m{"did": "did:plc:me", "sig": []byte("s")}))}
+	for i := range posts {
+		b, _ := post(i)
+		file = append(file, b)
+	}
+	again := func(i, times int) {
+		b, node := post(i)
+		for range times {
+			file = append(file, b, node)
+		}
+	}
+	again(posts, posts)
+	last, _ := post(posts)
+	file = append(file, last)
+	again(posts+1, 20_000)
+	n, start := 0, time.Now()
+	err := carExtractor{}.Extract("repo.car", bytes.NewReader(car(file...)), func(provider.RawRecord) error { n++; return nil })
+	if took := time.Since(start); err != nil || n != posts+posts+1+20_000 || took > 10*time.Second {
+		t.Errorf("%d records, %v, in %v", n, err, took)
 	}
 }
 

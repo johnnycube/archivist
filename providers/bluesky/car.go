@@ -352,15 +352,32 @@ func (c *carReader) damaged(rec record, block []byte) error {
 // wait for their record, each within a limit of memory.
 type waitingRoom struct {
 	max       int // of heldSize and of pathsSize
-	held      map[digest]record
+	held      map[digest]heldRecord
 	heldSize  int
-	order     []digest // of held, and of some that no longer are
+	order     []turn // of held, and of some that no longer are
+	turns     int
 	paths     map[digest]string
 	pathsSize int
 }
 
+type heldRecord struct {
+	record
+	turn int
+}
+
+// turn is one time a record came to wait. The same one can come and go often.
+type turn struct {
+	of digest
+	n  int
+}
+
+func (w *waitingRoom) waits(t turn) bool {
+	rec, held := w.held[t.of]
+	return held && rec.turn == t.n
+}
+
 func newWaitingRoom(size int) *waitingRoom {
-	return &waitingRoom{max: size, held: map[digest]record{}, paths: map[digest]string{}}
+	return &waitingRoom{max: size, held: map[digest]heldRecord{}, paths: map[digest]string{}}
 }
 
 // hold keeps the record; false says that there is no room for it.
@@ -373,20 +390,23 @@ func (w *waitingRoom) hold(d digest, rec record) bool {
 		return false
 	}
 	rec.Record = slices.Clip(rec.Record)
-	w.held[d], w.order, w.heldSize = rec, append(w.order, d), w.heldSize+size
+	w.turns++
+	w.held[d], w.heldSize = heldRecord{rec, w.turns}, w.heldSize+size
+	w.order = append(w.order, turn{d, w.turns})
 	return true
 }
 
-func (w *waitingRoom) release(d digest) (rec record, waited bool) {
-	if rec, waited = w.held[d]; !waited {
-		return rec, false
+func (w *waitingRoom) release(d digest) (record, bool) {
+	rec, waited := w.held[d]
+	if !waited {
+		return record{}, false
 	}
 	delete(w.held, d)
 	w.heldSize -= heldCost + len(rec.Record)
 	if len(w.order) > 1000 && len(w.order) > 2*len(w.held) {
-		w.order = slices.DeleteFunc(w.order, func(d digest) bool { _, waits := w.held[d]; return !waits })
+		w.order = slices.DeleteFunc(w.order, func(t turn) bool { return !w.waits(t) })
 	}
-	return rec, true
+	return rec.record, true
 }
 
 func (w *waitingRoom) keepPath(d digest, path string) {
@@ -474,13 +494,13 @@ func (c *carReader) found(room *waitingRoom, d digest, path string) error {
 // flush hands on what still waits: at the end no more is known.
 func (c *carReader) flush() error {
 	for _, room := range []*waitingRoom{c.named, c.posts} {
-		for _, d := range room.order {
-			rec, waits := room.held[d]
-			if !waits {
+		for _, t := range room.order {
+			if !room.waits(t) {
 				continue
 			}
-			delete(room.held, d)
-			rec.DID, rec.Path = c.did, room.paths[d]
+			rec := room.held[t.of].record
+			delete(room.held, t.of)
+			rec.DID, rec.Path = c.did, room.paths[t.of]
 			if err := c.emit(rec); err != nil {
 				return err
 			}

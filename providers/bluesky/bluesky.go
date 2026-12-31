@@ -136,13 +136,16 @@ type embed struct {
 }
 
 // known tells whether describeEmbed reads all that the embed can hold.
-func (e embed) known() bool {
+func (e embed) known(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
+	}
 	kind := e.Type
 	if kind == "app.bsky.embed.recordWithMedia" && e.Media != nil {
 		kind = e.Media.Type
 	}
 	switch kind {
-	case "", "app.bsky.embed.images", "app.bsky.embed.gallery", "app.bsky.embed.video", "app.bsky.embed.external", "app.bsky.embed.record":
+	case "app.bsky.embed.images", "app.bsky.embed.gallery", "app.bsky.embed.video", "app.bsky.embed.external", "app.bsky.embed.record":
 		return true
 	}
 	return false
@@ -261,7 +264,7 @@ func describePost(ev *domain.Event, rec record, c content) {
 		e = embed{}
 		e.Type = "not readable"
 	}
-	if !e.known() { // of an app of its own kind; the text is still good
+	if !e.known(c.Embed) { // of an app of its own kind; the text is still good
 		ev.Metadata["embed"] = preview(c.Embed)
 	}
 	links = append(links, describeEmbed(ev, e)...)
@@ -355,7 +358,10 @@ func describeProfile(ev *domain.Event, rec record, c content) {
 	if c.DisplayName != "" {
 		ev.Title += " · " + c.DisplayName
 	}
-	ev.ExternalID = "profile:" + firstNonEmpty(rec.DID, rec.CID)
+	ev.ExternalID = "profile:" + rec.CID
+	if rec.DID != "" && rec.Path == typeProfile+"/self" { // it stays the same one when it is edited
+		ev.ExternalID = "profile:" + rec.DID
+	}
 	set(ev, "did", rec.DID)
 	set(ev, "url", webURL(rec.DID))
 	set(ev, "display_name", c.DisplayName)
