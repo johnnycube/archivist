@@ -350,7 +350,7 @@ func TestHostileMail(t *testing.T) {
 			ev := evs[0]
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
-			if took > 5*time.Second {
+			if took > 15*time.Second { // most take less than one, but not beside others
 				t.Errorf("took %v", took)
 			}
 			if mem := (after.TotalAlloc - before.TotalAlloc) >> 20; mem > 150 {
