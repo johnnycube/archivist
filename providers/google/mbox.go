@@ -20,7 +20,9 @@ import (
 var (
 	separatorRe = regexp.MustCompile(`^From \S+ .*\b\d\d:\d\d(:\d\d)?\b.*\b\d{4}\s*$`)
 	// takeoutSeparatorRe is what Takeout writes. A file that begins with it
-	// has no other, so nothing a sender wrote into a message can pass for one.
+	// has no other. That a message cannot contain one, and so end early and
+	// be followed by another its sender made up, rests on the ">" Takeout
+	// puts before such a line, as for every reader of the format.
 	takeoutSeparatorRe = regexp.MustCompile(`^From \d+@xxx .*\b\d\d:\d\d:\d\d\b.*\b\d{4}\s*$`)
 )
 
@@ -85,6 +87,9 @@ func (m *mailbox) fill() {
 	if err != nil && whole {
 		m.err = err
 	}
+	if whole && len(line) > 0 {
+		line = endLine(line)
+	}
 	start := !m.midLine
 	m.midLine = !whole
 	if start && len(line) > 0 {
@@ -97,14 +102,26 @@ func (m *mailbox) fill() {
 			m.pending, m.blank = m.blank, bytes.Clone(line)
 			return
 		}
-		if quoted := bytes.TrimLeft(line, ">"); len(quoted) < len(line) && bytes.HasPrefix(quoted, []byte("From ")) {
-			line = line[1:]
-		}
+		line = unquote(line)
 	}
 	// line is good until the next read, which is when pending is used up.
-	if m.pending = line; len(m.blank) > 0 {
+	if m.pending = line; len(m.blank) > 0 && len(line) > 0 {
 		m.pending, m.blank = append(m.blank, line...), nil
 	}
+}
+
+// unquote takes away the ">" that was put before a line beginning "From ".
+func unquote(line []byte) []byte {
+	if quoted := bytes.TrimLeft(line, ">"); len(quoted) < len(line) && bytes.HasPrefix(quoted, []byte("From ")) {
+		return line[1:]
+	}
+	return line
+}
+
+// endLine ends a line in "\n", whatever the file has: "\r\n", or nothing at its
+// end. A message is the same bytes then in every export.
+func endLine(line []byte) []byte {
+	return append(bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r")), '\n')
 }
 
 func (m *mailbox) isSeparator(line []byte) bool {

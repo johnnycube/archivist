@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/johnnycube/archivist/internal/domain"
@@ -230,5 +232,58 @@ func TestStreamJSVarArrayRejectsNonArray(t *testing.T) {
 	err := StreamJSVarArray(strings.NewReader(`window.YTD.x.part0 = {}`), func(json.RawMessage) error { return nil })
 	if err == nil {
 		t.Error("expected an error for a file with no array")
+	}
+}
+
+// stuckProvider reads its member as one record.
+type stuckProvider struct{ lineProvider }
+
+func (stuckProvider) Extractors() []provider.Extractor { return []provider.Extractor{stuckExtractor{}} }
+
+type stuckExtractor struct{}
+
+func (stuckExtractor) Match(string) bool { return true }
+
+func (stuckExtractor) Extract(_ string, r io.Reader, _ func(provider.RawRecord) error) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+// cancelAfter cancels the import once so many bytes of the archive were read.
+type cancelAfter struct {
+	io.ReaderAt
+	left   atomic.Int64
+	cancel func()
+}
+
+func (c *cancelAfter) ReadAt(p []byte, off int64) (int, error) {
+	if c.left.Add(-int64(len(p))) < 0 {
+		c.cancel()
+	}
+	return c.ReaderAt.ReadAt(p, off)
+}
+
+// A record can be as long as the archive: an import stops inside it.
+func TestCancelledInsideARecord(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "one.txt", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 8<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	archive := &cancelAfter{ReaderAt: bytes.NewReader(buf.Bytes()), cancel: cancel}
+	archive.left.Store(1 << 20)
+	im := NewImporter(stuckProvider{})
+	_, err = im.ImportParts(ctx, []Part{{Name: "x.zip", ReaderAt: archive, Size: int64(buf.Len())}}, func(domain.Event) error { return nil })
+	if !errors.Is(err, context.Canceled) || archive.left.Load() < -(1<<20) {
+		t.Errorf("err = %v after %d bytes too many; want it cancelled at once", err, -archive.left.Load())
 	}
 }

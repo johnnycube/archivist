@@ -23,7 +23,9 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
@@ -36,12 +38,17 @@ import (
 // kept of it is bounded. Attachments are listed; they stay in the archive.
 
 const (
-	maxMailHeader = 256 << 10 // bytes of a message's header that are read
-	maxMailText   = 4 << 20   // bytes of text and HTML of a message that are read
-	maxMailParts  = 1000
-	maxMailDepth  = 10
-	maxMailList   = 100 // addresses, labels, attachments that are listed
-	maxMailValue  = 300 // bytes of one of them
+	maxMailField = 64 << 10 // bytes of a header field that are read
+	maxMailText  = 4 << 20  // bytes of text and HTML of a message that are read
+	// maxMailWork is how many bytes are looked at for parts, those of a part
+	// in a part once for each. The largest mail Gmail takes has 50 MiB.
+	maxMailWork  = 110 << 20
+	maxMailRaw   = 64 << 10 // bytes shown of a message with parts that has none
+	maxMailParts = 1000
+	maxMailDepth = 10
+	maxMailList  = 100      // addresses, labels, attachments that are listed
+	maxMailValue = 300      // bytes of one of them
+	maxMailMeta  = 32 << 10 // bytes of such a list, as it is stored
 )
 
 type mailEx struct{}
@@ -120,14 +127,15 @@ type mailMessage struct {
 type mailReader struct {
 	msg   mailMessage
 	text  int64 // bytes of text that may still be read
+	work  int64 // of maxMailWork
 	parts int
 }
 
 func readMail(r io.Reader) mailMessage {
 	digest := sha256.New()
 	br := bufio.NewReaderSize(r, mboxBuffer)
-	m := &mailReader{text: maxMailText}
-	m.msg.Header = readMailHeader(br, digest)
+	m := &mailReader{text: maxMailText, work: maxMailWork}
+	m.msg.Header, m.msg.Cut = readMailHeader(br, digest)
 	body := io.TeeReader(br, digest)
 	// More than an event holds would be cut there (domain.Event.Capped, which
 	// counts the event: it is left something to cut).
@@ -147,16 +155,16 @@ var mailFields = []string{
 type mailHeader struct {
 	fields map[string]string
 	digest hash.Hash
-	left   int    // bytes that may still be kept
 	name   string // of the field being read, "" for one that is not kept
 	value  strings.Builder
 	gmail  bool // the field is Gmail's, not the message's
+	cut    bool // a field is longer than what is read of it
 }
 
 // readMailHeader reads up to the empty line. All that is the sender's goes into
 // the digest; what Gmail says of the message can be another in the next export.
-func readMailHeader(br *bufio.Reader, digest hash.Hash) map[string]string {
-	h := &mailHeader{fields: map[string]string{}, digest: digest, left: maxMailHeader}
+func readMailHeader(br *bufio.Reader, digest hash.Hash) (fields map[string]string, cut bool) {
+	h := &mailHeader{fields: map[string]string{}, digest: digest}
 	start := true // of a line; one longer than the buffer comes in pieces
 	for {
 		line, err := br.ReadSlice('\n')
@@ -169,7 +177,8 @@ func readMailHeader(br *bufio.Reader, digest hash.Hash) map[string]string {
 		}
 	}
 	h.end()
-	return cleanHeader(h.fields)
+	digest.Write([]byte{'\n'}) // or a field could move into the text
+	return cleanHeader(h.fields), h.cut
 }
 
 // add takes a line. One that is no field is passed over: old messages and spam
@@ -181,22 +190,23 @@ func (h *mailHeader) add(line []byte, start bool) {
 		field, rest, ok := bytes.Cut(line, []byte(":"))
 		name := textproto.CanonicalMIMEHeaderKey(string(field[:min(len(field), 100)]))
 		h.gmail = ok && (strings.HasPrefix(name, "X-Gm-") || strings.HasPrefix(name, "X-Gmail-"))
-		if ok && contains(mailFields, name) {
+		if _, had := h.fields[name]; ok && !had && contains(mailFields, name) {
 			h.name, text = name, rest
 		}
 	}
 	if h.name != "" {
-		h.value.Write(text[:min(len(text), h.left)])
+		n := min(len(text), maxMailField-h.value.Len())
+		h.value.Write(text[:n])
+		h.cut = h.cut || n < len(text)
 	}
-	h.left -= min(len(line), h.left)
 	if !h.gmail {
 		h.digest.Write(line)
 	}
 }
 
-// end keeps the field that was read, unless there was one of its name.
+// end keeps the field that was read.
 func (h *mailHeader) end() {
-	if _, had := h.fields[h.name]; h.name != "" && !had {
+	if h.name != "" {
 		h.fields[h.name] = strings.TrimSpace(h.value.String())
 	}
 	h.name = ""
@@ -222,13 +232,12 @@ func (m *mailReader) part(h map[string]string, r io.Reader, depth int) partText 
 	m.parts++
 	kind, params := mediaType(h["Content-Type"])
 	if boundary := params["boundary"]; strings.HasPrefix(kind, "multipart/") && boundary != "" && depth < maxMailDepth {
-		return m.multipart(kind, multipart.NewReader(r, boundary), depth)
+		return m.multipart(kind, boundary, r, depth)
 	}
 	body := decodeTransfer(h["Content-Transfer-Encoding"], r)
 	disposition, dparams := mediaType(h["Content-Disposition"])
 	name := firstNonEmpty(dparams["filename"], params["name"])
-	// A message of one part is shown whatever it says of itself, if it is text.
-	if (kind == "text/plain" || kind == "text/html" || strings.HasPrefix(kind, "multipart/")) && (depth == 0 || disposition != "attachment" && name == "") {
+	if isText(kind, depth == 0) && (depth == 0 || disposition != "attachment" && name == "") {
 		return m.readText(kind, params["charset"], body)
 	}
 	size, err := io.Copy(io.Discard, body)
@@ -244,26 +253,53 @@ func (m *mailReader) part(h map[string]string, r io.Reader, depth int) partText 
 	return partText{}
 }
 
+// isText reports whether a part is text to show: also under an old name, and
+// under any when it is all there is of the message. One that has parts but does
+// not say how to tell them apart is shown as it is.
+func isText(kind string, only bool) bool {
+	switch kind {
+	case "text/plain", "text/html", "text/enriched", "text/richtext":
+		return true
+	}
+	return !strings.Contains(kind, "/") || strings.HasPrefix(kind, "multipart/") || only && strings.HasPrefix(kind, "text/")
+}
+
+// workReader ends what is read for parts when the message had its share.
+type workReader struct {
+	r io.Reader
+	m *mailReader
+}
+
+func (w workReader) Read(p []byte) (int, error) {
+	if w.m.work <= 0 {
+		w.m.msg.Cut = true
+		return 0, io.EOF
+	}
+	n, err := w.r.Read(p[:min(int64(len(p)), w.m.work)])
+	w.m.work -= int64(n)
+	return n, err
+}
+
 // multipart reads the parts of a part.
-func (m *mailReader) multipart(kind string, mr *multipart.Reader, depth int) partText {
+func (m *mailReader) multipart(kind, boundary string, r io.Reader, depth int) partText {
+	raw := &prefixWriter{n: maxMailRaw}
+	mr := multipart.NewReader(io.TeeReader(workReader{r, m}, raw), boundary)
 	var texts []partText
-	for {
+	for first := true; ; first = false {
 		p, err := mr.NextRawPart()
 		if err != nil {
-			m.msg.Damaged = m.msg.Damaged || !errors.Is(err, io.EOF)
+			// Not errors.Is: it wraps io.EOF when the end is not marked.
+			m.msg.Damaged = m.msg.Damaged || err != io.EOF
+			if first {
+				return partText{text: toUTF8(raw.b), plain: true}
+			}
 			break
 		}
 		if m.parts >= maxMailParts {
 			m.msg.Cut = true
 			break
 		}
-		h := map[string]string{}
-		for _, k := range mailFields {
-			if v := p.Header.Get(k); v != "" {
-				h[k] = clip(v, maxMailHeader)
-			}
-		}
-		if t := m.part(cleanHeader(h), p, depth+1); strings.TrimSpace(t.text) != "" {
+		if t := m.part(partHeader(p.Header), p, depth+1); strings.TrimSpace(t.text) != "" {
 			texts = append(texts, t)
 		}
 	}
@@ -271,6 +307,16 @@ func (m *mailReader) multipart(kind string, mr *multipart.Reader, depth int) par
 		return bestText(texts)
 	}
 	return joinTexts(texts)
+}
+
+func partHeader(all textproto.MIMEHeader) map[string]string {
+	h := map[string]string{}
+	for _, k := range mailFields {
+		if v := all.Get(k); v != "" {
+			h[k] = clip(v, maxMailField)
+		}
+	}
+	return cleanHeader(h)
 }
 
 // bestText is the one of several alternatives that is shown: the plain text
@@ -314,18 +360,21 @@ func (m *mailReader) readText(kind, label string, r io.Reader) partText {
 	return partText{text: strings.ReplaceAll(text, "\r\n", "\n"), plain: true}
 }
 
-var boundaryRe = regexp.MustCompile(`(?i);\s*boundary\s*=\s*(?:"([^"]+)"|([^\s;"]+))`)
+var paramRe = regexp.MustCompile(`(?i);\s*(boundary|charset|name|filename)\s*=\s*(?:"([^"]*)"|([^;"]+))`)
 
 // mediaType reads a Content-Type or a Content-Disposition. No type is plain
-// text; of one that is written wrongly the type counts, and the boundary.
+// text; of one that is written wrongly the parameters that matter are looked for.
 func mediaType(v string) (kind string, params map[string]string) {
 	kind, params, err := mime.ParseMediaType(v)
 	if err == nil {
 		return kind, params
 	}
 	kind, _, _ = strings.Cut(v, ";")
-	if m := boundaryRe.FindStringSubmatch(v); m != nil {
-		params = map[string]string{"boundary": m[1] + m[2]}
+	params = map[string]string{}
+	for _, m := range paramRe.FindAllStringSubmatch(v, 20) {
+		if name := strings.ToLower(m[1]); params[name] == "" {
+			params[name] = strings.TrimSpace(m[2] + m[3])
+		}
 	}
 	return firstNonEmpty(strings.ToLower(strings.TrimSpace(kind)), "text/plain"), params
 }
@@ -360,12 +409,18 @@ func (f base64Chars) Read(p []byte) (int, error) {
 }
 
 func decodeCharset(label string, b []byte) string {
+	var e encoding.Encoding
+	var name string
 	switch label = strings.ToLower(strings.TrimSpace(label)); label {
-	case "", "utf-8", "utf8", "us-ascii", "ascii":
-		return toUTF8(b)
+	case "utf-8", "utf8":
+		return strings.ToValidUTF8(string(b), "\ufffd")
+	case "", "us-ascii", "ascii":
+	case "hz-gb-2312":
+		e = simplifiedchinese.HZGB2312
+	default:
+		e, name = charset.Lookup(label)
 	}
-	e, _ := charset.Lookup(label)
-	if e == nil {
+	if e == nil || name == "replacement" { // which is for browsers: it hides all of the text
 		return toUTF8(b)
 	}
 	out, err := e.NewDecoder().Bytes(b)
@@ -375,17 +430,27 @@ func decodeCharset(label string, b []byte) string {
 	return strings.ToValidUTF8(string(out), "\ufffd")
 }
 
-// toUTF8 reads text of which nobody says what it is: UTF-8, or else the
-// encoding most of the mail had before.
+// toUTF8 reads text of which nobody says what it is: UTF-8, also when a few
+// bytes of it are damaged, or else the encoding most of the mail had before.
 func toUTF8(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
 	}
-	out, err := charmap.Windows1252.NewDecoder().Bytes(b)
-	if err != nil {
-		return strings.ToValidUTF8(string(b), "\ufffd")
+	good, bad := 0, 0
+	for rest := b; len(rest) > 0; {
+		c, n := utf8.DecodeRune(rest)
+		if rest = rest[n:]; c == utf8.RuneError && n == 1 {
+			bad++
+		} else if n > 1 {
+			good++
+		}
 	}
-	return string(out)
+	if good <= bad {
+		if out, err := charmap.Windows1252.NewDecoder().Bytes(b); err == nil {
+			return string(out)
+		}
+	}
+	return strings.ToValidUTF8(string(b), "\ufffd")
 }
 
 var words = mime.WordDecoder{CharsetReader: func(label string, r io.Reader) (io.Reader, error) {
@@ -403,7 +468,7 @@ func decodeWords(s string) string {
 
 // Elements whose content is not shown, and those that begin a line of their own.
 var (
-	hiddenHTML = []string{"head", "script", "style", "title", "template"}
+	hiddenHTML = []string{"script", "style", "title", "template"} // not head, which often has no end
 	blockHTML  = []string{"p", "div", "br", "tr", "table", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr", "section", "article", "header", "footer", "center"}
 )
 
@@ -437,9 +502,10 @@ type htmlWriter struct {
 
 func (w *htmlWriter) tag(name string, end bool) {
 	switch {
-	case w.hidden != "" && (end && name == w.hidden || w.hidden == "head" && name == "body"): // a head that is not closed
-		w.hidden = ""
 	case w.hidden != "":
+		if end && name == w.hidden {
+			w.hidden = ""
+		}
 	case !end && contains(hiddenHTML, name):
 		w.hidden = name
 	case contains(blockHTML, name):
@@ -486,10 +552,7 @@ func normalizeMail(base domain.Event, raw provider.RawRecord) ([]domain.Event, e
 		}
 	}
 	metaList(ev, "labels", mailLabels(h["X-Gmail-Labels"]))
-	metaList(ev, "attachments", m.Attachments)
-	if m.More > 0 {
-		metaAny(ev, "more_attachments", m.More)
-	}
+	metaList(ev, "attachments", boundList(m.Attachments, len(m.Attachments)+m.More))
 	if m.Damaged {
 		metaAny(ev, "damaged", true)
 	}
@@ -506,15 +569,35 @@ func normalizeMail(base domain.Event, raw provider.RawRecord) ([]domain.Event, e
 	return one(ev), nil
 }
 
-// mailTime is when the message says it was written, else when it arrived.
+// mailTime is when the message says it was written, else when it arrived. The
+// name of a time zone counts if the mail standard has it: others are not unique.
 func mailTime(m mailMessage) time.Time {
-	if t, err := mail.ParseDate(m.Header["Date"]); err == nil {
-		return t.UTC()
+	date := strings.TrimSpace(trailingCommentRe.ReplaceAllString(m.Header["Date"], ""))
+	named := ""
+	if i := strings.LastIndexByte(date, ' '); i > 0 && strings.Trim(date[i+1:], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+		date, named = date[:i], strings.ToUpper(date[i+1:])
 	}
-	if _, date, ok := strings.Cut(m.Separator, " "); ok {
-		_, date, _ = strings.Cut(date, " ")
+	offset, known := mailZones[named]
+	if known {
+		date += " " + offset
+	} else {
+		date += " +0000"
+	}
+	written, err := mail.ParseDate(strings.TrimSpace(date))
+	if err == nil && known {
+		return written.UTC()
+	}
+	if t := arrivalTime(m); !t.IsZero() || err != nil {
+		return t
+	}
+	return written.UTC()
+}
+
+// arrivalTime is the one of the separator, or of the last server.
+func arrivalTime(m mailMessage) time.Time {
+	if parts := strings.SplitN(m.Separator, " ", 3); len(parts) == 3 {
 		for _, layout := range []string{"Mon Jan _2 15:04:05 -0700 2006", time.ANSIC} {
-			if t, err := time.Parse(layout, strings.TrimSpace(date)); err == nil {
+			if t, err := time.Parse(layout, strings.TrimSpace(parts[2])); err == nil {
 				return t.UTC()
 			}
 		}
@@ -527,6 +610,15 @@ func mailTime(m mailMessage) time.Time {
 	return time.Time{}
 }
 
+var (
+	trailingCommentRe = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
+	// mailZones are those of RFC 5322; "" is a date that ends in a number.
+	mailZones = map[string]string{
+		"": "", "UT": "+0000", "GMT": "+0000", "UTC": "+0000", "Z": "+0000", "EST": "-0500", "EDT": "-0400",
+		"CST": "-0600", "CDT": "-0500", "MST": "-0700", "MDT": "-0600", "PST": "-0800", "PDT": "-0700",
+	}
+)
+
 var addressParser = mail.AddressParser{WordDecoder: &words}
 
 // mailAddresses reads a list of addresses, and the name of the first. What is
@@ -537,24 +629,45 @@ func mailAddresses(v string) (list []string, first string) {
 	}
 	addrs, err := addressParser.ParseList(v)
 	if err != nil {
-		text := clip(decodeWords(v), maxMailValue)
-		return []string{text}, text
-	}
-	for i, a := range addrs {
-		if i == maxMailList {
-			return append(list, fmt.Sprintf("and %d more", len(addrs)-i)), first
+		for a := range strings.SplitSeq(decodeWords(v), ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				list = append(list, a)
+			}
 		}
-		name := strings.Join(strings.Fields(strings.ToValidUTF8(a.Name, "\ufffd")), " ")
-		if i == 0 {
+		return boundList(list, len(list)), clip(append(list, "")[0], maxMailValue)
+	}
+	for _, a := range addrs[:min(len(addrs), maxMailList)] {
+		name := clip(strings.Join(strings.Fields(strings.ToValidUTF8(a.Name, "\ufffd")), " "), maxMailValue)
+		if first == "" {
 			first = clip(firstNonEmpty(name, a.Address), maxMailValue)
 		}
-		text := a.Address
-		if name != "" {
-			text = clip(name, maxMailValue) + " <" + a.Address + ">"
+		if name == "" {
+			list = append(list, a.Address)
+		} else {
+			list = append(list, name+" <"+clip(a.Address, maxMailValue)+">")
 		}
-		list = append(list, clip(text, 2*maxMailValue))
 	}
-	return list, first
+	return boundList(list, len(addrs)), first
+}
+
+// boundList cuts a list, of which there are total in the message, so that all
+// lists of an event fit into its metadata: too much of that is no metadata at
+// all (domain.Event.Capped), and what a message has is the sender's choice.
+func boundList(values []string, total int) []string {
+	var out []string
+	size := 0
+	for _, v := range values {
+		v = clip(v, 2*maxMailValue)
+		b, err := json.Marshal(v) // up to six bytes for one
+		if size += len(b); err != nil || size > maxMailMeta || len(out) == maxMailList {
+			break
+		}
+		out = append(out, v)
+	}
+	if total > len(out) {
+		out = append(out, fmt.Sprintf("and %d more", total-len(out)))
+	}
+	return out
 }
 
 // mailLabels reads the list Gmail writes; a label with a comma is in quotes.
@@ -567,9 +680,9 @@ func mailLabels(v string) []string {
 		}
 		return c == ',' && !quoted
 	}) {
-		if l = clip(strings.Trim(l, ` "`), maxMailValue); l != "" && len(out) < maxMailList {
+		if l = strings.Trim(l, ` "`); l != "" {
 			out = append(out, l)
 		}
 	}
-	return out
+	return boundList(out, len(out))
 }

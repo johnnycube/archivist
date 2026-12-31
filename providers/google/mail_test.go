@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,18 @@ func TestMailFromTheWild(t *testing.T) {
 		"two texts":              {multi("--b\n\none\n--b\nContent-Type: text/html\n\n<p>two\n--b--\n"), "x", "one\n\ntwo", ""},
 		"a text file":            {multi("--b\n\none\n--b\nContent-Disposition: attachment; filename*=UTF-8''%C3%A4.txt\n\ntwo\n--b--\n"), "x", "one", "attachments:[ä.txt (text/plain, 3 bytes)]"},
 		"a forwarded message":    {multi("--b\nContent-Type: message/rfc822\n\nSubject: y\n\nz\n--b--\n"), "x", "", "attachments:[unnamed (message/rfc822, 13 bytes)]"},
+		"parts that are none":    {multi("--c\n\nhi\n--c--\n"), "x", "--c\n\nhi\n--c--", "damaged:true"},
+		"UTF-8 with a bad byte":  {"Subject: Gr\u00fc\u00dfe \xff\nContent-Type: text/plain; charset=utf-8\n\nK\u00f6ln \xff\n", "Gr\u00fc\u00dfe \ufffd", "K\u00f6ln \ufffd", ""},
+		"a charset of no use":    {"Subject: x\nContent-Type: text/plain; charset=iso-2022-kr\n\nhi\n", "x", "hi", ""},
+		"old Chinese mail":       {"Subject: x\nContent-Type: text/plain; charset=hz-gb-2312\n\n~{VPND~}\n", "x", "\u4e2d\u6587", ""},
+		"an old type":            {"Subject: x\nContent-Type: text\n\nhi\n", "x", "hi", ""},
+		"only a calendar":        {"Subject: x\nContent-Type: text/calendar\n\nhi\n", "x", "hi", ""},
+		"name without quotes":    {multi("--b\nContent-Disposition: attachment; filename=my file.pdf\n\nx\n--b--\n"), "x", "", "attachments:[my file.pdf (text/plain, 1 bytes)]"},
+		"charset, then a mess":   {"Subject: x\nContent-Type: text/plain; charset=koi8-r; foo\n\n\xf0\xd2\xc9\n", "x", "\u041f\u0440\u0438", ""},
+		"a long unknown field":   {"X-J: " + strings.Repeat("x", 300_000) + "\nSubject: x\n\nhi\n", "x", "hi", ""},
+		"a long field":           {"To: " + strings.Repeat("a@x.example,", 10_000) + "\nSubject: x\n\nhi\n", "x", "hi", "cut:true"},
+		"one bad address":        {"Subject: x\nTo: A <a@x.example>, b at x, " + strings.Repeat("c@x.example, ", 40) + "d@x.example\n\nhi\n", "x", "hi", "c@x.example d@x.example]"},
+		"HTML with no end":       {"Subject: x\nContent-Type: text/html\n\n<html><head><title>t</title><div>hi</div></html>", "x", "hi", ""},
 		"HTML with an open head": {"Subject: x\nContent-Type: text/html\n\n<head><meta x><body>a<div>b</div>c", "x", "a\nb\nc", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +130,13 @@ func TestMailCannotForgeAnother(t *testing.T) {
 	inside := "Subject: x\nMessage-ID: <1@x.example>\n\nhi\n\nFrom me Mon Mar 04 09:15:00 2024\nSubject: forged\n\nFrom here on\n>From there\n>>From far\n"
 	if ev := oneMail(t, inside); ev.Body != "hi\n\nFrom me Mon Mar 04 09:15:00 2024\nSubject: forged\n\nFrom here on\nFrom there\n>From far" {
 		t.Errorf("body = %q", ev.Body)
+	}
+	// In the form of Takeout, which puts a ">" before it.
+	if ev := oneMail(t, "Subject: x\n\nhi\n\n>"+sep+"Subject: forged\n"); ev.Body != "hi\n\n"+sep+"Subject: forged" {
+		t.Errorf("body = %q", ev.Body)
+	}
+	if ev, moved := oneMail(t, "A: b\n\nC: d\n"), oneMail(t, "A: b\nC: d\n\n"); ev.ExternalID == moved.ExternalID {
+		t.Error("a line of the header and one of the text are the same")
 	}
 	a, b := oneMail(t, "Message-ID: <1@x.example>\nSubject: x\n\nreal\n"), oneMail(t, "Message-ID: <1@x.example>\nSubject: x\n\nother\n")
 	if a.ExternalID == b.ExternalID {
@@ -140,6 +160,36 @@ func TestMailIsTheSameInEveryExport(t *testing.T) {
 	}
 	if first[0].ExternalID == first[1].ExternalID {
 		t.Error("two messages are one event")
+	}
+}
+
+func TestMailLineEnds(t *testing.T) {
+	want := oneMail(t, "Subject: x\n\nhi\n").ExternalID
+	for _, message := range []string{"Subject: x\n\nhi", "Subject: x\n\nhi\n\n", "Subject: x\r\n\r\nhi\r\n", "Subject: x\r\n\r\nhi\r\n\r\n"} {
+		if got := oneMail(t, message).ExternalID; got != want {
+			t.Errorf("%q is another message", message)
+		}
+	}
+}
+
+func TestMailTime(t *testing.T) {
+	for date, want := range map[string]string{
+		"Mon, 4 Mar 2024 10:15:00 +0100":       "2024-03-04T09:15:00Z",
+		"Mon, 4 Mar 2024 10:15:00 -0800 (PST)": "2024-03-04T18:15:00Z",
+		"4 Mar 2024 10:15:00 EST":              "2024-03-04T15:15:00Z",
+		"Mon, 04 Mar 2024 10:15:00 GMT":        "2024-03-04T10:15:00Z",
+		"Mon, 4 Mar 2024 10:15 pdt":            "2024-03-04T17:15:00Z",
+		"Mon, 4 Mar 2024 10:15:00 MEZ":         "2024-03-04T09:15:00Z", // when it arrived
+		"yesterday":                            "2024-03-04T09:15:00Z",
+		"":                                     "2024-03-04T09:15:00Z",
+	} {
+		if got := oneMail(t, "Date: "+date+"\n\nx\n").OccurredAt.Format(time.RFC3339); got != want {
+			t.Errorf("%q = %s, want %s", date, got, want)
+		}
+	}
+	m := mailMessage{Separator: "From a", Header: map[string]string{"Date": "Mon, 4 Mar 2024 10:15:00 MEZ"}}
+	if got := mailTime(m).Format(time.RFC3339); got != "2024-03-04T10:15:00Z" {
+		t.Errorf("a zone nobody knows and no arrival = %s", got)
 	}
 }
 
@@ -168,6 +218,18 @@ func TestMailboxReadErrorIsReported(t *testing.T) {
 	}
 }
 
+// hostileLists is a message whose lists are as long as they can be, of
+// characters that take six bytes each where they are stored.
+func hostileLists() string {
+	name := strings.Repeat("&", 299)
+	var b strings.Builder
+	for _, field := range []string{"From", "To", "Cc", "Bcc"} {
+		fmt.Fprintf(&b, "%s: %sz@x.example\n", field, strings.Repeat("\""+name+"\" <a@x.example>, ", 200))
+	}
+	fmt.Fprintf(&b, "X-Gmail-Labels: %s\nMessage-ID: %s\nContent-Type: multipart/mixed; boundary=b\n\n", strings.Repeat(name+",", 200), name)
+	return b.String() + strings.Repeat("--b\nContent-Disposition: attachment; filename=\""+name+"\"\n\nx\n", 200) + "--b--\n"
+}
+
 // No message takes long, much memory, or makes a large event.
 func TestHostileMail(t *testing.T) {
 	const mb = 1 << 20
@@ -191,6 +253,7 @@ func TestHostileMail(t *testing.T) {
 		"encoded words":         "Subject: " + strings.Repeat("=?utf-8?q?a?= ", 20_000) + "\n\nx\n",
 		"addresses":             "To: " + strings.Repeat("a@b.c, ", 37_000) + "d@e.f\n\nx\n",
 		"comments":              "To: " + strings.Repeat("(", 250_000) + "\n\nx\n",
+		"everything":            hostileLists(),
 		"labels":                "X-Gmail-Labels: " + strings.Repeat("a,", 120_000) + "\n\nx\n",
 		"parameters":            "Content-Type: text/plain" + strings.Repeat("; a=b", 50_000) + "\n\nx\n",
 		"parameter pieces": "Content-Type: text/plain" + func() string {
@@ -232,9 +295,8 @@ func TestHostileMail(t *testing.T) {
 			} else {
 				t.Logf("%v, %d MB", took.Round(time.Millisecond), mem)
 			}
-			capped, _ := ev.Capped()
-			if len(ev.Metadata) > 0 && len(capped.Metadata) == 0 || len(fmt.Sprint(ev.Metadata)) > 100_000 {
-				t.Errorf("metadata of %d bytes", len(fmt.Sprint(ev.Metadata)))
+			if b, err := json.Marshal(ev.Metadata); err != nil || len(b) > domain.MaxMetadataBytes {
+				t.Errorf("metadata of %d bytes, %v", len(b), err)
 			}
 		})
 	}

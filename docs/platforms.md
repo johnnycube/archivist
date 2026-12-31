@@ -61,7 +61,9 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   per file and flagged in metadata when it had to be guessed.
 - **Snapchat**: chat media is not part of the export (media IDs only); memory
   download links expire.
-- **Google Takeout**: Drive, Fit,
+- **Google Takeout**: that Gmail quotes a line of a message beginning with
+  "From " (`>From `), as the format asks for, is not verified against a real
+  export; without it a sender could make up further messages. Drive, Fit,
   Play Store purchases/installs, Pay, Tasks, Voice, Blogger, Home, Access Log
   and the other small products stay `google.unknown`; the HTML flavour of My
   Activity is not parsed (choose JSON). Google Chat's `created_date` and the

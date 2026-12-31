@@ -161,13 +161,13 @@ func TestStreamJSONArraysReportBounds(t *testing.T) {
 	}
 	doc.WriteString(`]}`)
 	var got SkippedArray
-	r := &limitReader{r: strings.NewReader(doc.String()), remaining: -1, maxRecord: 4096} // far below the array's 2.3 MB
+	r := &limitReader{ctx: t.Context(), r: strings.NewReader(doc.String()), remaining: -1, maxRecord: 4096} // far below the array's 2.3 MB
 	err := StreamJSONArraysReport(r, nil, nil, func(sa SkippedArray) error { got = sa; return nil })
 	if err != nil || got != (SkippedArray{"big", 50_000}) {
 		t.Fatalf("got %v, err %v; want big x 50000", got, err)
 	}
 
-	r = &limitReader{r: strings.NewReader(`{"big": ["` + strings.Repeat("y", 10_000) + `"]}`), remaining: -1, maxRecord: 4096}
+	r = &limitReader{ctx: t.Context(), r: strings.NewReader(`{"big": ["` + strings.Repeat("y", 10_000) + `"]}`), remaining: -1, maxRecord: 4096}
 	if err := StreamJSONArraysReport(r, nil, nil, func(SkippedArray) error { return nil }); !errors.Is(err, ErrRecordTooLarge) {
 		t.Errorf("oversized element in a skipped array: err = %v, want ErrRecordTooLarge", err)
 	}
