@@ -2,11 +2,13 @@ package instagram
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/johnnycube/archivist/internal/domain"
 	"github.com/johnnycube/archivist/internal/provider"
 )
 
@@ -91,6 +93,26 @@ func TestCollections(t *testing.T) {
 			`[{"timestamp":10,"media":[{"uri":"a.jpg"}],"label_values":[{"label":"Name","value":"Recipes"}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "unknown"},
 		},
+		"an empty text and another": {
+			`[{"title":"Sammlung","string_map_data":{"Titel":{"value":""},"Beschreibung":{"value":"lecker"},"Erstellt":{"timestamp":10}}}]`,
+			[]string{"unknown"},
+		},
+		"translated, a post with a title is gone": {
+			`[{"title":"Sammlung","string_map_data":{"Name":{"value":"Rezepte"},"Erstellt":{"timestamp":10}}},{"title":"bob","string_map_data":{"Name":{"value":"bob"},"Am":{"timestamp":15}}},` + post + `]`,
+			[]string{"collection|Created the collection Rezepte|10|", "collection|Added a post by bob to Rezepte|15|", "collection|Added a post by anna to Rezepte|20|https://i.example/p/1"},
+		},
+		"a collection with a link": {
+			`[` + recipes + `,{"title":"Collection","string_map_data":{"Name":{"value":"B","href":"https://i.example/b"},"Creation Time":{"timestamp":11}}},` + post + `]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Created the collection B|11|", "collection|Added a post by anna to B|20|https://i.example/p/1"},
+		},
+		"more than the fields": {
+			`[` + recipes + `,{"title":"","media":[{"uri":"x.jpg"}],"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by anna to Recipes|20|https://i.example/p/1", "unknown"},
+		},
+		"one record, a link beside a text": {
+			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Caption","value":"c","href":"https://x"}]}]}]}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|0|https://i.example/p/1", "unknown"},
+		},
 		"no collection yet":    {`[` + post + `]`, []string{"unknown"}},
 		"no name":              {`[{"title":"Collection","string_map_data":{"Creation Time":{"timestamp":10}}},` + post + `]`, []string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"}},
 		"neither name or link": {`[` + recipes + `,{"string_map_data":{"Added Time":{"timestamp":20}}}]`, []string{"collection|Created the collection Recipes|10|", "unknown"}},
@@ -166,6 +188,40 @@ func TestCollectionKeepsOtherFields(t *testing.T) {
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%q, %v; want %q", got, err, want)
 		}
+	}
+}
+
+// What a post is known by, and what it shows.
+func TestPostOfACollection(t *testing.T) {
+	post := func(caption string, created, added int64) domain.Event {
+		b, err := json.Marshal(saved{Collection: "R", Created: created, Post: &savedPost{Account: "Caf\u00c3\u00a9", Added: added, Caption: caption}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs, err := New().Normalize(context.Background(), provider.RawRecord{Kind: savedKind, Payload: b})
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("%+v, %v", evs, err)
+		}
+		return evs[0]
+	}
+	ev := post("one \u00c3\u00a9", 1, 2)
+	if ev.Body != "one é" || ev.Title != "Added a post by Café to R" || ev.ExternalID != post("one \u00c3\u00a9", 1, 2).ExternalID {
+		t.Errorf("%+v", ev)
+	}
+	for _, other := range []domain.Event{post("two", 1, 2), post("one \u00c3\u00a9", 3, 2), post("one \u00c3\u00a9", 1, 3)} {
+		if other.ExternalID == ev.ExternalID {
+			t.Errorf("the same id as %+v", other)
+		}
+	}
+}
+
+// The long name of a field is not repeated for each of its values.
+func TestLongFieldOfACollection(t *testing.T) {
+	doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":2},"` + strings.Repeat("x", 1<<20) + `":{"value":"a","href":"b","timestamp":1}}}]`
+	size := 0
+	err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error { size += len(raw.Payload); return nil })
+	if err != nil || size == 0 || size > 4000 {
+		t.Errorf("%d bytes, %v", size, err)
 	}
 }
 

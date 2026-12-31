@@ -58,7 +58,8 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
 - **Instagram**: personal information, ads/posts viewed, shopping, story polls and
   quizzes are still captured generically. Posts of a saved collection that are
   gone have no link: two of one account with the same date and caption are one
-  event.
+  event. A collection that is renamed between two exports is there twice, with
+  its posts.
 - **WhatsApp**: two-digit-year-first dates (yy-mm-dd) are read as dd-mm-yy;
   timestamps have no timezone and are stored as UTC; day/month order is decided
   per file and flagged in metadata when it had to be guessed.
