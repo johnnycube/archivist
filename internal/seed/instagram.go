@@ -126,8 +126,10 @@ func instagram(g *gen) {
 		}
 		g.add(ev)
 	}
-	for i := 0; i < 40; i++ {
+	savedOf := make([]string, 40) // the account of each saved post
+	for i := range savedOf {
 		acc := g.pick(igAccounts)
+		savedOf[i] = acc
 		href := "https://www.instagram.com/p/" + short(fmt.Sprint("save", i))[:11] + "/"
 		ev := base("instagram.save", domain.CategorySave, g.since(2018))
 		ev.ExternalID, ev.Title = "save:"+href, "Saved "+acc
@@ -135,13 +137,13 @@ func instagram(g *gen) {
 		g.add(ev)
 	}
 	for _, name := range []string{"Recipes", "Places to go", "Workshop"} {
-		created := g.since(2019)
+		created := g.sinceBefore(2019, 40)
 		ev := base("instagram.collection", domain.CategorySave, created)
 		ev.ExternalID, ev.Title = "collection:"+short(name), "Created the collection "+name
 		ev.Metadata["collection"] = name
 		g.add(ev)
 		for i := range 5 {
-			acc := g.pick(igAccounts)
+			acc := savedOf[i]
 			ev := base("instagram.collection", domain.CategorySave, created.AddDate(0, 0, 9*i+1))
 			ev.ExternalID, ev.Title = "collected:"+short(fmt.Sprint(name, i)), "Added a post by "+acc+" to "+name
 			ev.Metadata["collection"] = name

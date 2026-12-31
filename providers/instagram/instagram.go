@@ -215,10 +215,8 @@ func (p *Provider) Normalize(_ context.Context, raw provider.RawRecord) ([]domai
 	case "like", "comment_like", "story_like", "thread_like", "save", "follow", "follower",
 		"close_friend", "follow_request_sent", "follow_request_received", "unfollow", "block":
 		return normalizeEntry(base, raw)
-	case "collection":
-		return normalizeCollection(base, raw)
-	case collectedKind:
-		return normalizeCollected(base, raw)
+	case savedKind: // a "collection" that could not be read is unknown
+		return normalizeSaved(base, raw)
 	case "search":
 		return normalizeSearch(base, raw)
 	case "login", "logout":

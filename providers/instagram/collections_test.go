@@ -58,6 +58,19 @@ func TestCollections(t *testing.T) {
 				`{"string_map_data":{"Titel":{"value":"anna","href":"https://i.example/p/1"},"Am":{"timestamp":20}}}]}`,
 			[]string{"collection|Created the collection Rezepte|10|", "collection|Added a post by anna to Rezepte|20|https://i.example/p/1"},
 		},
+		"translated, with a change and a post that is gone": {
+			`[{"title":"Sammlung","string_map_data":{"Name":{"value":"Rezepte"},"Aktualisiert":{"timestamp":30},"Erstellt":{"timestamp":10}}},` +
+				`{"title":"","string_map_data":{"Name":{"value":"gone"},"Am":{"timestamp":13}}},{"string_map_data":{"Name":{"value":"bo","href":"https://i.example/p/1"},"Am":{"timestamp":20}}}]`,
+			[]string{"collection|Created the collection Rezepte|10|", "collection|Added a post by gone to Rezepte|13|", "collection|Added a post by bo to Rezepte|20|https://i.example/p/1"},
+		},
+		"two of one account are gone": {
+			`[` + recipes + `,{"string_map_data":{"Name":{"value":"gone"},"Added Time":{"timestamp":30}}},{"string_map_data":{"Name":{"value":"gone"},"Added Time":{"timestamp":40}}}]`,
+			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post by gone to Recipes|30|", "collection|Added a post by gone to Recipes|40|"},
+		},
+		"below a collection that cannot be read": {
+			`[` + recipes + `,{"title":"Collection","string_map_data":{"Name":{"value":"B"},"Creation Time":{"timestamp":"11"}}},` + post + `]`,
+			[]string{"collection|Created the collection Recipes|10|", "unknown", "unknown"},
+		},
 		"a post of nobody": {
 			`[` + recipes + `,{"string_map_data":{"Name":{"href":"https://i.example/p/1"},"Added Time":{"timestamp":20}}}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|20|https://i.example/p/1"},
@@ -95,18 +108,35 @@ func TestCollections(t *testing.T) {
 	}
 }
 
-// The name of a collection is repeated with each of its posts.
+// The name of a collection is repeated with each of its posts, and a record
+// with many posts is not turned into all of their events at once.
 func TestCollectionNameIsBounded(t *testing.T) {
-	doc := `[{"title":"Collection","string_map_data":{"Name":{"value":"` + strings.Repeat("é", 1<<20) + `"}}}` +
-		strings.Repeat(`,{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"}}}`, 100) + `]`
-	size := 0
+	name := strings.Repeat("é", 1<<20)
+	for form, doc := range map[string]string{
+		"flat": `[{"title":"Collection","string_map_data":{"Name":{"value":"` + name + `"}}}` +
+			strings.Repeat(`,{"string_map_data":{"Name":{"value":"anna","href":"https://i.example/p/1"}}}`, 100) + `]`,
+		"labelled": `[{"label_values":[{"label":"Name","value":"` + name + `"},{"title":"Media","dict":[{}` +
+			strings.Repeat(`,{"dict":[{"label":"URL","value":"https://i.example/p/1"}]}`, 100) + `]}]}]`,
+	} {
+		t.Run(form, func(t *testing.T) { boundedCollection(t, doc) })
+	}
+}
+
+func boundedCollection(t *testing.T, doc string) {
+	t.Helper()
+	p, posts := New(), 0
 	err := newCollections().Extract("saved_collections.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
-		if raw.Kind == collectedKind {
-			size += len(raw.Payload)
+		if raw.Kind != savedKind {
+			return nil
 		}
-		return nil
+		posts++
+		evs, err := p.Normalize(context.Background(), raw)
+		if len(evs) != 1 || len(evs[0].Title) > 2*maxCollectionName || len(raw.Payload) > 2*maxCollectionName {
+			t.Errorf("%d events from a record of %d bytes; want a small one", len(evs), len(raw.Payload))
+		}
+		return err
 	})
-	if err != nil || size == 0 || size > 100*2*maxCollectionName {
-		t.Errorf("err = %v, %d bytes of posts", err, size)
+	if err != nil || posts != 101 {
+		t.Errorf("err = %v, %d records; want the collection and 100 posts", err, posts)
 	}
 }
