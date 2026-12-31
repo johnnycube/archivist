@@ -167,6 +167,8 @@ func TestActivityHTMLKeepsWhatItCannotRead(t *testing.T) {
 		"clock of a zone":      {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM IST"), map[string]any{"at": "2024-01-02T08:34:05Z", "time_zone": "IST: more than one zone, treated as UTC+05:30"}},
 		"unknown zone":         {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM XYZ"), map[string]any{"title": "Used Clock", "at": "2024-01-02T14:04:05Z", "time_zone": "XYZ: not known, treated as UTC"}},
 		"open end":             {`<div class="outer-cell"><div class="content-cell">Used Clock`, map[string]any{"title": "Used Clock"}},
+		"large raw element":    {cell("Used <style " + strings.Repeat("a ", 9<<10) + "><b>junk</style>Clock<br>often"), map[string]any{"title": "Used Clock", "subtitles": "often"}},
+		"capital link":         {cell(`Visited <a href="HTTPS://a/b">a</a>`), map[string]any{"title": "Visited a", "url": "HTTPS://a/b"}},
 		"no safe link":         {cell(`Visited <a href="javascript:alert(1)">a</a>`), map[string]any{"title": "Visited a", "url": nil}},
 		"long text":            {cell(strings.Repeat("x", maxCellBytes+1)), map[string]any{"text_cut": true}},
 		"long answer":          {cell("Used Clock<br>Jan 2, 2024, 2:04:05 PM UTC<br>" + strings.Repeat("x", maxAnswerText+1)), map[string]any{"text_cut": true}},
@@ -267,7 +269,7 @@ func TestYouTubePageKeepsAll(t *testing.T) {
 func TestDateNote(t *testing.T) {
 	for at, note := range map[string]string{
 		"12/11/2024, 12:00:09 p. m. GMT-5": "12/11/2024: read as day/month/year", "11/11/2024, 12:00:09 p. m. GMT-5": "",
-		"13/11/2024, 12:00:09 p. m. GMT-5": "", "2024/11/12, 12:00:09 GMT-5": "", "12.11.2024, 12:00:09 MEZ": "",
+		"13/11/2024, 12:00:09 p. m. GMT-5": "", "2-3-2024, 15:04:05 CET": "2-3-2024: read as day/month/year", "2024/11/12, 12:00:09 GMT-5": "", "12.11.2024, 12:00:09 MEZ": "",
 	} {
 		evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Android/MyActivity.html", strings.NewReader(htmlCell("Android", "Used Clock<br>"+at, "")))
 		if got, _ := evs[0].Metadata["date_order"].(string); got != note || evs[0].OccurredAt.IsZero() {
@@ -291,7 +293,7 @@ func TestActivityHTMLKeepsLinks(t *testing.T) {
 		"pictures":            {"My Activity/Gemini Apps/MyActivity.html", "Gemini Apps", "Prompted x" + at + `<p>see</p><p><a href="https://a/1"><img src=x></a></p>`, "", []string{"https://a/1"}, nil},
 		"place and details": {
 			"My Activity/Search/MyActivity.html", "Search", "Searched for x" + at,
-			"<b>Producten:</b><br>Zoeken<br><b>Locaties:</b><br>In " + link("https://a/1") + " - " + link("https://a/2") + "<br><b>Dingen:</b><br>" + link("https://a/3") + "<br><b>Waarom?</b><br>reden",
+			"<b>Producten:</b><br>Zoeken<br><b>Locaties:</b><br>In " + link("https://a/1") + " - " + link("https://a/2") + "<br><b>Dingen:</b><br>" + link("https://a/3") + "<br><b>Waarom?</b><br>" + link("https://a/4") + link("https://a/5"),
 			[]string{"https://a/2", "https://a/3"},
 			map[string]any{"location_url": "https://a/1", "details": "x", "location_source": "x"},
 		},
@@ -442,16 +444,17 @@ func TestHostileActivityHTML(t *testing.T) {
 		doc    string
 		events int // at least
 	}{
-		"open angles":     {strings.Repeat("<", 8*mb), 1},
-		"open tag":        {"<div " + strings.Repeat("a=b ", 2*mb), 1},
-		"many attributes": {strings.Repeat("<div "+strings.Repeat("a=b ", 1000)+">", 1000), 1},
-		"a long comment":  {htmlCell("a", "b", "c") + "<!--" + strings.Repeat("x", 8*mb), 2},
-		"tags in a cell":  {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b><a href=https://a>", mb/2), 1},
-		"many cells":      {strings.Repeat(`<div class="outer-cell">`, 200_000), 200_000},
-		"lines, full":     {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x<br>", maxCellLines) + "y" + strings.Repeat("<br>", 4*mb), 1},
-		"text, full":      {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x", maxCellBytes) + strings.Repeat("<br>y", mb/2), 1},
-		"long headers":    {strings.Repeat(`<div class="outer-cell"><div class="header-cell">`+strings.Repeat("<br>"+strings.Repeat("x", 130), 1990), 20), 20},
-		"links":           {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<br><a href=https://a>", mb/2), 1},
+		"open angles":        {strings.Repeat("<", 8*mb), 1},
+		"open tag":           {"<div " + strings.Repeat("a=b ", 2*mb), 1},
+		"many attributes":    {strings.Repeat("<div "+strings.Repeat("a=b ", 1000)+">", 1000), 1},
+		"a long comment":     {htmlCell("a", "b", "c") + "<!--" + strings.Repeat("x", 8*mb), 2},
+		"tags in a cell":     {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<b><a href=https://a>", mb/2), 1},
+		"many cells":         {strings.Repeat(`<div class="outer-cell">`, 200_000), 200_000},
+		"lines, full":        {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x<br>", maxCellLines) + "y" + strings.Repeat("<br>", 4*mb), 1},
+		"lines after a time": {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x<br>", maxCellLines+1) + "2024. 3. 9. 오후 3시 4분 5초 GMT+9" + strings.Repeat("<br>", 4*mb), 1},
+		"text, full":         {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("x", maxCellBytes) + strings.Repeat("<br>y", mb/2), 1},
+		"long headers":       {strings.Repeat(`<div class="outer-cell"><div class="header-cell">`+strings.Repeat("<br>"+strings.Repeat("x", 130), 1990), 20), 20},
+		"links":              {`<div class="outer-cell"><div class="content-cell">` + strings.Repeat("<br><a href=https://a>", mb/2), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var before runtime.MemStats

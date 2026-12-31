@@ -143,14 +143,16 @@ type activityCell struct {
 	header, content, caption []cellLine
 	size                     int
 	cut                      bool
-	links                    []string // but the first one of a line
+	links                    []string // of lines without text
 	over                     []byte   // the line at hand when there is no room for more
 	late                     string   // the time in what there was no room for
+	lateRank                 int
 }
 
 type cellLine struct {
 	words []byte
 	link  string // the first one
+	more  []string
 	bold  bool
 }
 
@@ -230,12 +232,13 @@ func (p *activityPage) link(href string) {
 	if l.link == "" {
 		l.link = href
 	} else {
-		p.cell.links = append(p.cell.links, href)
+		l.more = append(l.more, href)
 	}
 }
 
 func isWebURL(s string) bool {
-	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+	scheme, _, ok := strings.Cut(clip(s, len("https://")), "://")
+	return ok && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http"))
 }
 
 // div begins a cell or a part of one.
@@ -322,8 +325,12 @@ func (p *activityPage) overLine() {
 }
 
 func (c *activityCell) lateTime() {
-	if s := (cellLine{words: c.over}).String(); timeRank(s) > timeRank(c.late) {
-		c.late = s
+	if len(c.over) < minTimeBytes {
+		return
+	}
+	s := (cellLine{words: c.over}).String()
+	if rank := timeRank(s); rank > c.lateRank {
+		c.late, c.lateRank = s, rank
 	}
 }
 
@@ -403,7 +410,7 @@ func (c *activityCell) written(lines []cellLine) []cellLine {
 	return slices.DeleteFunc(lines, func(l cellLine) bool {
 		empty := l.String() == ""
 		if empty && l.link != "" {
-			c.links = append(c.links, l.link)
+			c.links = append(append(c.links, l.link), l.more...)
 		}
 		return empty
 	})
@@ -427,10 +434,12 @@ func (a *activity) content(lines []cellLine) {
 		for _, l := range lines[:at] {
 			question = append(question, l.String())
 		}
+		a.Links = append(a.Links, lines[0].more...)
 		a.addLinks(lines[1:at])
 		a.Title, a.TitleURL, at = strings.Join(question, "\n"), lines[0].link, 0
 	}
 	for i, l := range lines[:at] {
+		a.Links = append(a.Links, l.more...)
 		if i == 0 {
 			a.Title, a.TitleURL = l.String(), l.link
 			continue
@@ -450,7 +459,7 @@ func (a *activity) content(lines []cellLine) {
 func (a *activity) addLinks(lines []cellLine) {
 	for _, l := range lines {
 		if l.link != "" {
-			a.Links = append(a.Links, l.link)
+			a.Links = append(append(a.Links, l.link), l.more...)
 		}
 	}
 }
@@ -532,6 +541,7 @@ func (a *activity) section(kind string, lines []cellLine) {
 			a.Details = append(a.Details, activityDetail{Name: l.String()})
 		case "locations":
 			loc := activityLocation{Name: l.String(), URL: l.link}
+			a.Links = append(a.Links, l.more...)
 			if i := strings.LastIndex(loc.Name, " - "); i > 0 { // "At this general area - From your device"
 				loc.Name, loc.Source = loc.Name[:i], loc.Name[i+3:]
 			}
@@ -783,7 +793,7 @@ func offsetThen(zone string, year int, month time.Month, day int) int {
 	return 0
 }
 
-var numericDateRe = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/\d{4}\b`)
+var numericDateRe = regexp.MustCompile(`^(\d{1,2})[/-](\d{1,2})[/-]\d{4}\b`)
 
 // dateNote tells of a date that has two meanings: 2/3/2024 is read as the 2nd of
 // March, but there are countries that write the month first.

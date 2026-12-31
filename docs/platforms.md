@@ -70,7 +70,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   of My Activity and the YouTube history is read from a layout known from
   public descriptions, not from a real export: its times are in whole seconds
   with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning, `metadata.date_order` when 2/3/2024 was read as the 2nd of March), and
-  its ids are not those of the JSON flavour. Blank lines and indentation of a
+  its ids are not those of the JSON flavour. Spaces that follow each other become one, and the blank lines of a
   question to Gemini and its answer are lost, and a question with a line that is a whole time
   with a zone gets that one. So does a line of the answer when Google writes its own time in a
   form that is not taken for one. Google Chat's `created_date` and the
