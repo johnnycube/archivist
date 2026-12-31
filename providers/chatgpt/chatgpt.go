@@ -234,7 +234,9 @@ func (convExtractor) Extract(member string, r io.Reader, emit func(provider.RawR
 // payloads: every node with content, on any branch, dated by itself or its
 // nearest dated ancestor, sorted by time (ties keep tree order).
 func flatten(c cgptConversation) []msgPayload {
-	convID := firstNonEmpty(c.ConversationID, c.ID, c.Title)
+	// Each message repeats these, so they are bounded.
+	convID := domain.CompactExternalID(firstNonEmpty(c.ConversationID, c.ID, c.Title))
+	c.Title, c.ModelSlug = domain.TruncateUTF8(c.Title, domain.MaxTitleBytes), domain.TruncateUTF8(c.ModelSlug, domain.MaxTitleBytes)
 
 	// The current branch: current_node up through the parents. A visited set
 	// guards against exports whose node is its own ancestor.

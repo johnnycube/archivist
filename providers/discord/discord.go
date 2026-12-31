@@ -239,7 +239,7 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 	if tok != json.Delim('{') {
 		return fmt.Errorf("decode json: expected an object, got %v", tok)
 	}
-	fields := map[string]any{}
+	fields := accountFields{emit: emit}
 	for dec.More() {
 		name, err := dec.Token()
 		if err != nil {
@@ -277,10 +277,8 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 			return err
 		}
 		if v.Scalar {
-			if whole, ok := v.Complete(); ok {
-				fields[key] = whole
-			} else {
-				fields[key] = v.Preview()
+			if err := fields.add(key, v); err != nil {
+				return err
 			}
 			continue
 		}
@@ -292,14 +290,50 @@ func (userEx) Extract(_ string, r io.Reader, emit func(provider.RawRecord) error
 			return err
 		}
 	}
-	if len(fields) == 0 {
+	return fields.flush()
+}
+
+// maxFieldBytes is how much of the account's fields goes into one record: they
+// are held until it is complete.
+const maxFieldBytes = 32 << 10
+
+// accountFields collects the scalar fields of the account.
+type accountFields struct {
+	emit    func(provider.RawRecord) error
+	fields  map[string]any
+	size    int
+	records int
+}
+
+func (a *accountFields) add(key string, v jsonpreview.Rendering) error {
+	if a.fields == nil {
+		a.fields = map[string]any{}
+	}
+	text := v.Preview()
+	a.fields[key] = text
+	if whole, ok := v.Complete(); ok {
+		a.fields[key] = whole
+	}
+	if a.size += len(key) + len(text); a.size < maxFieldBytes {
 		return nil
 	}
-	payload, err := json.Marshal(unknownSection{Section: "account fields", Fields: fields})
+	return a.flush()
+}
+
+func (a *accountFields) flush() error {
+	if len(a.fields) == 0 {
+		return nil
+	}
+	section := "account fields"
+	if a.records++; a.records > 1 { // part of the record's id
+		section += " " + strconv.Itoa(a.records)
+	}
+	payload, err := json.Marshal(unknownSection{Section: section, Fields: a.fields})
 	if err != nil {
 		return err
 	}
-	return emit(rec("unknown", payload))
+	a.fields, a.size = nil, 0
+	return a.emit(rec("unknown", payload))
 }
 
 type unknownSection struct {

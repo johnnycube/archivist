@@ -455,8 +455,8 @@ func normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error
 		return normalizeKeepNote(base, raw)
 	case "chat_message":
 		return normalizeChatMessage(base, raw)
-	case "hangouts_conversation":
-		return normalizeHangoutsConversation(base, raw)
+	case "hangouts_event":
+		return normalizeHangoutsEvent(base, raw)
 	case "photo_meta":
 		return normalizePhotoMeta(base, raw)
 	case bundle.SkippedArrayKind:

@@ -30,19 +30,29 @@ type Media struct {
 // which precede the messages in the file.
 type MessageExtractor struct{}
 
+// labelNames is how many participants name a thread, and all of them that are
+// kept: a file can list any number, and each message would repeat them.
+const (
+	labelNames   = 3
+	maxNameBytes = 1000
+)
+
 func (MessageExtractor) Match(member string) bool {
 	return InDir(member, "messages") && BasePrefix("message_")(member)
 }
 
 func (MessageExtractor) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
 	var participants []string
+	count := 0
 	return bundle.StreamJSONArraysReport(r, []string{"participants", "messages"}, func(key string, el json.RawMessage) error {
 		if key == "participants" {
 			var p struct {
 				Name string `json:"name"`
 			}
 			if err := json.Unmarshal(el, &p); err == nil { // anything else is not a participant
-				participants = append(participants, p.Name)
+				if count++; count <= labelNames {
+					participants = append(participants, domain.TruncateUTF8(p.Name, maxNameBytes))
+				}
 			}
 			return nil
 		}
@@ -52,7 +62,8 @@ func (MessageExtractor) Extract(member string, r io.Reader, emit func(provider.R
 		payload, err := json.Marshal(struct {
 			Participants []string        `json:"participants"`
 			Message      json.RawMessage `json:"message"`
-		}{participants, el})
+			More         int             `json:"more_participants,omitempty"`
+		}{participants, el, count - len(participants)})
 		if err != nil {
 			return err
 		}
@@ -72,6 +83,7 @@ type Messages struct {
 func (o Messages) Normalize(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
 	var w struct {
 		Participants []string `json:"participants"`
+		More         int      `json:"more_participants"`
 		Message      struct {
 			Sender      string  `json:"sender_name"`
 			TimestampMS int64   `json:"timestamp_ms"`
@@ -110,7 +122,7 @@ func (o Messages) Normalize(base domain.Event, raw provider.RawRecord) ([]domain
 		ev.OccurredAt = time.UnixMilli(m.TimestampMS).UTC()
 	}
 	ev.ThreadExternalID = thread
-	ev.Title = "Message in " + FirstNonEmpty(ThreadLabel(w.Participants), thread)
+	ev.Title = "Message in " + FirstNonEmpty(ThreadLabel(w.Participants, w.More), thread)
 
 	attachments := [][]Media{m.Photos, m.Videos, m.Gifs, m.Files, m.Audio}
 	if m.Sticker != nil {
@@ -162,18 +174,15 @@ func ThreadOf(member string) string {
 	return dir
 }
 
-// ThreadLabel names a thread after its first few participants.
-func ThreadLabel(participants []string) string {
-	const max = 3
-	names := make([]string, 0, max)
-	for _, p := range participants {
-		if len(names) == max {
-			break
-		}
+// ThreadLabel names a thread after its first few participants, of which more
+// follow the given ones.
+func ThreadLabel(participants []string, more int) string {
+	names := make([]string, 0, labelNames)
+	for _, p := range participants[:min(len(participants), labelNames)] {
 		names = append(names, bundle.FixMetaMojibake(p))
 	}
 	label := strings.Join(names, ", ")
-	if extra := len(participants) - len(names); extra > 0 {
+	if extra := len(participants) - len(names) + more; extra > 0 {
 		label += " +" + strconv.Itoa(extra) + " more"
 	}
 	return label

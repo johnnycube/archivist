@@ -181,11 +181,32 @@ func (hangoutsEx) Match(member string) bool {
 
 // Extract streams one conversation at a time (a conversation with all its
 // events is one array element, so a very long one is bounded by the record
-// limit).
+// limit). Each event becomes a record of its own: as events of one record,
+// all of them would be held at once.
 func (hangoutsEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
 	return bundle.StreamJSONArray(r, []string{"conversations"}, func(el json.RawMessage) error {
-		return emit(rec("hangouts_conversation", el))
+		var c hangoutsConversation
+		if json.Unmarshal(el, &c) != nil {
+			return emit(rec("hangouts_conversation", el))
+		}
+		return c.each(func(e hangoutsRecord) error {
+			payload, err := json.Marshal(e)
+			if err != nil {
+				return err
+			}
+			return emit(rec("hangouts_event", payload))
+		}, func() error { return emit(rec("hangouts_conversation", el)) })
 	}, bundle.ReportSkipped(member, emit))
+}
+
+// hangoutsRecord is an event with what its conversation says of it.
+type hangoutsRecord struct {
+	Thread string          `json:"thread"`
+	Name   string          `json:"name"`
+	Title  string          `json:"title"`
+	Sender string          `json:"sender"` // the name
+	Index  int             `json:"index"`
+	Event  json.RawMessage `json:"event"`
 }
 
 type hangoutsParticipant struct {
@@ -239,85 +260,110 @@ type hangoutsConversation struct {
 	Conversation struct {
 		Conversation hangoutsConversationInfo `json:"conversation"`
 	} `json:"conversation"`
-	Events            []hangoutsEvent `json:"events"`
+	Events            []json.RawMessage `json:"events"`
 	ConversationState struct {
 		Conversation hangoutsConversationInfo `json:"conversation"`
-		Event        []hangoutsEvent          `json:"event"`
+		Event        []json.RawMessage        `json:"event"`
 	} `json:"conversation_state"`
 }
 
-func normalizeHangoutsConversation(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
-	var c hangoutsConversation
-	if err := json.Unmarshal(raw.Payload, &c); err != nil {
-		return nil, err
-	}
+// each hands on the events, or calls none if there is no event. What all events
+// repeat is bounded.
+func (c hangoutsConversation) each(event func(hangoutsRecord) error, none func() error) error {
 	info := c.Conversation.Conversation
 	events := c.Events
 	if info.ID.ID == "" && len(events) == 0 {
 		info, events = c.ConversationState.Conversation, c.ConversationState.Event
 	}
+	if len(events) == 0 {
+		return none()
+	}
 	names := map[string]string{}
-	var participants []string
+	var participants strings.Builder
 	for _, p := range info.ParticipantData {
-		if p.FallbackName != "" {
-			names[p.ID.ChatID] = p.FallbackName
-			participants = append(participants, p.FallbackName)
-		}
-	}
-	thread := info.ID.ID
-	title := "Hangouts message"
-	if info.Name != "" {
-		title = "Message in " + info.Name
-	} else if len(participants) > 0 {
-		title = "Hangouts with " + strings.Join(participants, ", ")
-	}
-
-	var out []domain.Event
-	for i, e := range events {
-		ev := fresh(base)
-		ev.OccurredAt = epoch(e.Timestamp, time.Microsecond)
-		ev.ThreadExternalID = "g.hangouts:" + thread
-		ev.Actor = firstNonEmpty(names[e.SenderID.ChatID], e.SenderID.ChatID, "unknown")
-		meta(ev, "conversation", info.Name)
-		meta(ev, "conversation_id", thread)
-		key := firstNonEmpty(e.EventID, thread+":"+e.Timestamp.String()+":"+e.SenderID.ChatID+"#"+strconv.Itoa(i))
-		if e.ChatMessage == nil {
-			// Calls, renames, membership changes: kept visible, not modelled.
-			ev.Type, ev.Category = "google.unknown", domain.CategoryOther
-			ev.Title = "Hangouts event " + firstNonEmpty(e.EventType, "(untyped)")
-			meta(ev, "member", raw.Member)
-			meta(ev, "event_type", e.EventType)
-			ev.ExternalID = "g.hangouts.event:" + key
-			out = append(out, ev)
+		if p.FallbackName == "" {
 			continue
 		}
-		var b strings.Builder
-		var links []string
-		for _, s := range e.ChatMessage.MessageContent.Segment {
-			switch s.Type {
-			case "LINE_BREAK":
-				b.WriteByte('\n')
-			default:
-				b.WriteString(s.Text)
-				if s.LinkData.LinkTarget != "" {
-					links = append(links, s.LinkData.LinkTarget)
-				}
+		names[p.ID.ChatID] = p.FallbackName
+		if participants.Len() > 0 {
+			participants.WriteString(", ")
+		}
+		participants.WriteString(p.FallbackName)
+	}
+	rec := hangoutsRecord{
+		Thread: domain.CompactExternalID(info.ID.ID),
+		Name:   domain.TruncateUTF8(info.Name, domain.MaxTitleBytes),
+		Title:  "Hangouts message",
+	}
+	if rec.Name != "" {
+		rec.Title = "Message in " + rec.Name
+	} else if participants.Len() > 0 {
+		rec.Title = "Hangouts with " + domain.TruncateUTF8(participants.String(), domain.MaxTitleBytes)
+	}
+	for i, e := range events {
+		var from struct {
+			SenderID struct {
+				ChatID string `json:"chat_id"`
+			} `json:"sender_id"`
+		}
+		if json.Unmarshal(e, &from) != nil {
+			from.SenderID.ChatID = ""
+		}
+		rec.Index, rec.Event, rec.Sender = i, e, domain.TruncateUTF8(names[from.SenderID.ChatID], domain.MaxTitleBytes)
+		if err := event(rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func normalizeHangoutsEvent(base domain.Event, raw provider.RawRecord) ([]domain.Event, error) {
+	var r hangoutsRecord
+	if err := json.Unmarshal(raw.Payload, &r); err != nil {
+		return nil, err
+	}
+	var e hangoutsEvent
+	if err := json.Unmarshal(r.Event, &e); err != nil {
+		return nil, err
+	}
+	ev := fresh(base)
+	ev.OccurredAt = epoch(e.Timestamp, time.Microsecond)
+	ev.ThreadExternalID = "g.hangouts:" + r.Thread
+	ev.Actor = firstNonEmpty(r.Sender, e.SenderID.ChatID, "unknown")
+	meta(ev, "conversation", r.Name)
+	meta(ev, "conversation_id", r.Thread)
+	key := firstNonEmpty(e.EventID, r.Thread+":"+e.Timestamp.String()+":"+e.SenderID.ChatID+"#"+strconv.Itoa(r.Index))
+	if e.ChatMessage == nil {
+		// Calls, renames, membership changes: kept visible, not modelled.
+		ev.Type, ev.Category = "google.unknown", domain.CategoryOther
+		ev.Title = "Hangouts event " + firstNonEmpty(e.EventType, "(untyped)")
+		meta(ev, "member", raw.Member)
+		meta(ev, "event_type", e.EventType)
+		ev.ExternalID = "g.hangouts.event:" + key
+		return one(ev), nil
+	}
+	var b strings.Builder
+	var links []string
+	for _, s := range e.ChatMessage.MessageContent.Segment {
+		switch s.Type {
+		case "LINE_BREAK":
+			b.WriteByte('\n')
+		default:
+			b.WriteString(s.Text)
+			if s.LinkData.LinkTarget != "" {
+				links = append(links, s.LinkData.LinkTarget)
 			}
 		}
-		for _, a := range e.ChatMessage.MessageContent.Attachment {
-			if u := a.EmbedItem.PlusPhoto.URL; u != "" {
-				ev.Media = append(ev.Media, domain.Media{URL: u})
-			}
+	}
+	for _, a := range e.ChatMessage.MessageContent.Attachment {
+		if u := a.EmbedItem.PlusPhoto.URL; u != "" {
+			ev.Media = append(ev.Media, domain.Media{URL: u})
 		}
-		ev.Type, ev.Category = "google.hangouts.message", domain.CategoryMessage
-		ev.Title = title
-		ev.Body = b.String()
-		meta(ev, "links", strings.Join(links, " "))
-		ev.ExternalID = "g.hangouts.message:" + key
-		out = append(out, ev)
 	}
-	if len(out) == 0 {
-		return one(unknown(base, raw, "", nil)), nil
-	}
-	return out, nil
+	ev.Type, ev.Category = "google.hangouts.message", domain.CategoryMessage
+	ev.Title = r.Title
+	ev.Body = b.String()
+	meta(ev, "links", strings.Join(links, " "))
+	ev.ExternalID = "g.hangouts.message:" + key
+	return one(ev), nil
 }

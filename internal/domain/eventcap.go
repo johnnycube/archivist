@@ -51,11 +51,11 @@ func (ev Event) Capped() (Event, bool) {
 	ev.compactIDs(cut)
 	if len(ev.Title) > MaxTitleBytes {
 		cut["title"] = len(ev.Title)
-		ev.Title = truncateUTF8(ev.Title, MaxTitleBytes)
+		ev.Title = TruncateUTF8(ev.Title, MaxTitleBytes)
 	}
 	if len(ev.Body) > MaxBodyBytes {
 		cut["body"] = len(ev.Body)
-		ev.Body = truncateUTF8(ev.Body, MaxBodyBytes)
+		ev.Body = TruncateUTF8(ev.Body, MaxBodyBytes)
 	}
 	if len(ev.Metadata) > 0 {
 		if b, err := json.Marshal(ev.Metadata); err == nil && len(b) > MaxMetadataBytes {
@@ -96,8 +96,11 @@ func (ev *Event) compactIDs(cut map[string]any) {
 	ev.Targets = targets
 }
 
-// truncateUTF8 cuts s to at most limit bytes, at a rune boundary, ending in "…".
-func truncateUTF8(s string, limit int) string {
+// TruncateUTF8 cuts s to at most limit bytes, at a rune boundary, ending in "…".
+func TruncateUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
 	const ellipsis = "…"
 	i := limit - len(ellipsis)
 	for i > 0 && !utf8.RuneStart(s[i]) {

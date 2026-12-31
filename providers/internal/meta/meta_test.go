@@ -1,6 +1,12 @@
 package meta
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/johnnycube/archivist/internal/domain"
+	"github.com/johnnycube/archivist/internal/provider"
+)
 
 func TestThreadHelpers(t *testing.T) {
 	for member, want := range map[string]string{
@@ -13,7 +19,7 @@ func TestThreadHelpers(t *testing.T) {
 			t.Errorf("ThreadOf(%q) = %q, want %q", member, got, want)
 		}
 	}
-	if got := ThreadLabel([]string{"A", "B", "C", "D", "E"}); got != "A, B, C +2 more" {
+	if got := ThreadLabel([]string{"A", "B", "C", "D"}, 1); got != "A, B, C +2 more" {
 		t.Errorf("ThreadLabel = %q", got)
 	}
 	ex := MessageExtractor{}
@@ -54,5 +60,23 @@ func TestIsAttachment(t *testing.T) {
 		if got := IsAttachment(member); got != want {
 			t.Errorf("IsAttachment(%q) = %v, want %v", member, got, want)
 		}
+	}
+}
+
+// Each message repeats who takes part, so that is short, and still says how
+// many there are.
+func TestParticipantsAreBounded(t *testing.T) {
+	doc := `{"participants":[{"name":"` + strings.Repeat("x", 1<<20) + `"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"}],"messages":[{"content":"hi"}]}`
+	var title string
+	err := MessageExtractor{}.Extract("messages/inbox/a_1/message_1.json", strings.NewReader(doc), func(raw provider.RawRecord) error {
+		if len(raw.Payload) > 2*maxNameBytes {
+			t.Errorf("a record of %d bytes", len(raw.Payload))
+		}
+		evs, err := Messages{EventType: "x.message"}.Normalize(domain.Event{Metadata: map[string]any{}}, raw)
+		title = evs[0].Title
+		return err
+	})
+	if err != nil || !strings.HasSuffix(title, "x…, B, C +2 more") {
+		t.Errorf("title = %q, %v", title, err)
 	}
 }
