@@ -13,8 +13,9 @@ should appear, as they can bury a message or a photo of the same day.
 Since then the timeline folds runs on the server (`app.CollapseRule`), the
 overview draws one small chart per source on a compressed scale when one of
 them dominates, category, type, source and connection are filters, and a
-button ("Hide consumption") leaves consumption events out. The question was whether consumption events need more: to be hidden by default, a
-daily summary instead of the events, or a sampled import.
+button ("Hide consumption") leaves consumption events out. The question was
+whether consumption events need more: to be hidden by default, a daily summary
+instead of the events, or a sampled import.
 
 ## Decision
 
@@ -26,8 +27,8 @@ They are folded, and hidden only by who asks for it. Nothing more is built.
 - **Runs are folded.** Three or more consumption events of one source and type
   in a row, on one day and at most 30 minutes apart, are one card with the
   count and some titles; it opens to its events. Other events need eight. It is
-  on by default and can be switched off in the browser; a conversation is
-  never folded.
+  on by default and can be switched off in the browser; the timeline page never
+  folds a conversation.
 - **Nothing is stored for it.** Folding is a rule at read time. Another rule
   needs no migration and no new import.
 
