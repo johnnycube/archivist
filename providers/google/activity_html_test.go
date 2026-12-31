@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,10 @@ func TestLocalTime(t *testing.T) {
 		"2 mars 2024, 9 h 04 min 05 s HNE":   want,
 		"2 mars 2024, 09 h 04 min 05 s HNE":  want,
 		"Mar 2, 2024, 7:34:05 PM IST":        want + " IST: more than one zone",
+		"Mar 2, 2013, 6:04:05 PM MSK":        "2013-03-02T14:04:05Z",
+		"Mar 2, 2015, 6:04:05 PM MSK":        "2015-03-02T15:04:05Z",
+		"9 jul. 2015, 8:04:05 a. m. VET":     "2015-07-09T12:34:05Z",
+		"9 jul. 2016, 8:04:05 a. m. VET":     "2016-07-09T12:04:05Z",
 		"Mar 2, 2024, 6:04:05 AM PST":        want + " PST: more than one zone",
 		"Mar 2, 2024, 9:04:05 AM CDT":        want + " CDT: more than one zone",
 		"Mar 2, 2024, 8:04:05 AM CST":        want + " CST: more than one zone",
@@ -254,6 +259,51 @@ func TestYouTubePageKeepsAll(t *testing.T) {
 	evs := readActivity(t, activityHTMLEx{}, "Takeout/YouTube and YouTube Music/history/watch-history.html", strings.NewReader(
 		htmlCell("YouTube", `Watched <a href="https://www.youtube.com/watch?v=abc">a</a><br>Mar 9, 2024, 3:04:05 PM CET<br>for a while`, "<b>Products:</b><br>YouTube<br><b>Locations:</b><br>Cafe - Bar")))
 	if len(evs) != 1 || evs[0].Metadata["description"] != "for a while" || evs[0].Metadata["location"] != "Cafe" || evs[0].Metadata["location_source"] != "Bar" {
+		t.Errorf("%+v", evs)
+	}
+}
+
+func TestDateNote(t *testing.T) {
+	for at, note := range map[string]string{
+		"12/11/2024, 12:00:09 p. m. GMT-5": "12/11/2024: read as day/month/year", "11/11/2024, 12:00:09 p. m. GMT-5": "",
+		"13/11/2024, 12:00:09 p. m. GMT-5": "", "2024/11/12, 12:00:09 GMT-5": "", "12.11.2024, 12:00:09 MEZ": "",
+	} {
+		evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Android/MyActivity.html", strings.NewReader(htmlCell("Android", "Used Clock<br>"+at, "")))
+		if got, _ := evs[0].Metadata["date_order"].(string); got != note || evs[0].OccurredAt.IsZero() {
+			t.Errorf("%s: %q, %v", at, got, evs[0].OccurredAt)
+		}
+	}
+}
+
+// Every link of a record is in its event, once, and only one to a web page.
+func TestActivityHTMLKeepsLinks(t *testing.T) {
+	link := func(url string) string { return `<a href="` + url + `">x</a>` }
+	const at, bad = "<br>Mar 9, 2024, 3:04:05 PM CET", "javascript:alert(1)"
+	for name, tc := range map[string]struct {
+		member, header, content, caption string
+		links                            []string
+		more                             map[string]any
+	}{
+		"question and answer": {"My Activity/Gemini Apps/MyActivity.html", "Gemini Apps", "Prompted " + link("https://a/1") + link("https://a/2") + "<br>- " + link("https://a/3") + at + "<p>See " + link("https://a/4") + link(bad) + "</p>" + link("https://a/4"), "", []string{"https://a/2", "https://a/3", "https://a/4"}, map[string]any{"url": "https://a/1"}},
+		"app":                 {"My Activity/Android/MyActivity.html", "Android", "Used " + link("https://a/1") + "<br>" + link("https://a/2") + at, "", []string{"https://a/2"}, map[string]any{"url": "https://a/1"}},
+		"watch":               {"YouTube/history/watch-history.html", "YouTube", "Watched " + link("https://www.youtube.com/watch?v=a") + "<br>" + link("https://a/c") + "<br>" + link("https://a/2") + at, "", []string{"https://a/2"}, map[string]any{"channel_url": "https://a/c"}},
+		"search":              {"YouTube/history/search-history.html", "YouTube", "Searched for " + link("https://www.youtube.com/results?search_query=a") + "<br>more" + at, "<b>Details:</b><br>From Google Ads<br>other", nil, map[string]any{"ad": true, "details": "other", "subtitles": "more"}},
+	} {
+		evs := readActivity(t, activityHTMLEx{}, "Takeout/"+tc.member, strings.NewReader(htmlCell(tc.header, tc.content, tc.caption)))
+		got, _ := evs[0].Metadata["links"].([]string)
+		if len(evs) != 1 || !slices.Equal(got, tc.links) || evs[0].Metadata["text_cut"] != nil {
+			t.Errorf("%s: %+v", name, evs)
+		}
+		for k, v := range tc.more {
+			if evs[0].Metadata[k] != v {
+				t.Errorf("%s: %s is %v", name, k, evs[0].Metadata[k])
+			}
+		}
+	}
+	// More than there is room for.
+	evs := readActivity(t, activityHTMLEx{}, "Takeout/My Activity/Gemini Apps/MyActivity.html", strings.NewReader(
+		htmlCell("Gemini Apps", "Prompted x"+at+strings.Repeat("<p>"+link("https://a/"+strings.Repeat("y", 100)), 50)+link("https://a/"+strings.Repeat("z", 40<<10)), "")))
+	if len(evs) != 1 || evs[0].Metadata["text_cut"] != true || len(evs[0].Metadata["links"].([]string)) != 1 {
 		t.Errorf("%+v", evs)
 	}
 }

@@ -69,7 +69,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   and the other small products stay `google.unknown`; the HTML flavour
   of My Activity and the YouTube history is read from a layout known from
   public descriptions, not from a real export: its times are in whole seconds
-  with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning), and
+  with an abbreviated zone (`metadata.time_zone` says when it is unknown or has more than one meaning, `metadata.date_order` when 2/3/2024 was read as the 2nd of March), and
   its ids are not those of the JSON flavour. Blank lines and indentation of a
   question to Gemini and its answer are lost, and a question with a line that is a whole time
   with a zone gets that one. So does a line of the answer when Google writes its own time in a
@@ -79,7 +79,7 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   keep the raw sentence in `metadata.raw_title` / stay undated. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
   exported (different timestamp precision). Responses of
-  Gemini are only in the HTML of My Activity, not in the JSON.
+  Gemini are read from the HTML of My Activity, not from the JSON.
 - **Bluesky**: the file names accounts by their DID and has no pictures,
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
   messages only) is not read. Thread and post gates, starter packs, links of the

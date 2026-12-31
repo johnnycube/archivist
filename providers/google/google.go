@@ -480,9 +480,9 @@ var searchAffixes = []struct{ prefix, suffix string }{
 // adMarkers are the (lower-cased) details names of a video shown as an ad.
 var adMarkers = []string{"from google ads", "von google anzeigen"}
 
-// normalizeYouTubeActivity maps a My Activity record of the YouTube product: a
+// youTubeActivity maps a My Activity record of the YouTube product: a
 // watch, a search, or (anything else, "Visited YouTube Music") a visit.
-func normalizeYouTubeActivity(base domain.Event, raw provider.RawRecord, a activity) ([]domain.Event, error) {
+func youTubeActivity(base domain.Event, raw provider.RawRecord, a activity) domain.Event {
 	u, _ := url.Parse(a.TitleURL)
 	kind := historyHint(raw.Member)
 	var query, videoID string
@@ -517,59 +517,66 @@ func normalizeYouTubeActivity(base domain.Event, raw provider.RawRecord, a activ
 	}
 	switch kind {
 	case "watch":
-		ev.Type, ev.Category = "google.youtube.watch", domain.CategoryConsumption
-		ev.Title = a.Title
-		if a.TitleURL != "" { // "Watched a video that has been removed" stays whole
-			title, english, ok := stripAffix(a.Title, watchAffixes)
-			ev.Title = title
-			if !ok || !english {
-				meta(ev, "raw_title", a.Title)
-			}
-		}
-		meta(ev, "url", a.TitleURL)
-		meta(ev, "video_id", videoID)
-		if a.Page { // a line without a link is no channel
-			i := slices.IndexFunc(a.Subtitles, func(s activitySubtitle) bool { return s.URL != "" })
-			a.Subtitles = append(a.Subtitles[max(i, 0):], a.Subtitles[:max(i, 0)]...)
-			if i < 0 {
-				a.Subtitles = append([]activitySubtitle{{}}, a.Subtitles...)
-			}
-			var others []string
-			for _, s := range a.Subtitles[1:] {
-				others = append(others, s.Name)
-			}
-			meta(ev, "subtitles", strings.Join(others, ", "))
-		}
-		if len(a.Subtitles) > 0 {
-			meta(ev, "channel", a.Subtitles[0].Name)
-			meta(ev, "channel_url", a.Subtitles[0].URL)
-		}
-		var details []string
-		for _, d := range a.Details {
-			if contains(adMarkers, strings.ToLower(d.Name)) {
-				ev.Metadata["ad"] = true
-			} else if d.Name != "" {
-				details = append(details, d.Name)
-			}
-		}
-		meta(ev, "details", strings.Join(details, ", "))
-		ev.ExternalID = "yt.watch:" + when + ":" + short(firstNonEmpty(a.TitleURL, a.Title))
-		return one(ev), nil
-
+		return youTubeWatch(ev, a, videoID, when)
 	case "search":
-		if query == "" {
-			query, _, _ = stripAffix(a.Title, searchAffixes)
-		}
-		ev.Type, ev.Category = "google.youtube.search", domain.CategoryConsumption
-		ev.Title = "Searched YouTube"
-		ev.Body = query
-		meta(ev, "url", a.TitleURL)
-		ev.ExternalID = "yt.search:" + when + ":" + short(query)
-		return one(ev), nil
+		return youTubeSearch(ev, a, query, when)
 	}
 
 	// "Visited YouTube Music", "Viewed a post", …: a plain visit of a YouTube page.
-	return one(visitOrGeneric(base, raw, a, "youtube")), nil
+	return visitOrGeneric(base, raw, a, "youtube")
+}
+
+func youTubeWatch(ev domain.Event, a activity, videoID, when string) domain.Event {
+	ev.Type, ev.Category = "google.youtube.watch", domain.CategoryConsumption
+	ev.Title = a.Title
+	if a.TitleURL != "" { // "Watched a video that has been removed" stays whole
+		title, english, ok := stripAffix(a.Title, watchAffixes)
+		ev.Title = title
+		if !ok || !english {
+			meta(ev, "raw_title", a.Title)
+		}
+	}
+	meta(ev, "url", a.TitleURL)
+	meta(ev, "video_id", videoID)
+	if a.Page { // a line without a link is no channel
+		i := slices.IndexFunc(a.Subtitles, func(s activitySubtitle) bool { return s.URL != "" })
+		a.Subtitles = append(a.Subtitles[max(i, 0):], a.Subtitles[:max(i, 0)]...)
+		if i < 0 {
+			a.Subtitles = append([]activitySubtitle{{}}, a.Subtitles...)
+		}
+		var others []string
+		for _, s := range a.Subtitles[1:] {
+			others = append(others, s.Name)
+		}
+		meta(ev, "subtitles", strings.Join(others, ", "))
+	}
+	if len(a.Subtitles) > 0 {
+		meta(ev, "channel", a.Subtitles[0].Name)
+		meta(ev, "channel_url", a.Subtitles[0].URL)
+	}
+	a.details(ev)
+	ev.ExternalID = "yt.watch:" + when + ":" + short(firstNonEmpty(a.TitleURL, a.Title))
+	return ev
+}
+
+func youTubeSearch(ev domain.Event, a activity, query, when string) domain.Event {
+	if query == "" {
+		query, _, _ = stripAffix(a.Title, searchAffixes)
+	}
+	ev.Type, ev.Category = "google.youtube.search", domain.CategoryConsumption
+	ev.Title = "Searched YouTube"
+	ev.Body = query
+	meta(ev, "url", a.TitleURL)
+	if a.Page {
+		a.details(ev)
+		var subs []string
+		for _, s := range a.Subtitles {
+			subs = append(subs, s.Name)
+		}
+		meta(ev, "subtitles", strings.Join(subs, ", "))
+	}
+	ev.ExternalID = "yt.search:" + when + ":" + short(query)
+	return ev
 }
 
 // stripAffix removes the first matching sentence frame. english reports whether

@@ -76,7 +76,8 @@ Drive, Fit, the purchase list of the Play Store, Pay, Tasks, Voice and Home are 
   **All Mail data included** if you do not want them.
 - All mail is one file and is often the largest of a Takeout. Request it on its own if you have many years of it.
 - My Activity and the YouTube history as HTML have times in whole seconds, with a time zone like "CET" and in the language
-  of the account. Some of these zones are ambiguous: IST is read as Indian time, CST and PST as American; the details of the entry say so. An entry whose time Archivist cannot read has no date and comes at the end of the timeline. If you import
+  of the account. Some of these zones are ambiguous: IST is read as Indian time, CST and PST as American. A date
+  like 2/3/2024 is read as the 2nd of March. The details of the entry say so. An entry whose time Archivist cannot read has no date and comes at the end of the timeline. If you import
   HTML first and JSON later, each entry is there twice: delete the first import.
 - Archivist keeps your questions to Gemini, as `google.gemini.prompt`. An answer that is in the HTML is in the details of the
   question; one in the JSON is only in the stored ZIP.

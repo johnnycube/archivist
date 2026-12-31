@@ -143,8 +143,9 @@ type activityCell struct {
 	header, content, caption []cellLine
 	size                     int
 	cut                      bool
-	over                     []byte // the line at hand when there is no room for more
-	late                     string // the time in what there was no room for
+	links                    []string // of the content, but the first one of a line
+	over                     []byte   // the line at hand when there is no room for more
+	late                     string   // the time in what there was no room for
 }
 
 type cellLine struct {
@@ -200,8 +201,8 @@ func (p *activityPage) open(z *html.Tokenizer) (tag string, err error) {
 	}
 	switch tag {
 	case "a":
-		if l := p.line(); l != nil && l.link == "" && isWebURL(href) {
-			l.link = p.keep(href)
+		if isWebURL(href) {
+			p.link(href)
 		}
 	case "b":
 		if p.inCaption() { // a label
@@ -213,6 +214,24 @@ func (p *activityPage) open(z *html.Tokenizer) (tag string, err error) {
 		p.breakAt(tag)
 	}
 	return tag, nil
+}
+
+// link keeps the target of a link, whole or not at all.
+func (p *activityPage) link(href string) {
+	l := p.line()
+	if l == nil {
+		return
+	}
+	if p.full() || len(href) > maxCellBytes-p.cell.size {
+		p.cell.cut = true
+		return
+	}
+	p.cell.size += len(href)
+	if l.link == "" {
+		l.link = href
+	} else if !p.inCaption() {
+		p.cell.links = append(p.cell.links, href)
+	}
 }
 
 func isWebURL(s string) bool {
@@ -368,6 +387,7 @@ func (p *activityPage) finish() error {
 	if c.late != "" {
 		c.content = append(c.content, cellLine{words: []byte(c.late)})
 	}
+	a.Links = c.links
 	a.content(written(c.content))
 	a.caption(written(c.caption))
 	payload, err := json.Marshal(a)
@@ -391,6 +411,7 @@ func (a *activity) content(lines []cellLine) {
 	if at < len(lines) {
 		a.Time = lines[at].String()
 		if t, note, ok := localTime(a.Time); ok {
+			a.DateNote = dateNote(a.Time)
 			a.Time, a.ZoneNote = t.Format(time.RFC3339), note
 		}
 	}
@@ -399,6 +420,7 @@ func (a *activity) content(lines []cellLine) {
 		for _, l := range lines[:at] {
 			question = append(question, l.String())
 		}
+		a.addLinks(lines[1:at])
 		a.Title, a.TitleURL, at = strings.Join(question, "\n"), lines[0].link, 0
 	}
 	for i, l := range lines[:at] {
@@ -412,9 +434,18 @@ func (a *activity) content(lines []cellLine) {
 	for _, l := range lines[after:] {
 		answer = append(answer, l.String())
 	}
+	a.addLinks(lines[after:])
 	text := strings.Join(answer, "\n")
 	a.Description = clip(text, maxAnswerText)
 	a.Cut = a.Cut || a.Description != text
+}
+
+func (a *activity) addLinks(lines []cellLine) {
+	for _, l := range lines {
+		if l.link != "" {
+			a.Links = append(a.Links, l.link)
+		}
+	}
 }
 
 // timeLine is where the time is, or the end. The first line is the sentence, and
@@ -630,6 +661,7 @@ func localTime(s string) (t time.Time, zoneNote string, ok bool) {
 		return t, "", false
 	}
 	offset, known := zoneOffset(m[6])
+	offset += offsetThen(m[6], year, month, day)
 	switch {
 	case m[6] == "":
 		zoneNote = "not given, treated as UTC"
@@ -696,6 +728,36 @@ func monthNamed(s string) time.Month {
 		}
 	}
 	return 0
+}
+
+// offsetThen is by how many minutes the zone was another than today. Of those
+// that are read, these two changed while there were records of activity; the
+// zones of the others got another name when they did.
+func offsetThen(zone string, year int, month time.Month, day int) int {
+	at := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	between := func(from, to string) bool {
+		s := at.Format(time.DateOnly)
+		return from <= s && s < to
+	}
+	switch {
+	case strings.EqualFold(zone, "MSK") && between("2011-03-27", "2014-10-26"):
+		return 60
+	case strings.EqualFold(zone, "VET") && between("2007-12-09", "2016-05-01"):
+		return -30
+	}
+	return 0
+}
+
+var numericDateRe = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/\d{4}\b`)
+
+// dateNote tells of a date that has two meanings: 2/3/2024 is read as the 2nd of
+// March, but there are countries that write the month first.
+func dateNote(s string) string {
+	m := numericDateRe.FindStringSubmatch(s)
+	if m == nil || number(m[1]) > 12 || number(m[2]) > 12 || number(m[1]) == number(m[2]) {
+		return ""
+	}
+	return m[0] + ": read as day/month/year"
 }
 
 func zoneOffset(s string) (minutes int, ok bool) {

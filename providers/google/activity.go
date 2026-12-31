@@ -29,6 +29,9 @@ type activity struct {
 	Page     bool   `json:"page,omitempty"`
 	ZoneNote string `json:"zone_note,omitempty"`
 	Cut      bool   `json:"cut,omitempty"`
+	DateNote string `json:"date_note,omitempty"`
+	// Links are those besides the first one of the title and of a subtitle.
+	Links []string `json:"links,omitempty"`
 }
 
 type activitySubtitle struct {
@@ -50,6 +53,7 @@ type activityLocation struct {
 // asHTML notes what the HTML flavour leaves open.
 func (a activity) asHTML(ev domain.Event) {
 	meta(ev, "time_zone", a.ZoneNote)
+	meta(ev, "date_order", a.DateNote)
 	if a.Cut {
 		ev.Metadata["text_cut"] = true
 	}
@@ -191,12 +195,52 @@ func normalizeActivity(base domain.Event, raw provider.RawRecord) ([]domain.Even
 	if err := json.Unmarshal(raw.Payload, &a); err != nil {
 		return nil, err
 	}
-	product := productOf(a, raw.Member)
-	if product == "youtube" {
-		return normalizeYouTubeActivity(base, raw, a)
+	var ev domain.Event
+	if product := productOf(a, raw.Member); product == "youtube" {
+		ev = youTubeActivity(base, raw, a)
+	} else {
+		ev = mapActivity(base, raw, a, product)
 	}
-	return one(mapActivity(base, raw, a, product)), nil
+	a.otherLinks(ev)
+	return one(ev), nil
 }
+
+// otherLinks notes the links of a record that are nowhere else in its event.
+func (a activity) otherLinks(ev domain.Event) {
+	links := a.Links
+	for _, s := range a.Subtitles {
+		links = append(links, s.URL)
+	}
+	for _, l := range a.LocationInfos {
+		links = append(links, l.URL, l.SourceURL)
+	}
+	seen := map[string]bool{}
+	for _, key := range []string{"url", "channel_url", "location_url"} {
+		if s, ok := ev.Metadata[key].(string); ok {
+			seen[s] = true
+		}
+	}
+	var others []string
+	room := maxLinksText
+	for _, l := range links {
+		if seen[l] || !isWebURL(l) {
+			continue
+		}
+		seen[l] = true
+		if len(l) > room {
+			ev.Metadata["text_cut"] = true
+			continue
+		}
+		room -= len(l)
+		others = append(others, l)
+	}
+	if len(others) > 0 {
+		ev.Metadata["links"] = others
+	}
+}
+
+// maxLinksText bounds the links of an event, which are metadata.
+const maxLinksText = 32 << 10
 
 // mapActivity maps a non-YouTube My Activity record by product and verb.
 func mapActivity(base domain.Event, raw provider.RawRecord, a activity, product string) domain.Event {
@@ -339,15 +383,7 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 	meta(ev, "action", action)
 	meta(ev, "url", a.TitleURL)
 	meta(ev, "description", a.Description)
-	var details []string
-	for _, d := range a.Details {
-		if contains(adMarkers, strings.ToLower(d.Name)) {
-			ev.Metadata["ad"] = true
-		} else if d.Name != "" {
-			details = append(details, d.Name)
-		}
-	}
-	meta(ev, "details", strings.Join(details, ", "))
+	a.details(ev)
 	var subs []string
 	for _, s := range a.Subtitles {
 		if s.Name != "" {
@@ -357,6 +393,18 @@ func activityBase(base domain.Event, raw provider.RawRecord, a activity, action 
 	meta(ev, "subtitles", strings.Join(subs, ", "))
 	a.locations(ev)
 	return ev
+}
+
+func (a activity) details(ev domain.Event) {
+	var details []string
+	for _, d := range a.Details {
+		if contains(adMarkers, strings.ToLower(d.Name)) {
+			ev.Metadata["ad"] = true
+		} else if d.Name != "" {
+			details = append(details, d.Name)
+		}
+	}
+	meta(ev, "details", strings.Join(details, ", "))
 }
 
 func (a activity) locations(ev domain.Event) {
