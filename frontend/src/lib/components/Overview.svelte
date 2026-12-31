@@ -49,11 +49,12 @@
           ? weekStart(day)
           : day;
 
+  const year4 = (y) => String(y).padStart(4, '0');
   function nextKey(key, g) {
-    if (g === 'year') return String(+key + 1);
+    if (g === 'year') return year4(+key + 1);
     if (g === 'month') {
-      const [y, m] = key.split('-').map(Number);
-      return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+      const [y, mon] = key.split('-').map(Number);
+      return mon === 12 ? `${year4(y + 1)}-01` : `${year4(y)}-${String(mon + 1).padStart(2, '0')}`;
     }
     return new Date(Date.parse(key) + (g === 'week' ? 7 : 1) * DAY).toISOString().slice(0, 10);
   }
@@ -63,8 +64,8 @@
   function bucketEnd(key, g) {
     if (g === 'year') return key + '-12-31';
     if (g === 'month') {
-      const [y, m] = key.split('-').map(Number);
-      return `${key}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+      const [y, mon] = key.split('-').map(Number);
+      return `${key}-${String(new Date(Date.UTC(y, mon, 0)).getUTCDate()).padStart(2, '0')}`;
     }
     if (g === 'week') return new Date(Date.parse(key) + 6 * DAY).toISOString().slice(0, 10);
     return key;

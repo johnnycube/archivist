@@ -58,6 +58,12 @@ export const formatTime = (d) =>
 // whatever the browser formats dates with.
 const words = () => region() ?? baseLocale;
 
-export const calendarName = (d, options) => new Date(d).toLocaleDateString(words(), options);
+// A formatter is slow to make, and the timeline names every day it shows.
+const formatters = new Map();
+export function calendarName(d, options) {
+  const key = words() + JSON.stringify(options);
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(words(), options));
+  return formatters.get(key).format(new Date(d));
+}
 export const calendarCaps = (d, options) => calendarName(d, options).toLocaleUpperCase(words());
 export const formatShortNumber = (n) => n.toLocaleString(words(), { notation: 'compact' });

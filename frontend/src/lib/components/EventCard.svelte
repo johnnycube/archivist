@@ -24,8 +24,8 @@
   $: thumb = m0 && isImage(m0) && !broken ? mediaUrl(event, 0) : '';
   // Everything not shown as the thumbnail, with its index into event.media.
   $: files = (event.media || [])
-    .map((m, i) => ({ m, i }))
-    .filter(({ m, i }) => !(isImage(m) && mediaUrl(event, i)));
+    .map((file, i) => ({ file, i }))
+    .filter(({ file, i }) => !(isImage(file) && mediaUrl(event, i)));
   $: file = files.length ? files[0] : null;
   $: fileHref = file ? mediaUrl(event, file.i) || externalUrl(event, file.i) : '';
 </script>
@@ -102,15 +102,15 @@
       rel={mediaUrl(event, file.i) ? undefined : 'noopener noreferrer'}
       on:click|stopPropagation
       title={mediaUrl(event, file.i)
-        ? m.attachment_download({ name: attachmentName(file.m) })
-        : m.attachment_open({ name: attachmentName(file.m) })}
+        ? m.attachment_download({ name: attachmentName(file.file) })
+        : m.attachment_open({ name: attachmentName(file.file) })}
     >
-      📎 <span class="fname">{attachmentName(file.m)}</span>{#if files.length > 1}
+      📎 <span class="fname">{attachmentName(file.file)}</span>{#if files.length > 1}
         +{files.length - 1}{/if}
     </a>
   {:else if file}
     <span class="file" title={m.attachment_not_stored_title()}>
-      📎 <span class="fname">{attachmentName(file.m)}</span>
+      📎 <span class="fname">{attachmentName(file.file)}</span>
     </span>
   {/if}
 </div>

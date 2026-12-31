@@ -339,7 +339,7 @@
     <div class="grid" bind:this={boxEl} role="group" aria-label={m.range_days()}>
       <div class="hdr" aria-hidden="true">
         <span class="wh"></span>
-        {#each DOW as d (d)}<span class="dh">{d}</span>{/each}
+        {#each DOW as d, i (i)}<span class="dh">{d}</span>{/each}
       </div>
       {#each view.rows as r (r.key)}
         <div class="wrow">
