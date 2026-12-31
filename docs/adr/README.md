@@ -35,3 +35,4 @@ whole and what of it is built; the records here say *why* the choices were made.
 | [0026](0026-conversations.md) | A conversation is a timeline filter named by one of its events |
 | [0027](0027-tags.md) | Tags on events |
 | [0028](0028-helm-chart.md) | A Helm chart: one pod, your database |
+| [0029](0029-high-volume-events-are-folded.md) | High-volume events are folded on the timeline, not hidden |
