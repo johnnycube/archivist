@@ -109,7 +109,8 @@ tidy: ## go mod tidy + verify (dependencies are not vendored)
 	go mod tidy && go mod verify
 
 docker: ## Build and run the stack (app + postgres; S3: add deploy/compose.s3.yml) via Docker
-	docker compose up --build
+	COMMIT="$$(git rev-parse HEAD 2>/dev/null)" COMMIT_DATE="$$(git log -1 --format=%cI 2>/dev/null)" \
+		docker compose up --build
 
 dev-db: ## Start a throwaway PostgreSQL 16 on 127.0.0.1:5432 (podman or docker)
 	@test -n "$(CONTAINER)" || { echo "dev-db: neither podman nor docker found in PATH — install one, or point DATABASE_URL at your own PostgreSQL"; exit 1; }

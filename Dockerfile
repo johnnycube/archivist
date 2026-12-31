@@ -27,9 +27,13 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
+# What the binary says about itself (.git is not in the build context). The date
+# is the commit's, so that the same source still gives the same binary.
 ARG VERSION=docker
+ARG COMMIT=
+ARG COMMIT_DATE=
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
-RUN go build -trimpath -mod=readonly -ldflags "-X main.version=${VERSION}" -o /out/archivist ./cmd/server
+RUN go build -trimpath -mod=readonly -ldflags "-X main.version=${VERSION} -X main.commit=${COMMIT} -X main.commitDate=${COMMIT_DATE}" -o /out/archivist ./cmd/server
 # archivist-blobs moves an existing /data/blobs filesystem store into S3:
 #   docker compose run --rm --entrypoint /app/archivist-blobs app migrate-to-s3 -from /data/blobs
 RUN go build -trimpath -mod=readonly -o /out/archivist-blobs ./cmd/archivist-blobs

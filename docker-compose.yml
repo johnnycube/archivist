@@ -39,7 +39,12 @@ services:
       retries: 10
 
   app:
-    build: .
+    build:
+      context: .
+      # What the About page says; `make docker` sets them.
+      args:
+        COMMIT: ${COMMIT:-}
+        COMMIT_DATE: ${COMMIT_DATE:-}
     depends_on:
       db:
         condition: service_healthy

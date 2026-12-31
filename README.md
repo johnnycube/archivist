@@ -272,6 +272,7 @@ GET    /api/events/histogram?<same filters>[&by=source|category]                
 GET    /api/events/{id}                                                              (auth)
 POST   /api/events/{id}/annotation             {favourite?, note?, tags?}: star, note, tags (auth)
 GET    /api/tags                               your tags with event counts            (auth)
+GET    /api/about                              version, commit and build of this server   (auth)
 GET    /api/openapi.yaml                       this API as an OpenAPI 3.1 document
 GET    /api/events/{id}/media/{idx}            stream an attachment                  (auth)
 

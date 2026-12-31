@@ -1,10 +1,15 @@
 <script>
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import { page } from '$app/state';
   import { m } from '#lib/paraglide/messages.js';
+  import { loadBuild } from '#lib/about.js';
 
   export let user;
   const dispatch = createEventDispatcher();
+
+  onMount(() => {
+    loadBuild(); // for the footer and the About page
+  });
 </script>
 
 <header class="top">

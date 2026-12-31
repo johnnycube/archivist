@@ -40,9 +40,6 @@ import (
 	"github.com/johnnycube/archivist/internal/seed"
 )
 
-// version is stamped at build time via -ldflags "-X main.version=…".
-var version = "dev"
-
 const (
 	// workerDrain is how long shutdown waits for the in-flight import before
 	// interrupting it (an interrupted import is requeued on the next boot).
@@ -72,6 +69,7 @@ func main() {
 	}
 
 	deps, dbReady, blobsReady := wire(cfg)
+	build := buildInfo()
 	stats := metrics.New(version, deps.Jobs.Stats)
 	deps.ImportObserver = stats
 
@@ -115,7 +113,7 @@ func main() {
 	srv.APIRate = cfg.APIRate
 	srv.Metrics = stats
 	srv.MetricsToken = cfg.MetricsToken
-	srv.Version = version
+	srv.Build = build
 	// /readyz is open to anybody: both probes are cached, so however often it
 	// is asked, the database sees one ping per dbProbeTTL and the blob store
 	// one HEAD per probeTTL.
@@ -136,7 +134,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("Archivist listening", "addr", cfg.Addr, "version", version,
+		slog.Info("Archivist listening", "addr", cfg.Addr, "version", version, "commit", build.Commit,
 			"secure_cookies", cfg.CookieSecure, "trusted_proxies", cfg.TrustedProxies,
 			"metrics_token", cfg.MetricsToken != "", "max_upload_mb", cfg.MaxUploadBytes>>20,
 			"signup", cfg.AllowSignup, "session_ttl", cfg.SessionTTL.String(), "session_idle_ttl", cfg.SessionIdleTTL.String(), "max_active_imports", cfg.MaxActiveImports,

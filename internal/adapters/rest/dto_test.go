@@ -105,6 +105,11 @@ func TestWireFormat(t *testing.T) {
 			{},
 		}),
 		"passkeys_none": toPasskeyDTOs(nil),
+		"about": toAboutDTO(BuildInfo{
+			Version: "1.2.3", Commit: "2220aa1f00000000000000000000000000000000", CommitDate: at, Modified: true,
+			GoVersion: "go1.27.5", Platform: "linux/amd64",
+		}),
+		"about_unknown": toAboutDTO(BuildInfo{Version: "dev"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()

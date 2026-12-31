@@ -15,6 +15,7 @@ export default mergeConfig(
       coverage: {
         provider: 'v8',
         include: [
+          'src/lib/about.js',
           'src/lib/url.js',
           'src/lib/platform.js',
           'src/lib/media.js',

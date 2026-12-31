@@ -21,7 +21,8 @@ steps below is on this page: for the way [from 0.1.1](#from-011), and before tha
 4. Set the image in `.env`: `ARCHIVIST_IMAGE=ghcr.io/johnnycube/archivist:{{< version >}}`.
 5. Run `docker compose up -d` and check `curl http://localhost:8080/readyz`.
 
-`docker compose exec app /app/archivist -version` prints the version that runs.
+The footer shows the version that runs when you are logged in, and **About** next to it shows the build. On the server,
+`docker compose exec app /app/archivist -version` prints the version too.
 
 If the release improved an importer, open **Import** and press **Reprocess** on the imports it concerns. The stored ZIPs
 are read again; you need no new export.

@@ -105,6 +105,9 @@ export const api = {
   // Replaces the recovery codes: {recovery_codes: [...]}.
   twoFactorRecoveryCodes: (password) =>
     jsonPost('/api/auth/two-factor/recovery-codes', { password }),
+  // Which build this is: {version, commit?, commit_date?, modified?,
+  // go_version?, platform?}.
+  about: () => req('/api/about'),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   changePassword: (current, newPassword) =>
     jsonPost('/api/auth/password', { current, new: newPassword }),

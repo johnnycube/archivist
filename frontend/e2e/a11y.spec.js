@@ -54,7 +54,8 @@ test('timeline, ungrouped, and the event dialog', async ({ page }) => {
 for (const [name, path, ready] of [
   ['import', '/import', 'Import an export'],
   ['account', '/account', 'Signed in as'],
-  ['export guides', '/help/exports', 'How to get your data']
+  ['export guides', '/help/exports', 'How to get your data'],
+  ['about', '/about', 'About Archivist']
 ]) {
   test(name, async ({ page }) => {
     await page.goto(path);

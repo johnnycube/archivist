@@ -1032,6 +1032,31 @@ paths:
         '429': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/about:
+    get:
+      operationId: getAbout
+      tags: [operations]
+      summary: Which version and build of Archivist this is
+      description: What the build does not know is left out.
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: The build.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: string, description: 'The release, or what the image was built as.', examples: ['0.2.0'] }
+                  commit: { type: string, description: The commit it was built from. }
+                  commit_date: { type: string, format: date-time, description: 'When that commit was made, not when it was built.' }
+                  modified: { type: boolean, description: Built from a checkout with uncommitted changes. }
+                  go_version: { type: string, examples: [go1.27.5] }
+                  platform: { type: string, examples: [linux/amd64] }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /healthz:
     get:
       operationId: getHealthz

@@ -53,13 +53,13 @@ const maxParts = 64
 type Server struct {
 	routes []string // what Handler registered (Routes)
 
-	App     *app.App
-	Secure  bool
-	MaxZip  int64 // cap on one upload request, all parts together (bytes)
-	MaxAge  int   // session cookie lifetime (seconds); keep equal to the session store's TTL
-	Version string
-	Ready   func(ctx context.Context) error // readiness probe (e.g. DB ping)
-	Log     *slog.Logger                    // server-side error log (nil = slog.Default())
+	App    *app.App
+	Secure bool
+	MaxZip int64                           // cap on one upload request, all parts together (bytes)
+	MaxAge int                             // session cookie lifetime (seconds); keep equal to the session store's TTL
+	Build  BuildInfo                       // what GET /api/about says
+	Ready  func(ctx context.Context) error // readiness probe (e.g. DB ping)
+	Log    *slog.Logger                    // server-side error log (nil = slog.Default())
 
 	// TrustedProxies is how many reverse proxies in front of the server append
 	// to X-Forwarded-For. 0 = the header is ignored.
@@ -92,7 +92,7 @@ func New(a *app.App, secure bool) *Server {
 	return &Server{
 		App: a, Secure: secure, MaxZip: DefaultMaxZip,
 		MaxAge:      int(app.DefaultSessionTTL / time.Second),
-		Version:     "dev",
+		Build:       BuildInfo{Version: "dev"},
 		BodyTimeout: DefaultBodyTimeout, UploadIdleTimeout: DefaultUploadIdleTimeout,
 		APIRate:   DefaultAPIRate,
 		ipLimiter: newLimiterStore(maxLimiterKeys),
@@ -170,6 +170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/export/events", s.requireUser(s.rateLimit("export", 6, time.Minute, s.handleExportEvents)))
 	mux.Handle("GET /api/events/{id}/media/{idx}", s.requireUser(s.handleMedia))
 
+	mux.Handle("GET /api/about", s.requireUser(s.handleAbout))
 	mux.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
