@@ -28,8 +28,9 @@ export function readLocale() {
 // formatted as the browser's variant of it (de-AT), else as the language itself.
 export function regionFor(locale, languages = []) {
   if (locale === baseLocale) return undefined;
-  const base = locale.split('-')[0];
-  return languages.find((l) => l.toLowerCase().split('-')[0] === base && isTag(l)) ?? locale;
+  // A variant of pt-BR is not pt-PT.
+  const isVariant = (l) => `${l}-`.toLowerCase().startsWith(`${locale}-`.toLowerCase());
+  return languages.find((l) => isVariant(l) && isTag(l)) ?? locale;
 }
 
 // Some systems give a browser a language that is no tag (en-US@posix), at which

@@ -50,8 +50,9 @@
       await fn();
     } catch (e) {
       err = e.message;
-      // The setup is gone on the server (it took too long): back to the start.
-      if (setup && /no setup in progress/.test(e.message)) setup = null;
+      // 409: the setup is gone on the server (it took too long), or was completed
+      // elsewhere. Back to the start.
+      if (setup && e.status === 409) setup = null;
     } finally {
       busy = false;
       await load();

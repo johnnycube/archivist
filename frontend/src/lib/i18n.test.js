@@ -76,6 +76,10 @@ describe('regionFor', () => {
     expect(regionFor('de', ['en-US'])).toBe('de');
     expect(regionFor('de')).toBe('de');
   });
+  it('does not take another region for the one of the language', () => {
+    expect(regionFor('pt-BR', ['pt-PT', 'pt', 'pt-BR'])).toBe('pt-BR');
+    expect(regionFor('zh-Hant', ['zh-CN', 'zh-Hant-TW'])).toBe('zh-Hant-TW');
+  });
   it('passes over a tag that Intl would throw at', () => {
     expect(regionFor('de', ['de_DE', 'de-DE@euro', 'de-CH'])).toBe('de-CH');
   });
@@ -104,7 +108,35 @@ describe('messages', () => {
   const read = (l) => JSON.parse(readFileSync(`messages/${l}.json`, 'utf8'));
   const names = (o) => Object.keys(o).filter((k) => k !== '$schema');
   const placeholders = (v) => [...new Set(JSON.stringify(v).match(/\{\w+\}/g) || [])].sort().join();
+  // The plural forms a message lacks in a language: without one, the page shows
+  // the name of the message.
+  const missingForms = (l, message) =>
+    [message].flat().flatMap(({ declarations = [], match = {} }) =>
+      declarations
+        .map((d) => /^local (\w+) = \w+: plural( type=ordinal)?/.exec(d))
+        .filter(Boolean)
+        .flatMap(([, name, ordinal]) =>
+          new Intl.PluralRules(l, { type: ordinal ? 'ordinal' : 'cardinal' })
+            .resolvedOptions()
+            .pluralCategories.map((c) => `${name}=${c}`)
+        )
+        .filter((f) => !Object.keys(match).some((k) => k.split(/,\s*/).includes(f)))
+    );
   const en = read(settings.baseLocale);
+
+  it('knows which plural forms a language has', () => {
+    const plural = (...forms) => [
+      {
+        declarations: ['input n', 'local form = n: plural'],
+        selectors: ['form'],
+        match: Object.fromEntries(forms.map((f) => [`form=${f}`, 'x']))
+      }
+    ];
+    expect(missingForms('en', plural('one', 'other'))).toEqual([]);
+    expect(missingForms('de', plural('one', 'few'))).toEqual(['form=other']);
+    expect(missingForms('pl', plural('one', 'other'))).toEqual(['form=few', 'form=many']);
+    expect(missingForms('en', 'plain')).toEqual([]);
+  });
 
   it('has one file per language', () => {
     expect(readdirSync('messages').sort()).toEqual(settings.locales.map((l) => `${l}.json`).sort());
@@ -112,7 +144,10 @@ describe('messages', () => {
   it.each(settings.locales)('%s has every text, with its placeholders, in order', (l) => {
     const own = read(l);
     expect(names(own)).toEqual(names(en).sort());
-    for (const k of names(en)) expect([k, placeholders(own[k])]).toEqual([k, placeholders(en[k])]);
+    for (const k of names(en)) {
+      expect([k, placeholders(own[k])]).toEqual([k, placeholders(en[k])]);
+      expect([k, missingForms(l, own[k])]).toEqual([k, []]);
+    }
   });
   const src = readdirSync('src', { recursive: true })
     .filter((f) => /\.(svelte|js)$/.test(f) && !f.includes('paraglide') && !f.includes('.test.'))

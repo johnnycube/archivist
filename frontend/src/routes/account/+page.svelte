@@ -128,7 +128,7 @@
       sessMsg = 'Signed out ' + describeClient(s.client) + '.';
     } catch (e) {
       // Already gone is what was wanted; the reloaded list shows it.
-      if (!/no such session/.test(e.message)) sessErr = e.message;
+      if (e.status !== 404) sessErr = e.message;
     } finally {
       sessBusy = '';
       await Promise.all([loadSessions(), loadActivity()]);
