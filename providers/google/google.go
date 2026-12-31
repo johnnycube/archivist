@@ -317,8 +317,10 @@ func isActivity(member, ext string) bool {
 	if inYouTube(member) && (parentIs(member, historyDirs) || historyHint(member) != "") {
 		return true
 	}
-	// Of other pages in the folder, attachments, nothing is known.
-	return ext == ".json" && anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ext, myActivityStems)
+	if ext == ".html" { // of other pages, attachments and notes, nothing is known
+		return contains(myActivityStems, strings.TrimRight(stem(member, ext), " ()-_0123456789"))
+	}
+	return anyDirIs(member, myActivityDirs) || stemHasPrefix(member, ext, myActivityStems)
 }
 
 func (activityEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {

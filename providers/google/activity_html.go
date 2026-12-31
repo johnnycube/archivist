@@ -47,7 +47,8 @@ type activityHTMLEx struct{}
 func (activityHTMLEx) Match(member string) bool { return isActivity(member, ".html") }
 
 func (activityHTMLEx) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
-	z := newTokenizer(r)
+	src := &pageReader{r: r}
+	z := newTokenizer(src)
 	p := &activityPage{member: member, emit: emit}
 	large := false
 	for {
@@ -62,7 +63,8 @@ func (activityHTMLEx) Extract(member string, r io.Reader, emit func(provider.Raw
 		if large && !p.raw && (tt == html.StartTagToken || tt == html.EndTagToken) {
 			// The tokenizer keeps room for as many attributes as the largest tag
 			// had, and clears it for each tag that follows.
-			z, large = newTokenizer(io.MultiReader(bytes.NewReader(bytes.Clone(z.Buffered())), r)), false
+			src.unread(z.Buffered())
+			z, large = newTokenizer(src), false
 		}
 	}
 }
@@ -84,6 +86,32 @@ func (p *activityPage) token(tt html.TokenType, z *html.Tokenizer) error {
 	case html.ErrorToken, html.CommentToken, html.DoctypeToken: // nothing of the records
 	}
 	return nil
+}
+
+// pageReader is a reader that takes back what was read last.
+type pageReader struct {
+	r    io.Reader
+	back []byte
+	next int // of back
+}
+
+func (p *pageReader) Read(b []byte) (int, error) {
+	if p.next < len(p.back) {
+		n := copy(b, p.back[p.next:])
+		p.next += n
+		return n, nil
+	}
+	p.back, p.next = nil, 0
+	return p.r.Read(b)
+}
+
+// unread takes back b, which are the last bytes that were read.
+func (p *pageReader) unread(b []byte) {
+	if len(b) <= p.next { // they are still there
+		p.next -= len(b)
+		return
+	}
+	p.back, p.next = append(bytes.Clone(b), p.back[p.next:]...), 0
 }
 
 func newTokenizer(r io.Reader) *html.Tokenizer {
@@ -370,9 +398,10 @@ func (a *activity) content(lines []cellLine) {
 	a.Cut = a.Cut || a.Description != text
 }
 
-// timeLine is where the time is, or the end. A question can have a time in it,
-// a line of a log, but seldom one with a zone. A time in a form that is not
-// known is the last line, but of Gemini, where the answer follows.
+// timeLine is where the time is, or the end. Google writes it with a zone; a
+// question can have a time in it, a line of a log, but seldom such a one. A time
+// in a form that is not known at all is the last line, but of Gemini, where the
+// answer follows.
 func timeLine(lines []cellLine, answers bool) int {
 	at, best := len(lines), 0
 	for i, l := range lines {
@@ -390,12 +419,8 @@ func timeLine(lines []cellLine, answers bool) int {
 		}
 		return at
 	}
-	for i, l := range lines[1:] {
-		if looksLikeOne(l) {
-			if at = min(at, i+1); zoneAtEndRe.MatchString(l.String()) {
-				return i + 1
-			}
-		}
+	if i := slices.IndexFunc(lines[1:], looksLikeOne); i >= 0 {
+		return i + 1
 	}
 	return at
 }
@@ -415,6 +440,11 @@ func (a *activity) caption(lines []cellLine) {
 		if l.bold {
 			starts = append(starts, i)
 		}
+	}
+	if len(starts) == 0 {
+		a.section("details", lines)
+	} else {
+		a.section("details", lines[:starts[0]])
 	}
 	for n, start := range starts {
 		end := len(lines)
@@ -444,7 +474,11 @@ func (a *activity) section(kind string, lines []cellLine) {
 		case "details":
 			a.Details = append(a.Details, activityDetail{Name: l.String()})
 		case "locations":
-			a.LocationInfos = append(a.LocationInfos, activityLocation{Name: l.String(), URL: l.link})
+			loc := activityLocation{Name: l.String(), URL: l.link}
+			if i := strings.LastIndex(loc.Name, " - "); i > 0 { // "At this general area - From your device"
+				loc.Name, loc.Source = loc.Name[:i], loc.Name[i+3:]
+			}
+			a.LocationInfos = append(a.LocationInfos, loc)
 		}
 	}
 }
@@ -453,9 +487,9 @@ func (a *activity) section(kind string, lines []cellLine) {
 
 var (
 	// What looks like a time: a year and a clock.
-	timeLikeRe  = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
-	zoneAtEndRe = regexp.MustCompile(` (?:[A-Z]{2,5}|(?:GMT|UTC)?[+-]\d[\d:]*)$`)
-	hoursRe     = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
+	timeLikeRe = regexp.MustCompile(`\d{4}.*\d{1,2} ?(?:[:.]|h|時|시) ?\d{2}`)
+	zoneRe     = regexp.MustCompile(`^(?:[A-Z]{2,5}|(?:GMT|UTC)?[+-]\d[\d:]*)$`)
+	hoursRe    = regexp.MustCompile(`(\d{1,2}) ?h ?(\d{2}) ?min ?(\d{2}) ?s\b`) // 15 h 04 min 05 s
 	// A date, a time with seconds, and a zone: "Jan 2, 2024, 3:04:05 PM CET",
 	// "02.01.2024, 15:04:05 MEZ", "2 ene 2024, 15:04:05 CET".
 	localTimeRe = regexp.MustCompile(`^(.{6,40}?)[, ]+(\d{1,2})[:.](\d{2})[:.](\d{2})(?: ?([AaPp])\.? ?[Mm]\.?)?(?: (\S.{0,40}))?$`)
@@ -489,24 +523,32 @@ var zoneOffsets = map[string]int{
 // America and Arabia; Britain and Bangladesh.
 var ambiguousZones = map[string]bool{"IST": true, "CST": true, "AST": true, "BST": true}
 
-// timeRank is 0 if s is no time, and higher if its zone is known.
+// timeRank is 0 if s is no time, 1 if it is one, and 2 if it ends in a zone as
+// Google's do, whether or not the rest can be read.
 func timeRank(s string) int {
-	_, note, ok := localTime(s)
-	switch {
-	case !ok:
+	if len(s) < minTimeBytes || len(s) > maxLineBytes { // most lines are none, and this is quick
 		return 0
-	case strings.HasSuffix(note, noZone):
+	}
+	_, _, ok := localTime(s)
+	last := s[strings.LastIndexByte(s, ' ')+1:]
+	switch {
+	case zoneRe.MatchString(last) && !logLevels[last] && (ok || len(s) <= 80 && timeLikeRe.MatchString(s)):
+		return 2
+	case ok:
 		return 1
 	}
-	return 2
+	return 0
 }
 
-const noZone = "treated as UTC"
+const minTimeBytes = len("1/1/2024 1:01:01")
+
+// logLevels stand after the time in the lines of a log, and look like a zone.
+var logLevels = map[string]bool{"TRACE": true, "DEBUG": true, "INFO": true, "WARN": true, "ERROR": true, "FATAL": true, "PANIC": true}
 
 // localTime reads a line that is nothing but a time. zoneNote says why it is
 // taken for UTC, if its zone does not say so.
 func localTime(s string) (t time.Time, zoneNote string, ok bool) {
-	if len(s) < len("1/1/2024 1:01:01") || len(s) > maxLineBytes { // most lines are none, and this is quick
+	if len(s) < minTimeBytes || len(s) > maxLineBytes {
 		return t, "", false
 	}
 	s = strings.Map(func(r rune) rune {
@@ -536,9 +578,9 @@ func localTime(s string) (t time.Time, zoneNote string, ok bool) {
 	offset, known := zoneOffset(m[6])
 	switch {
 	case m[6] == "":
-		zoneNote = "not given, " + noZone
+		zoneNote = "not given, treated as UTC"
 	case !known:
-		zoneNote = m[6] + ": not known, " + noZone
+		zoneNote = m[6] + ": not known, treated as UTC"
 	case ambiguousZones[strings.ToUpper(m[6])]:
 		zoneNote = fmt.Sprintf("%s: more than one zone, treated as UTC%+03d:%02d", m[6], offset/60, max(offset, -offset)%60)
 	}

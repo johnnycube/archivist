@@ -203,6 +203,10 @@ func TestTimeOfAQuestion(t *testing.T) {
 		"Polish":            {"Prompted hi<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "hi"},
 		"after a log":       {"Prompted fix<br>2024-01-02 15:04:05<br>panic<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", "fix\n2024-01-02 15:04:05\npanic"},
 		"Polish, after one": {"Prompted fix<br>2024-01-02 15:04 panic<br>2 sty 2024, 15:04:05 CET" + answer, "", "2 sty 2024, 15:04:05 CET", "fix\n2024-01-02 15:04 panic"},
+		"after an error":    {"Prompted why<br>2024-01-02 15:04:05 ERROR connection refused<br>Mar 9, 2024, 3:04:05 PM COT" + answer, "2024-03-09T15:04:05Z", "", "why\n2024-01-02 15:04:05 ERROR connection refused"},
+		"after a level":     {"Prompted why<br>2024-01-02 15:04:05 ERROR<br>9 sty 2026, 15:04:05 CET" + answer, "", "9 sty 2026, 15:04:05 CET", "why\n2024-01-02 15:04:05 ERROR"},
+		"before one":        {"Prompted hi<br>Mar 9, 2024, 3:04:05 PM WIB<br><p>Answer one</p><p>two</p><p>2024-01-02 15:04:05 UTC</p>", "2024-03-09T15:04:05Z", "", ""},
+		"Korean before one": {"Prompted hi<br>2026. 3. 9. 오후 3:04:05 KST<br>2024-01-02 15:04:05 UTC", "", "2026. 3. 9. 오후 3:04:05 KST", ""},
 		"at the limit":      {full + "<br>Mar 9, 2024, 3:04:05 PM CET" + answer, "2024-03-09T14:04:05Z", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -219,6 +223,45 @@ func TestTimeOfAQuestion(t *testing.T) {
 				t.Errorf("at %q, time %q, body %.80q, %v", at, kept, ev.Body, ev.Metadata["description"])
 			}
 		})
+	}
+}
+
+// oneRead hands on as much as fits, as an archive without compression does.
+type oneRead struct{ s string }
+
+func (r *oneRead) Read(p []byte) (int, error) {
+	n := copy(p, r.s)
+	if r.s = r.s[n:]; n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+// Long answers of any length, one after the other, lose none of the records.
+func TestLongAnswersOneAfterTheOther(t *testing.T) {
+	for _, big := range []int{200_000, 600_000} {
+		for _, next := range []int{17_000, 20_000, 34_000, 100} {
+			var page strings.Builder
+			const cells = 200
+			for i := range cells {
+				size := next
+				if i%50 == 0 {
+					size = big
+				}
+				page.WriteString(htmlCell("Gemini Apps", fmt.Sprintf("Prompted %d<br>Mar 9, 2024, 3:04:05 PM CET<br><p>%s</p>", i, strings.Repeat("x", size)), ""))
+			}
+			n := 0
+			err := activityHTMLEx{}.Extract("MyActivity.html", &oneRead{page.String()}, func(r provider.RawRecord) error {
+				if !bytes.Contains(r.Payload, fmt.Appendf(nil, `"Prompted %d"`, n)) {
+					t.Fatalf("record %d is %.100s", n, r.Payload)
+				}
+				n++
+				return nil
+			})
+			if err != nil || n != cells {
+				t.Errorf("%d, then %d: %d records, %v", big, next, n, err)
+			}
+		}
 	}
 }
 
@@ -297,5 +340,35 @@ func TestHostileActivityHTML(t *testing.T) {
 			}
 			t.Logf("%d events in %v", n, time.Since(start))
 		})
+	}
+}
+
+func TestActivityHTMLMatch(t *testing.T) {
+	for member, want := range map[string]bool{
+		"Takeout/My Activity/Search/MyActivity.html":            true,
+		"Takeout/My Activity/Search/MyActivity (1).html":        true,
+		"Takeout/Meine Aktivitäten/Suche/MeineAktivitäten.html": true,
+		"Takeout/My Activity/Gemini Apps/report.html":           false,
+		"Takeout/Keep/MyActivity notes.html":                    false,
+		"Takeout/My Activity/Search/MyActivity.json":            false,
+	} {
+		if got := (activityHTMLEx{}).Match(member); got != want {
+			t.Errorf("%s: %v", member, got)
+		}
+	}
+}
+
+func TestActivityHTMLCaption(t *testing.T) {
+	var a activity
+	a.caption([]cellLine{
+		{words: []byte("loose")},
+		{words: []byte("Products:"), bold: true},
+		{words: []byte("Search")},
+		{words: []byte("Locations:"), bold: true},
+		{words: []byte("At this general area - From your device"), link: "https://a.example/"},
+	})
+	if len(a.Details) != 1 || a.Details[0].Name != "loose" || len(a.LocationInfos) != 1 ||
+		a.LocationInfos[0] != (activityLocation{Name: "At this general area", URL: "https://a.example/", Source: "From your device"}) {
+		t.Errorf("%+v", a)
 	}
 }
