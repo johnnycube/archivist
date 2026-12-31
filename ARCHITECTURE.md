@@ -656,7 +656,8 @@ imports and API pulls share this one pipeline.
   at tens of millions of Events (an export firehose is large).
 - **Facets:** source, connection, **category**, precise `type`, date range,
   participants, thread, tags, target, and free text — all composable with counts.
-  Category facets are the primary lever for taming high-volume types.
+  Folding runs is the primary lever for taming high-volume types (ADR 0029),
+  category facets the second.
 - **Search:** per-user Meilisearch index over `{title, body, type, category,
   participants, occurred_at, tags}`; Postgres FTS `search_vector` is the
   no-extra-service fallback.
@@ -690,10 +691,10 @@ imports and API pulls share this one pipeline.
 > type; filters for connection, tags, favourites and one conversation
 > (`?connection=`, `?tag=`, `?favourite=1`, `?thread=`); date range; whole-word search via Postgres FTS (`simple`); a per-day
 > histogram (`GET /api/events/histogram`). High-volume consumption events
-> (`spotify.play`, `google.youtube.watch`, `tiktok.watch`) are folded like any
-> other run and get no further treatment (ADR 0029). Not implemented:
-> Meilisearch, facets for participants and target, and the cross-source
-> activity views.
+> (`spotify.play`, `google.youtube.watch`, `tiktok.watch`) are folded from
+> three in a row and can be hidden with one button; nothing is hidden by
+> default (ADR 0029). Not implemented: Meilisearch, facets for participants
+> and target, a chat-style thread view and the cross-source activity views.
 
 ---
 
@@ -916,7 +917,7 @@ in `internal/app/totp.go`).
 Status markers: **[done]**, **[partly]**, **[open]**.
 
 **Phase 1 — Core + chats + first bundles.** Data model (Event + targets)
-**[done]**, auth **[done]** (passwords, OIDC login, TOTP second factor), secrets service **[open]**,
+**[done]**, auth **[done]** (passwords, OIDC login, TOTP second factor, passkeys, password reset by email), secrets service **[open]**,
 provider registry **[done]**, the **bundle importer** (unpacker + router +
 CSV/JSON/JS-JSON adapters + coverage report) **[done]**, pipeline **[done]**,
 timeline + filters + search **[done]** (Postgres FTS). `chatgpt` + `claude`
