@@ -113,6 +113,10 @@ func TestCollections(t *testing.T) {
 			`[{"timestamp":10,"label_values":[{"label":"Name","value":"Recipes"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://i.example/p/1"},{"label":"Caption","value":"c","href":"https://x"}]}]}]}]`,
 			[]string{"collection|Created the collection Recipes|10|", "collection|Added a post to Recipes|0|https://i.example/p/1", "unknown"},
 		},
+		"translated, a collection with a link": {
+			`[{"title":"Sammlung","string_map_data":{"Name":{"value":"A"},"Erstellt":{"timestamp":10}}},{"title":"Sammlung","string_map_data":{"Name":{"value":"B","href":"l"},"Erstellt":{"timestamp":11}}},` + post + `]`,
+			[]string{"collection|Created the collection A|10|", "unknown", "unknown"},
+		},
 		"no collection yet":    {`[` + post + `]`, []string{"unknown"}},
 		"no name":              {`[{"title":"Collection","string_map_data":{"Creation Time":{"timestamp":10}}},` + post + `]`, []string{"unknown", "collection|Added a post by anna to a collection|20|https://i.example/p/1"}},
 		"neither name or link": {`[` + recipes + `,{"string_map_data":{"Added Time":{"timestamp":20}}}]`, []string{"collection|Created the collection Recipes|10|", "unknown"}},
@@ -187,6 +191,38 @@ func TestCollectionKeepsOtherFields(t *testing.T) {
 		})
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%q, %v; want %q", got, err, want)
+		}
+	}
+}
+
+// A record with anything in a field that is not known, at any level, is kept as
+// a whole; one where such fields are empty is not.
+func TestUnknownFieldsOfACollection(t *testing.T) {
+	const url = `{"label":"URL","value":"https://i.example/p/1"}`
+	flat := func(name, record string) string {
+		return `[{"title":"Collection","string_map_data":{"Name":{"value":"R"},"Creation Time":{"timestamp":1}}},{` + record + `"string_map_data":{"Name":{"value":"a","href":"h"` + name + `}}}]`
+	}
+	labelled := func(collection, item, post string) string {
+		return `[{"timestamp":1,"label_values":[{"label":"Name","value":"R"}` + collection + `,{"title":"Media","dict":[{` + item + `"dict":[` + url + post + `]}]}]}]`
+	}
+	for doc, unread := range map[string]bool{
+		flat(``, ``): false,
+		flat(`,"x":"","y":null`, `"media":[{}],`): false,
+		flat(`,"x":"LOST"`, ``):                   true,
+		flat(``, `"x":[{"y":1}],`):                true,
+		labelled(``, ``, ``):                      false,
+		labelled(``, `"fbid":"",`, `,{"label":"Is private","boolean_value":false,"vec":[],"media":[{"uri":""}]}`): false,
+		labelled(`,{"label":"Collaborators","vec":[{"value":"LOST"}]}`, ``, ``):                                   true,
+		labelled(``, `"fbid":"LOST",`, ``):                                                                                                    true,
+		labelled(``, ``, `,{"label":"Hashtags","vec":[{"value":"LOST"}]}`):                                                                    true,
+		labelled(``, ``, `,{"label":"Is private","boolean_value":true}`):                                                                      true,
+		labelled(``, ``, `,{"title":"Owner","value":"LOST"}`):                                                                                 true,
+		labelled(``, ``, `,{"title":"Owner","dict":[{"label":"URL","value":"u"}]},{"title":"Owner","dict":[{"label":"URL","value":"LOST"}]}`): true,
+	} {
+		events, _ := readCollections(t, doc)
+		got := slices.ContainsFunc(events, func(ev string) bool { return strings.HasPrefix(ev, "unknown|") })
+		if got != unread || len(events) < 2 {
+			t.Errorf("%s\n%q", doc, events)
 		}
 	}
 }

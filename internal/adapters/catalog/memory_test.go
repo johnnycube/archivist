@@ -125,6 +125,9 @@ func TestSmallArchivesTakeLittleMemory(t *testing.T) {
 				return long
 			},
 		}, maxMB: 450},
+		"posts of a labelled collection": {source: "instagram", member: "your_instagram_activity/saved/saved_collections.json", doc: repeated{
+			`[{"x":1,"label_values":[{"label":"Name","value":"R"},{"title":"Media","dict":[{}`, `]}]}]`, 970_000, same(",{}"),
+		}, maxMB: 400},
 		"small messages of Claude": {source: "claude", member: "conversations.json", doc: repeated{
 			`[{"chat_messages":[{"text":"x"}`, `]}]`, 990_000, same(",{" + strings.Repeat(" ", 60) + "}"),
 		}, maxMB: 450},

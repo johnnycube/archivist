@@ -84,7 +84,7 @@ func (c collections) Extract(member string, r io.Reader, emit func(provider.RawR
 			post := e.post()
 			other := e.other(strListItem{Value: post.Account, Href: post.Href, Timestamp: post.Added})
 			if e.Title != "" {
-				other["title"] = e.Title
+				other[titleKey(other)] = e.Title
 			}
 			return emitFlat(saved{Collection: in.Collection, Created: in.Created, Post: &post, Other: other}, raw, emit)
 		case e.Title != "" && (word == "" || e.Title == word):
@@ -100,24 +100,18 @@ func emitFlat(s saved, raw provider.RawRecord, emit func(provider.RawRecord) err
 	if err := emitSaved(s, emit); err != nil {
 		return err
 	}
-	if hasMore(raw, "title", "string_map_data") {
+	if hasMore(raw.Payload, flatRecord) {
 		return emit(raw)
 	}
 	return nil
 }
 
-// hasMore tells whether the record has something in other fields than these.
-func hasMore(raw provider.RawRecord, known ...string) bool {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw.Payload, &fields) != nil {
-		return true
+// titleKey is where the title of a record goes, which can have a field "title".
+func titleKey(other map[string]string) string {
+	if _, taken := other["title"]; taken {
+		return "title (of the record)"
 	}
-	for k, v := range fields {
-		if !slices.Contains(known, k) && !slices.Contains([]string{"null", `""`, "[]", "{}", "0", "false"}, string(v)) {
-			return true
-		}
-	}
-	return false
+	return "title"
 }
 
 func emitSaved(s saved, emit func(provider.RawRecord) error) error {
@@ -132,7 +126,7 @@ func emitSaved(s saved, emit func(provider.RawRecord) error) error {
 // the whole record is kept as an unknown one too.
 func emitLabelled(e entry, raw provider.RawRecord, emit func(provider.RawRecord) error) error {
 	c := saved{Created: e.Timestamp}
-	read := !hasMore(raw, "timestamp", "label_values", "fbid")
+	read := !hasMore(raw.Payload, labelledRecord)
 	var id struct {
 		FBID json.RawMessage `json:"fbid"`
 	}
@@ -174,7 +168,7 @@ func emitLabelledPosts(c saved, posts []meta.LabelValue, emit func(provider.RawR
 		post, all := labelledPost(item)
 		read = read && all
 		if post.Href == "" && post.Account == "" {
-			read = read && isEmptyLabel(item)
+			read = read && isEmptyLabel(item) && item.Title == ""
 			continue
 		}
 		if err := emitSaved(saved{Collection: c.Collection, Created: c.Created, Post: &post, Other: post.other}, emit); err != nil {
@@ -191,6 +185,7 @@ func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 	if item.Title != "" {
 		post.other["title"] = item.Title
 	}
+	owned := false
 	for _, lv := range item.Dict {
 		switch {
 		case lv.Label == "URL" && post.Href == "":
@@ -199,8 +194,11 @@ func labelledPost(item meta.LabelValue) (post savedPost, all bool) {
 		case lv.Label == "Caption" && post.Caption == "":
 			post.Caption = lv.Value
 			all = all && nothingBeside(lv, lv.Value)
-		case lv.Title == "Owner" && post.Account == "":
+		case lv.Title == "Owner" && !owned:
+			owned = true
 			all = post.owner(lv.Dict) && all
+			lv.Dict = nil
+			all = all && isEmptyLabel(lv)
 		case lv.TimestampValue > 0 && post.Added == 0:
 			post.Added = lv.TimestampValue
 			post.other["date"] = lv.Label // which one that is
@@ -274,6 +272,9 @@ func (e entry) isCollection(word string) bool {
 // isPost holds without a link too: the post may be gone.
 func (e entry) isPost(word string) bool {
 	_, added := e.StringMapData["Added Time"]
+	if word != "" && e.Title == word && !added {
+		return false // rather a collection, with a link
+	}
 	return e.link().Href != "" || (added || e.Title == "" || word != "" && e.Title != word) && e.StringMapData["Name"].Value != ""
 }
 
