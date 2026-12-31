@@ -7,9 +7,11 @@
   "account_delete_title": "Delete account",
   "account_delete_type": "Type **{phrase}** to confirm",
   "account_signed_in_as": "Signed in as",
+  "action_add": "Add",
   "action_back": "Back",
   "action_back_to_login": "Back to the login",
   "action_cancel": "Cancel",
+  "action_close": "Close",
   "action_collapse_all": "Collapse all",
   "action_copied": "Copied",
   "action_create_account": "Create account",
@@ -20,6 +22,7 @@
   "action_link": "Link",
   "action_log_in": "Log in",
   "action_log_out": "Log out",
+  "action_ok": "OK",
   "action_opening": "Opening…",
   "action_remove": "Remove",
   "action_removing": "Removing…",
@@ -63,14 +66,76 @@
   "activity_two_factor_enabled": "Two-factor login switched on",
   "activity_two_factor_reset": "Two-factor login switched off by the operator",
   "activity_unknown": "Unknown activity",
+  "attachment_alt": "attached media",
+  "attachment_download": "Download {name}",
+  "attachment_external": "(external link)",
+  "attachment_not_stored": "(not stored)",
+  "attachment_not_stored_title": "Not stored with the import",
+  "attachment_open": "Open (external) {name}",
+  "attachment_unnamed": "attachment",
+  "category_connection": "connection",
+  "category_consumption": "consumption",
+  "category_content": "content",
+  "category_media": "media",
+  "category_message": "message",
+  "category_other": "other",
+  "category_profile": "profile",
+  "category_reaction": "reaction",
+  "category_save": "save",
   "client_on": "{browser} on {system}",
   "client_unknown": "Unknown device",
+  "cluster_collapse": "collapse {events}",
+  "cluster_failed": "could not load",
+  "cluster_loading": "loading {events}…",
+  "cluster_loading_more": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "loading {shown} more…",
+        "form=other": "loading {shown} more…"
+      }
+    }
+  ],
+  "cluster_members_failed": "could not load members ({reason})",
+  "cluster_no_match": "no members match the current filters",
+  "cluster_remaining": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} remaining",
+        "form=other": "{shown} remaining"
+      }
+    }
+  ],
+  "cluster_retry": "retry",
+  "cluster_show_more": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "show {shown} more",
+        "form=other": "show {shown} more"
+      }
+    }
+  ],
   "connection_unknown": "unknown connection",
   "connections_new_label": "New label of {connection}",
   "connections_none": "An import creates the connection its label names.",
   "connections_note": "A rename keeps the events and takes the connection's imports along. An import under a label no connection of the source has starts a new connection.",
   "connections_rename": "Rename {connection}",
   "connections_title": "Connections",
+  "count_days": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} day",
+        "form=other": "{shown} days"
+      }
+    }
+  ],
   "count_event_types": [
     {
       "declarations": ["input count", "input shown", "local form = count: plural"],
@@ -91,6 +156,46 @@
       }
     }
   ],
+  "count_events_of_type": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} {type} event",
+        "form=other": "{shown} {type} events"
+      }
+    }
+  ],
+  "count_location_points": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} location point",
+        "form=other": "{shown} location points"
+      }
+    }
+  ],
+  "count_months": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} month",
+        "form=other": "{shown} months"
+      }
+    }
+  ],
+  "count_pages_visited": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} page visited",
+        "form=other": "{shown} pages visited"
+      }
+    }
+  ],
   "count_parts": [
     {
       "declarations": ["input count", "input shown", "local form = count: plural"],
@@ -101,9 +206,99 @@
       }
     }
   ],
+  "count_searches": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} search",
+        "form=other": "{shown} searches"
+      }
+    }
+  ],
+  "count_tracks_played": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} track played",
+        "form=other": "{shown} tracks played"
+      }
+    }
+  ],
+  "count_videos_watched": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} video watched",
+        "form=other": "{shown} videos watched"
+      }
+    }
+  ],
+  "count_weeks": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} week",
+        "form=other": "{shown} weeks"
+      }
+    }
+  ],
+  "count_years": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} year",
+        "form=other": "{shown} years"
+      }
+    }
+  ],
+  "event_by": "by {name}",
+  "event_discard_note": "Discard the note you have not saved?",
+  "event_favourite": "Favourite",
+  "event_favourite_add": "Mark as a favourite",
+  "event_favourite_remove": "Remove from your favourites",
+  "event_no_title": "(no title)",
+  "event_note_hint": "Only you see this. It is not part of the imported data.",
+  "event_note_save": "Save the note",
+  "event_open": "Open this {type} event",
+  "event_tag_hint": "Add a tag, then Enter",
+  "event_tag_remove": "Remove this tag",
+  "event_tag_remove_named": "Remove the tag {tag}",
+  "event_thread": "Show the conversation",
+  "event_thread_note": "Show only the events of this conversation",
+  "event_undated": "undated",
+  "event_your_note": "Your note",
+  "event_your_tags": "Your tags",
   "export_download": "Download events",
   "export_note": "Every event of your archive as one file, one JSON object per line, newest first. The last line says that the export is complete; a file without it was cut off. Photos and other media are not part of it — your original archives are kept on the server.",
   "export_title": "Export",
+  "filter_category": "Category",
+  "filter_clear": "Clear filters",
+  "filter_connection": "Connection",
+  "filter_connection_note": "Accounts of one source, by the label given at import. Counts are of all events.",
+  "filter_connection_unknown": "The connections could not be loaded. Click to take this filter off.",
+  "filter_favourites": "Favourites only",
+  "filter_favourites_note": "Events you marked with a star. Open an event to mark it or add a note.",
+  "filter_from": "From",
+  "filter_group": "Group repetitive events",
+  "filter_group_note": "Runs of plays, watches and other repeats fold into one card.",
+  "filter_hide": "Hide consumption",
+  "filter_hide_note": "Leave out consumption events (plays, watches, visits) from the timeline and the chart",
+  "filter_high_category": "high-volume category",
+  "filter_high_source": "high-volume source",
+  "filter_high_type": "high-volume type",
+  "filter_search": "Search",
+  "filter_search_hint": "full-text…",
+  "filter_source": "Source",
+  "filter_tag": "Tag",
+  "filter_tag_note": "Your own tags. Several: events with any of them. Counts are of all events.",
+  "filter_to": "To",
+  "filter_type": "Type",
+  "filter_view": "View",
   "footer_guides": "Export guides per service",
   "footer_how_to": "How to get your data",
   "help_cap": "One upload may be at most **{size}** by default, all parts together (the server operator can raise `MAX_UPLOAD_MB`).",
@@ -280,6 +475,44 @@
   "nav_help": "Help",
   "nav_import": "Import",
   "nav_timeline": "Timeline",
+  "note_too_long": "The note is too long: {bytes} of {max} bytes.",
+  "overview_auto": "AUTO",
+  "overview_auto_note": "Auto: log scale when one bucket or source dwarfs the rest (≥ 20× the median bucket, or ≥ 90 % of all events)",
+  "overview_automatic": "auto",
+  "overview_chart_rows": "Small multiples: one bar chart row per source ({sources}) of archived events {per}, log scale, shared time axis. Drag or click to narrow the date range.",
+  "overview_chart_stacked": "Stacked bar chart of archived events {per}, colored by source. Drag or click to narrow the date range.",
+  "overview_day": "day",
+  "overview_hint": "drag or click to narrow the range",
+  "overview_hint_log": "rows share a log axis",
+  "overview_linear": "LIN",
+  "overview_linear_note": "Linear stacked bars — segments add up to the bucket total",
+  "overview_log": "LOG",
+  "overview_log_bucket": "Switched to a log scale automatically: the busiest bucket is ≥ 20× the median bucket. Rows are not stacked; heights are log1p(count) on a shared axis.",
+  "overview_log_chosen": "Log scale: one row per source, heights are log1p(count) on a shared axis.",
+  "overview_log_note": "Log scale — one row per source on a shared log1p axis; true counts in the tooltip",
+  "overview_log_scale": "LOG SCALE",
+  "overview_log_source": "Switched to a log scale automatically: {source} is ≥ 90 % of all events. Rows are not stacked; heights are log1p(count) on a shared axis.",
+  "overview_month": "month",
+  "overview_peak": "peak {shown} / {unit}",
+  "overview_per_day": "per day",
+  "overview_per_month": "per month",
+  "overview_per_week": "per week",
+  "overview_per_year": "per year",
+  "overview_range": "ARCHIVE · {from} → {to}",
+  "overview_row": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{source}: {shown} event in range, {peak}",
+        "form=other": "{source}: {shown} events in range, {peak}"
+      }
+    }
+  ],
+  "overview_scale": "Value scale",
+  "overview_title": "Archive overview: events over time by source",
+  "overview_week": "week",
+  "overview_year": "year",
   "passkey_add": "Add a passkey",
   "passkey_added": "Passkey added. You can log in with it from the login page.",
   "passkey_error_address": "Passkeys do not work at this address. They need the address the server was set up for, over https.",
@@ -317,6 +550,22 @@
   "password_set_note": "This account logs in through an identity provider. A password lets you log in without it; setting one signs out every other session. You must have logged in within the last 10 minutes.",
   "password_set_one": "Set a password",
   "password_too_short": "A password has at least {min} characters.",
+  "range_all": "All time",
+  "range_all_note": "The whole archive",
+  "range_clear": "Clear the date range",
+  "range_clear_note": "Clear the date range (back to all time)",
+  "range_custom": "Custom range: {range}",
+  "range_days": "Weeks and days",
+  "range_from": "from {day}",
+  "range_label": "RANGE",
+  "range_months": "Months",
+  "range_no_events": "no events",
+  "range_title": "Date range navigator",
+  "range_until": "until {day}",
+  "range_week": "Week {week}, {from} – {to}",
+  "range_week_short": "W{week}",
+  "range_weekdays": "Mo Tu We Th Fr Sa Su",
+  "range_years": "Years",
   "reauth_needed": "Log in again to confirm this (see below), then repeat it within 10 minutes.",
   "reauth_no_provider": "Log out, log in again, and come back to this page.",
   "reauth_note": "This account has no password, so changes like this one are confirmed by a recent login. Log in through your provider again, come back to this page and repeat the change within 10 minutes.",
@@ -347,6 +596,43 @@
   "sessions_this_one": "{device} (this one)",
   "sessions_title": "Sessions",
   "sessions_unavailable": "The sessions could not be loaded.",
+  "source_unknown": "unknown",
+  "tag_comma": "A tag cannot contain a comma.",
+  "tag_control": "A tag cannot contain control or invisible formatting characters.",
+  "tag_empty": "A tag needs at least one character.",
+  "tag_too_long": "A tag is at most {max} bytes; this one has {bytes}.",
+  "tag_too_many": "An event has at most {max} tags.",
+  "thread_gone": "That conversation is not in your archive (any more).",
+  "thread_leave": "Show all events",
+  "thread_title": "Conversation",
+  "timeline_consumption": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} consumption",
+        "form=other": "{shown} consumption"
+      }
+    }
+  ],
+  "timeline_consumption_note": "high-volume consumption events (plays, watches, visits)",
+  "timeline_empty": "No events yet — [import an export].",
+  "timeline_end": "· beginning of archive ·",
+  "timeline_gap": "{years} {months}",
+  "timeline_grouped": [
+    {
+      "declarations": ["input count", "input shown", "local form = count: plural"],
+      "selectors": ["form"],
+      "match": {
+        "form=one": "{shown} repetitive event grouped",
+        "form=other": "{shown} repetitive events grouped"
+      }
+    }
+  ],
+  "timeline_keys": "drag dates to filter · j / k navigate · enter opens / toggles a group",
+  "timeline_loading": "loading…",
+  "timeline_more": "Load more",
+  "timeline_no_date": "NO DATE",
   "twofactor_code": "Code from the app",
   "twofactor_codes_left": [
     {

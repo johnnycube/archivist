@@ -52,3 +52,18 @@ export const formatDateTime = (d, options) => new Date(d).toLocaleString(region(
 export const formatDate = (d) => new Date(d).toLocaleDateString(region());
 export const formatTime = (d) =>
   new Date(d).toLocaleTimeString(region(), { hour: '2-digit', minute: '2-digit' });
+
+// Names of months and weekdays, and short numbers with their words (12K), in
+// the language of the interface: a page in English does not say "Dez" or "Mio.",
+// whatever the browser formats dates with.
+const words = () => region() ?? baseLocale;
+
+// A formatter is slow to make, and the timeline names every day it shows.
+const formatters = new Map();
+export function calendarName(d, options) {
+  const key = words() + JSON.stringify(options);
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(words(), options));
+  return formatters.get(key).format(new Date(d));
+}
+export const calendarCaps = (d, options) => calendarName(d, options).toLocaleUpperCase(words());
+export const formatShortNumber = (n) => n.toLocaleString(words(), { notation: 'compact' });

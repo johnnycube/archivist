@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatNumber } from './i18n.js';
 import { applyAnnotation, changed, MAX_NOTE_BYTES, noteBytes, noteProblem } from './annotations.js';
 
 describe('noteBytes', () => {
@@ -16,7 +17,9 @@ describe('noteProblem', () => {
     expect(noteProblem('ä'.repeat(MAX_NOTE_BYTES / 2))).toBe('');
   });
   it('names the size of one that is too long', () => {
-    expect(noteProblem('x'.repeat(MAX_NOTE_BYTES + 1))).toMatch(/4,097 of 4,096 bytes/);
+    expect(noteProblem('x'.repeat(MAX_NOTE_BYTES + 1))).toContain(
+      `${formatNumber(4097)} of ${formatNumber(4096)} bytes`
+    );
     expect(noteProblem('ä'.repeat(MAX_NOTE_BYTES / 2 + 1))).toMatch(/too long/);
   });
 });

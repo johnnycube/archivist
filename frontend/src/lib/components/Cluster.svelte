@@ -1,4 +1,5 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatNumber, formatTime } from '#lib/i18n.js';
   // One collapsed run of repetitive events (same source, type and category,
   // consecutive in time), as the server returns it on a collapsed page:
@@ -8,6 +9,7 @@
   // in place. The parent owns the expanded state and keyboard selection so
   // j/k and scroll restoration keep working across clusters.
   import { createEventDispatcher } from 'svelte';
+  import { categoryName } from '#lib/categories.js';
   import EventCard from './EventCard.svelte';
   import { api } from '#lib/api.js';
   import { platform } from '#lib/platform.js';
@@ -26,22 +28,21 @@
   // this shows a "show more" step instead of thousands of cards at once.
   const PAGE = 200;
 
-  // Human nouns for the known high-volume types; anything else falls back to
-  // the type's tail ("vote.up events"), which is still exact.
-  const NOUNS = {
-    'spotify.play': ['track played', 'tracks played'],
-    'spotify.search': ['search', 'searches'],
-    'google.youtube.watch': ['video watched', 'videos watched'],
-    'google.youtube.search': ['search', 'searches'],
-    'tiktok.watch': ['video watched', 'videos watched'],
-    'google.chrome.visit': ['page visited', 'pages visited'],
-    'google.location.point': ['location point', 'location points']
+  // "37 tracks played" for the known high-volume types; anything else falls
+  // back to the type's tail ("37 vote.up events"), which is still exact.
+  const COUNTS = {
+    'spotify.play': (n) => m.count_tracks_played(n),
+    'spotify.search': (n) => m.count_searches(n),
+    'google.youtube.watch': (n) => m.count_videos_watched(n),
+    'google.youtube.search': (n) => m.count_searches(n),
+    'tiktok.watch': (n) => m.count_videos_watched(n),
+    'google.chrome.visit': (n) => m.count_pages_visited(n),
+    'google.location.point': (n) => m.count_location_points(n)
   };
-  function noun(type, n) {
-    const k = NOUNS[type];
-    if (k) return k[n === 1 ? 0 : 1];
-    const tail = type.split('.').slice(1).join('.') || type;
-    return `${tail} ${n === 1 ? 'event' : 'events'}`;
+  function describe(type, count) {
+    const n = { count, shown: formatNumber(count) };
+    if (Object.hasOwn(COUNTS, type)) return COUNTS[type](n);
+    return m.count_events_of_type({ ...n, type: type.split('.').slice(1).join('.') || type });
   }
 
   const fmtT = (iso) => formatTime(iso);
@@ -49,6 +50,7 @@
 
   $: p = platform(cluster.source_id);
   $: n = cluster.count;
+  $: what = describe(cluster.type, n);
   $: dated = !isUndated(cluster.first_at);
   // members run newest → oldest, so the visible range is last → first
   $: span = dated
@@ -116,7 +118,7 @@
       next = atEnd ? '' : d.next_cursor;
       dispatch('members', { id, events: evs });
     } catch (e) {
-      error = e.message || 'could not load';
+      error = e.message || m.cluster_failed();
     } finally {
       loading = false;
     }
@@ -133,13 +135,15 @@
   <button class="hd" type="button" aria-expanded={expanded} on:click={toggle}>
     <span class="caret" aria-hidden="true">{expanded ? '▼' : '▶'}</span>
     <span class="glyph" aria-hidden="true">{p.glyph}</span>
-    <span class="count">{formatNumber(n)} {noun(cluster.type, n)}</span>
+    <span class="count">{what}</span>
     <span class="sep">·</span>
     <span class="src">{p.label}</span>
     {#if span}<span class="sep">·</span><span class="mono">{span}</span>{/if}
     <span class="mono dim">{cluster.type}</span>
     <span class="grow"></span>
-    <span class="badge cat-{cluster.category || 'other'}">{cluster.category || 'other'}</span>
+    <span class="badge cat-{cluster.category || 'other'}">
+      {categoryName(cluster.category || 'other')}
+    </span>
   </button>
   {#if !expanded && samples.length}
     <div class="samples">
@@ -154,25 +158,27 @@
       {/each}
       {#if loading}
         <div class="state mono" role="status">
-          loading {evs.length
-            ? `${formatNumber(remaining)} more`
-            : `${formatNumber(n)} ${noun(cluster.type, n)}`}…
+          {evs.length
+            ? m.cluster_loading_more({ count: remaining, shown: formatNumber(remaining) })
+            : m.cluster_loading({ events: what })}
         </div>
       {:else if error}
         <div class="state mono err" role="alert">
-          could not load members ({error}) ·
-          <button class="lnk" on:click={() => load(!evs.length)}>retry</button>
+          {m.cluster_members_failed({ reason: error })} ·
+          <button class="lnk" on:click={() => load(!evs.length)}>{m.cluster_retry()}</button>
         </div>
       {:else if next && remaining > 0}
         <button class="fold" on:click={() => load(false)}>
-          ▼ show {formatNumber(Math.min(PAGE, remaining))} more · {formatNumber(remaining)} remaining
+          ▼ {m.cluster_show_more({
+            count: Math.min(PAGE, remaining),
+            shown: formatNumber(Math.min(PAGE, remaining))
+          })} · {m.cluster_remaining({ count: remaining, shown: formatNumber(remaining) })}
         </button>
       {:else if !evs.length}
-        <div class="state mono">no members match the current filters</div>
+        <div class="state mono">{m.cluster_no_match()}</div>
       {/if}
       <button class="fold" on:click={toggle}>
-        ▲ collapse {formatNumber(n)}
-        {noun(cluster.type, n)}
+        ▲ {m.cluster_collapse({ events: what })}
       </button>
     </div>
   {/if}

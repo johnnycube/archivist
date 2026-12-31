@@ -1,4 +1,5 @@
 <script>
+  import { m } from '#lib/paraglide/messages.js';
   import { formatNumber } from '#lib/i18n.js';
   import { onMount } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
@@ -13,6 +14,7 @@
   import RangeBar from '#lib/components/RangeBar.svelte';
   import Overview from '#lib/components/Overview.svelte';
   import Timeline from '#lib/components/Timeline.svelte';
+  import RichText from '#lib/components/RichText.svelte';
   import EventModal from '#lib/components/EventModal.svelte';
 
   let user = null;
@@ -529,7 +531,7 @@
 <svelte:window on:popstate={onPop} />
 
 {#if !ready}
-  <div class="center muted">Loading…</div>
+  <div class="center muted">{m.loading()}</div>
 {:else if !user}
   <Login on:authed={onAuthed} />
 {:else}
@@ -551,28 +553,34 @@
     />
 
     <main>
-      <h1 class="vh">Timeline</h1>
+      <h1 class="vh">{m.nav_timeline()}</h1>
       {#if filters.thread}
         <div class="thread">
           <span>
-            <b>Conversation</b>{#if threadAnchor}{' · ' +
+            <b>{m.thread_title()}</b>{#if threadAnchor}{' · ' +
                 platform(threadAnchor.source_id).label +
                 (threadName(threadAnchor) ? ' · ' + threadName(threadAnchor) : '')}{/if}
           </span>
-          <button on:click={leaveThread}>Show all events</button>
+          <button on:click={leaveThread}>{m.thread_leave()}</button>
         </div>
       {:else if threadGone}
         <div class="thread">
-          <span>That conversation is not in your archive (any more).</span>
-          <button on:click={() => (threadGone = false)}>OK</button>
+          <span>{m.thread_gone()}</span>
+          <button on:click={() => (threadGone = false)}>{m.action_ok()}</button>
         </div>
       {/if}
       <div class="bar mono muted">
-        {formatNumber(total)} events{#if consumptionTotal && !filters.hideConsumption}<span
+        {m.count_events({
+          count: total,
+          shown: formatNumber(total)
+        })}{#if consumptionTotal && !filters.hideConsumption}<span
             class="dimmer"
-            title="high-volume consumption events (plays, watches, visits)"
+            title={m.timeline_consumption_note()}
           >
-            · {formatNumber(consumptionTotal)} consumption
+            · {m.timeline_consumption({
+              count: consumptionTotal,
+              shown: formatNumber(consumptionTotal)
+            })}
           </span>{/if}
       </div>
 
@@ -587,9 +595,9 @@
       />
 
       {#if loading && !items.length}
-        <div class="muted">Loading…</div>
+        <div class="muted">{m.loading()}</div>
       {:else if !items.length}
-        <div class="muted">No events yet — <a href="/import">import an export</a>.</div>
+        <div class="muted"><RichText text={m.timeline_empty()} href="/import" /></div>
       {:else}
         <Timeline
           {items}

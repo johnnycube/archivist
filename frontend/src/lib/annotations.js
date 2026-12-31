@@ -1,5 +1,7 @@
 // Helpers of what a user adds to an event: a favourite mark and a note
 // (POST /api/events/{id}/annotation). Its tags: tags.js.
+import { m } from '#lib/paraglide/messages.js';
+import { formatNumber } from './i18n.js';
 
 // The server's limit for a note, in bytes of UTF-8 (app.MaxNoteBytes).
 export const MAX_NOTE_BYTES = 4096;
@@ -14,7 +16,7 @@ export function noteBytes(note) {
 export function noteProblem(note) {
   const n = noteBytes(note);
   return n > MAX_NOTE_BYTES
-    ? `The note is too long: ${n.toLocaleString('en')} of ${MAX_NOTE_BYTES.toLocaleString('en')} bytes.`
+    ? m.note_too_long({ bytes: formatNumber(n), max: formatNumber(MAX_NOTE_BYTES) })
     : '';
 }
 
