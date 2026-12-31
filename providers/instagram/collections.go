@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/johnnycube/archivist/internal/bundle"
 	"github.com/johnnycube/archivist/internal/domain"
@@ -17,9 +16,6 @@ import (
 )
 
 const savedKind = "saved_in_collection"
-
-// maxCollectionName bounds what every record of a collection repeats.
-const maxCollectionName = 1000
 
 // collections reads saved/saved_collections.json. It is a flat list, in which
 // the record of a collection is followed by those of the posts in it:
@@ -168,13 +164,7 @@ func isEmptyLabel(lv meta.LabelValue) bool {
 }
 
 // collectionName is repeated with each post, and so is bounded.
-func collectionName(s string) string {
-	s = bundle.FixMetaMojibake(s)
-	if len(s) > maxCollectionName {
-		s = strings.ToValidUTF8(s[:maxCollectionName], "")
-	}
-	return s
-}
+func collectionName(s string) string { return bundle.RepeatedName(bundle.FixMetaMojibake(s)) }
 
 // The names of the fields may be translated. What tells the two apart then is
 // that a collection has a title ("Collection") and no link.

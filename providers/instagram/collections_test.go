@@ -156,6 +156,8 @@ func TestCollectionNameIsBounded(t *testing.T) {
 	}
 }
 
+const maxRepeated = 2000 // bytes of the name in a record or a title
+
 func boundedCollection(t *testing.T, doc string) {
 	t.Helper()
 	p, posts := New(), 0
@@ -165,7 +167,7 @@ func boundedCollection(t *testing.T, doc string) {
 		}
 		posts++
 		evs, err := p.Normalize(context.Background(), raw)
-		if len(evs) != 1 || len(evs[0].Title) > 2*maxCollectionName || len(raw.Payload) > 2*maxCollectionName {
+		if len(evs) != 1 || len(evs[0].Title) > maxRepeated || len(raw.Payload) > maxRepeated {
 			t.Errorf("%d events from a record of %d bytes; want a small one", len(evs), len(raw.Payload))
 		}
 		return err
