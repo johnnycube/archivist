@@ -5,6 +5,20 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+Nothing to do when you come from 0.2.0: no change to the database or the settings.
+
+### Added
+- The version in the footer, and an About page with the version, the commit and the build, for users who are logged in. The API has it at `GET /api/about`
+- The interface is prepared for more languages. It is still in English only
+
+### Changed
+- Counts read as they should ("1 event"), and large numbers have separators
+
+### Fixed
+- The bug report forms asked for a version that `/healthz` does not show
+
 ## [0.2.0] - 2026-12-31
 
 Read the [upgrade page](https://archivist.johanneskueber.com/docs/upgrade/#from-011) first: the database schema changes, and a `POSTGRES_PASSWORD` in `.env` now counts.
