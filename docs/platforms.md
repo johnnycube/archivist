@@ -84,7 +84,8 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   member (`purchaseHistory`, `install`, …), what else it says is in the metadata under its name in the file, and
   devices, promotions and settings are `google.unknown`. One purchase can be a purchase, an order,
   an addition to the library and an install. Subscriptions have no date, and two of the
-  same name and period are one event; so are two installs of an app without a time on devices of the same model. Chrome visits
+  same name and period are one event; so are two installs of the same
+  name without a time on devices of the same model, and two purchases of the same name at the same time. Chrome visits
   appear twice when both `Chrome/History.json` and My Activity → Chrome are
   exported (different timestamp precision). Responses of
   Gemini are read from the HTML of My Activity, not from the JSON.

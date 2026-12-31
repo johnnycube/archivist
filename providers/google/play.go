@@ -37,7 +37,7 @@ type playEx struct{}
 
 // Names of the folder, in lower case: "Google Play Store", "Google Play 스토어".
 // Not "Google Play Books" and the like, which have files of other kinds.
-var playStoreWords = []string{"store", "스토어", "ストア", "商店", "商城"}
+var playStoreWords = []string{"store", "스토어", "ストア", "商店", "商城", "маркет"}
 
 func (playEx) Match(member string) bool {
 	if stem(member, ".json") == "" {
@@ -261,6 +261,9 @@ func playOrder(ev domain.Event, r *playRecord) (domain.Event, bool) {
 		ev.Title = "Ordered " + titles[0]
 	default:
 		ev.Title = fmt.Sprintf("Ordered %s and %d more", titles[0], len(titles)-1)
+		if r.omitted > 0 { // perhaps items
+			ev.Title = "Ordered " + titles[0] + " and more"
+		}
 	}
 	ev.ExternalID = "g.play.order:" + id
 	if id == "" {

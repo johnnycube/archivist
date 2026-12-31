@@ -90,6 +90,14 @@ func TestPlayStoreIDs(t *testing.T) {
 	}
 }
 
+func TestTitleOfALargeOrder(t *testing.T) {
+	items := strings.Repeat(`{"doc":{"title":"X","documentType":"a"},"quantity":"1"},`, 100)
+	ev := readPlay(t, `[{"orderHistory":{"orderId":"GPA.1","lineItem":[`+strings.TrimSuffix(items, ",")+`]}}]`)[0]
+	if ev.Title != "Ordered X and more" {
+		t.Error(ev.Title)
+	}
+}
+
 // Settings with the same values are told apart by where they are.
 func TestEqualPlaySettings(t *testing.T) {
 	events := readPlay(t, `{"s":{"country":"DE","reviews":{"on":true},"updates":{"on":true}}}`)

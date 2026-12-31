@@ -297,6 +297,7 @@ func TestMatch(t *testing.T) {
 		"Takeout/Google Play Store/subscriptions/subscriptions.csv":                            false,
 		"Takeout/Google Play Store/Purchase History.json":                                      true,
 		"Takeout/Google Play 스토어/Order History.json":                                           true,
+		"Takeout/Google Play Маркет/Installs.json":                                             true,
 		"Takeout/Google Play/Installs.json":                                                    true,
 		"Takeout/Google Play Books/Some Book/Some Book.json":                                   false,
 		"Google Play Store/Library.json":                                                       true,
