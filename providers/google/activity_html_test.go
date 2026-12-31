@@ -244,7 +244,7 @@ func TestLargeTag(t *testing.T) {
 		return time.Since(start)
 	}
 	small, large := read(""), read(tag.String())
-	if t.Logf("%v after a large tag, %v without", large, small); large > 4*small+time.Second/2 {
+	if t.Logf("%v after a large tag, %v without", large, small); large > 3*small+time.Second/4 {
 		t.Error("a large tag slows down what follows")
 	}
 }
