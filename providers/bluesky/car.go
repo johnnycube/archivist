@@ -513,6 +513,11 @@ func (c *carReader) flush() error {
 	return nil
 }
 
+func (r record) collection() string {
+	collection, _, _ := strings.Cut(r.Path, "/")
+	return collection
+}
+
 func (c *carReader) emit(rec record) error {
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -521,6 +526,9 @@ func (c *carReader) emit(rec record) error {
 	raw := provider.RawRecord{Kind: "record", Payload: b}
 	if rec.Reason == "" { // or a damaged copy would pass for the record
 		raw.ContentHash = rec.CID
+		if rec.DID != "" && c.roomFor(rec.collection()) == c.named { // two accounts can have the same profile
+			raw.ContentHash += " " + rec.DID + "/" + rec.Path
+		}
 	}
 	return c.emitRaw(raw)
 }

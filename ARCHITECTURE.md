@@ -923,7 +923,7 @@ follows, followers, blocks, mutes, lists, saved searches, Moments, note-tweets,
 account/profile. Bookmarks are not part of the X archive.
 `meta` (Facebook + Instagram JSON, with the encoding repair) **[done]** —
 Facebook against a real export, Instagram against fixtures. The X **OAuth API
-pull** **[open]**. Beyond the plan, nine more bundle providers were added:
+pull** **[open]**. Beyond the plan, ten more bundle providers were added:
 `google` (YouTube), `whatsapp`, `tiktok`, `telegram`, `snapchat`, `spotify`,
 `linkedin`, `discord`, `mastodon`, `bluesky` **[done]**, fixtures only.
 

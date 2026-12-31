@@ -75,8 +75,9 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
   exported (different timestamp precision). Gemini responses are not in Takeout.
 - **Bluesky**: the file names accounts by their DID and has no pictures,
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
-  messages only) is not read. Thread and post gates, starter packs and the records
-  of other apps on the protocol stay `bluesky.unknown`. The address of a
+  messages only) is not read. Thread and post gates, starter packs, links of the
+  profile and the records of other apps on the protocol stay `bluesky.unknown`; the
+  pinned post and labels of a profile are only in the archive. The address of a
   post (`metadata.url`) is missing when too much of the file comes between it and
   its place in the index: 64 MiB of posts, each counting 400 bytes more than its
   length, or as much of the index, some 360,000 posts. A

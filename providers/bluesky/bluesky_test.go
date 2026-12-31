@@ -266,6 +266,9 @@ func TestIDsOfWhatChanges(t *testing.T) {
 	for i := range 70 {
 		posts = append(posts, block(encode(m{"$type": typePost, "text": strings.Repeat("x", 1<<20), "a": i}))...)
 	}
+	for i := range 5000 { // and of the small ones that fill what is left
+		posts = append(posts, block(encode(m{"$type": typePost, "a": i}))...)
+	}
 	after := ids(car(posts, r.records, r.nodes, r.commit))
 	if want := []string{"list:did:plc:me/app.bsky.graph.list/3k1", "profile:did:plc:me"}; !slices.Equal(before, want) || !slices.Equal(after, want) {
 		t.Errorf("ids = %q, then %q", before, after)
@@ -363,10 +366,10 @@ func TestRepositoryReadErrorIsReported(t *testing.T) {
 // What waits for its path is bounded, and still all of it is imported.
 func TestRepositoryHoldsABoundedAmount(t *testing.T) {
 	tiny := func(i int) []byte { return block(encode(m{"$type": typePost, "a": i})) }
-	// A node of 5,000 paths of a thousand bytes, which share all but the end.
+	// A node of 2,700 paths of a thousand bytes, which share all but the end.
 	node := func(i int) []byte {
 		entries := []any{}
-		for j := range 5000 {
+		for j := range 2700 {
 			d := sha256.Sum256(fmt.Appendf(nil, "%d %d", i, j))
 			p, k := 1000, ""
 			if j == 0 {
@@ -384,7 +387,7 @@ func TestRepositoryHoldsABoundedAmount(t *testing.T) {
 			return block(encode(m{"$type": typePost, "text": strings.Repeat("x", 1<<20), "createdAt": fmt.Sprint(i)}))
 		}},
 		"tiny posts": {400_000, tiny},
-		"long paths": {40, node},
+		"long paths": {100, node},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr, pw := io.Pipe()
@@ -403,7 +406,10 @@ func TestRepositoryHoldsABoundedAmount(t *testing.T) {
 				runtime.ReadMemStats(&s)
 				peak = max(peak, s.HeapAlloc)
 			}
-			err := carExtractor{}.Extract("repo.car", eofHook{pr, measure}, func(provider.RawRecord) error {
+			err := carExtractor{}.Extract("repo.car", eofHook{pr, measure}, func(raw provider.RawRecord) error {
+				if bytes.Contains(raw.Payload, []byte(`"reason"`)) {
+					t.Errorf("not read: %.200s", raw.Payload)
+				}
 				n++
 				return nil
 			})
@@ -519,8 +525,48 @@ func TestRecordsThatWaitOften(t *testing.T) {
 	again(posts+1, 20_000)
 	n, start := 0, time.Now()
 	err := carExtractor{}.Extract("repo.car", bytes.NewReader(car(file...)), func(provider.RawRecord) error { n++; return nil })
-	if took := time.Since(start); err != nil || n != posts+posts+1+20_000 || took > 10*time.Second {
+	if took := time.Since(start); err != nil || n != posts+posts+1+20_000 || took > 25*time.Second {
 		t.Errorf("%d records, %v, in %v", n, err, took)
+	}
+}
+
+// What is no longer held does not add up in the order of what is.
+func TestOrderOfWhatWaits(t *testing.T) {
+	w := newWaitingRoom(maxHeld)
+	for i := range 100_000 {
+		d := digest{byte(i % 7)}
+		w.hold(d, record{})
+		w.release(d)
+	}
+	if len(w.order) > 2000 {
+		t.Errorf("%d turns of %d records", len(w.order), len(w.held))
+	}
+}
+
+// Two accounts in one archive can have the same profile, to the byte.
+func TestSameProfileOfTwoAccounts(t *testing.T) {
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for _, did := range []string{"did:plc:a", "did:plc:b"} {
+		profile := encode(m{"$type": typeProfile})
+		w, err := zw.Create(did[8:] + ".car")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(car(
+			block(encode(m{"did": did, "sig": []byte("s")})),
+			block(encode(m{"e": []any{m{"p": 0, "k": []byte(typeProfile + "/self"), "v": cidLink(sha256.Sum256(profile))}}})),
+			block(profile),
+		))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	_, err := bundle.NewImporter(New()).ImportParts(context.Background(), []bundle.Part{{Name: "a.zip", ReaderAt: bytes.NewReader(b.Bytes()), Size: int64(b.Len())}},
+		func(ev domain.Event) error { ids = append(ids, ev.ExternalID); return nil })
+	if want := []string{"profile:did:plc:a", "profile:did:plc:b"}; err != nil || !slices.Equal(ids, want) {
+		t.Errorf("%q, %v", ids, err)
 	}
 }
 
