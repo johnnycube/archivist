@@ -27,7 +27,7 @@ const (
 	maxBlock = 2 << 20
 	// maxValues is how many values a block may hold: each takes a byte of it at
 	// least, and a hundred or more in memory.
-	maxValues = 100_000
+	maxValues = 25_000
 	// maxOdd is how many blocks without a CID are reported before the rest of
 	// the file counts as something else than blocks.
 	maxOdd = 1000
@@ -50,7 +50,11 @@ type digest [sha256.Size]byte
 var cidPrefix = [4]byte{0x01, 0x71, 0x12, 0x20}
 
 func (d digest) String() string {
-	return "b" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(append(cidPrefix[:], d[:]...)))
+	return cidText(append(cidPrefix[:], d[:]...))
+}
+
+func cidText(cid []byte) string {
+	return "b" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(cid))
 }
 
 // parseCID reads a CID at the start of b. ok is false for any other than a
@@ -154,7 +158,7 @@ type record struct {
 type carExtractor struct{}
 
 func (carExtractor) Match(member string) bool {
-	return strings.HasSuffix(strings.ToLower(member), ".car")
+	return strings.HasSuffix(strings.ToLower(member), ".car") && !strings.HasPrefix(member, "__MACOSX/")
 }
 
 func (carExtractor) Extract(member string, r io.Reader, emit func(provider.RawRecord) error) error {
@@ -535,8 +539,8 @@ func plain(v any) any {
 	case []byte:
 		return map[string]any{"$bytes": base64.StdEncoding.EncodeToString(v)}
 	case cbor.Tag:
-		if d, ok := linkDigest(v); ok {
-			return map[string]any{"$link": d.String()}
+		if b, ok := v.Content.([]byte); ok && v.Number == 42 && len(b) > 1 && len(b) <= 128 && b[0] == 0 { // also of a picture
+			return map[string]any{"$link": cidText(b[1:])}
 		}
 		return map[string]any{"$tag": v.Number, "value": plain(v.Content)}
 	}

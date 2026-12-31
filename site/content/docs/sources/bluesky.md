@@ -33,7 +33,7 @@ Archivist takes ZIP files, so pack `repo.car` into one first: right-click it and
 | your lists, the accounts on them, and lists you blocked | `bluesky.list` |
 | your profile | `bluesky.profile` |
 
-A post, a like and a repost link to the page on bsky.app.
+A like and a repost link to the post on bsky.app. The address of your own post is in the details of the event.
 
 ## What stays unread
 

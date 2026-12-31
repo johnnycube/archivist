@@ -76,9 +76,10 @@ Everything a provider does not recognise is kept as `<source>.unknown`.
 - **Bluesky**: the file names accounts by their DID and has no pictures,
   bookmarks or followers; the chat data offered beside it (`chat.jsonl`, own
   messages only) is not read. Thread and post gates, starter packs and the records
-  of other apps on the protocol stay `bluesky.unknown`. A post is linked to its
-  page on bsky.app unless too much of the file comes between it and its place in
-  the index (64 MiB, each post counting 400 bytes more than its length). A
+  of other apps on the protocol stay `bluesky.unknown`. The address of a
+  post (`metadata.url`) is missing when too much of the file comes between it and
+  its place in the index: 64 MiB of posts, each counting 400 bytes more than its
+  length, or as much of the index, some 360,000 posts. A
   repository names its account itself, its signature is not checked: one that is
   made up can replace the profile and lists of an earlier import.
 - **WhatsApp (iOS)**: the chat name exists only in the uploaded ZIP's file

@@ -464,18 +464,18 @@ func TestDamagedBlocksKeepTheirOwnIDs(t *testing.T) {
 
 func TestHostileRepository(t *testing.T) {
 	entry := func(p, n int) m { return m{"p": p, "k": bytes.Repeat([]byte("x"), n), "v": cidLink(digest{1})} }
-	entries := func(e m) []any { return slices.Repeat([]any{e}, 12_000) }
+	entries := func(e m) []any { return slices.Repeat([]any{e}, 3000) }
 	for name, tc := range map[string]struct {
 		data []byte
 		want string // the type of the event, or the reason why there is none
 	}{
-		"arrays":       {append([]byte{0x9a, 0, 1, 0, 0}, bytes.Repeat([]byte{0x80}, 65536)...), "not a record of the kind it is said to be"},
+		"arrays":       {append([]byte{0x99, 0x4e, 0x20}, bytes.Repeat([]byte{0x80}, 20_000)...), "not a record of the kind it is said to be"},
 		"long shared":  {encode(m{"e": append([]any{entry(0, maxKey-1)}, entries(entry(maxKey-1, 0))...)}), ""},
 		"long key":     {encode(m{"e": []any{entry(0, 1_000_000)}}), "a part of the index is damaged"},
 		"shared, huge": {encode(m{"e": []any{m{"p": uint64(1<<64 - 1), "k": []byte("abc"), "v": nil}}}), "a part of the index is damaged"},
-		"empty maps":   {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 600_000)}), "a block of more than 100000 values"},
-		"maps":         {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 33_000)}), "bluesky.post"},
-		"facets":       {encode(m{"$type": typePost, "facets": slices.Repeat([]any{m{"features": []m{{"tag": "a"}}}}, 16_000)}), "bluesky.post"},
+		"empty maps":   {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 150_000)}), "a block of more than 25000 values"},
+		"maps":         {encode(m{"$type": typePost, "a": slices.Repeat([]any{m{"": []any{}}}, 8000)}), "bluesky.post"},
+		"facets":       {encode(m{"$type": typePost, "facets": slices.Repeat([]any{m{"features": []m{{"tag": "a"}}}}, 4000)}), "bluesky.post"},
 		"control text": {encode(m{"$type": typePost, "text": strings.Repeat("\x00", maxBlock-1000)}), "bluesky.post"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -548,4 +548,22 @@ func FuzzExtract(f *testing.F) {
 			})
 		}
 	})
+}
+
+func TestPlainNamesPictures(t *testing.T) {
+	picture := append([]byte{0, 1, 0x55, 0x12, 0x20}, make([]byte, 32)...)
+	if got := fmt.Sprint(plain(cbor.Tag{Number: 42, Content: picture})); got != "map[$link:bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]" {
+		t.Error(got)
+	}
+	if got := fmt.Sprint(plain(cbor.Tag{Number: 42, Content: "x"})); got != "map[$tag:42 value:x]" {
+		t.Error(got)
+	}
+}
+
+func TestMatch(t *testing.T) {
+	for member, want := range map[string]bool{"repo.car": true, "a/Repo.CAR": true, "__MACOSX/._repo.car": false, "chat.jsonl": false} {
+		if got := (carExtractor{}).Match(member); got != want {
+			t.Errorf("%s: %v", member, got)
+		}
+	}
 }
