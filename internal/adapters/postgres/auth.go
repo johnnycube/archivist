@@ -137,7 +137,7 @@ func (p Users) Delete(ctx context.Context, id string) error {
 }
 
 // DeleteIdle locks the user's row first. Whatever queues a job of theirs locks
-// it too (CreateWithin, Requeue), so what the check finds holds until the end.
+// it too (CreateWithin, Requeue; Recover only what is active already), so what the check finds holds until the end.
 func (p Users) DeleteIdle(ctx context.Context, id string, lastClaim int64) error {
 	if !isUUID(id) {
 		return nil
@@ -383,7 +383,7 @@ func (p Accounts) Rename(ctx context.Context, userID, accountID, label string) (
 	if !isUUID(userID) || !isUUID(accountID) {
 		return false, nil
 	}
-	tx, err := p.db.BeginTx(ctx, nil)
+	tx, err := beginForUser(ctx, p.db, userID)
 	if err != nil {
 		return false, err
 	}

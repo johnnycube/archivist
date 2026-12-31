@@ -426,7 +426,8 @@ password and ends its sessions — a password reset alone leaves the links.
 the authenticator and the recovery codes; the password then logs in alone.
 `remove-passkeys` removes every passkey of an account and ends its sessions.
 `delete-user` removes the account and all its data, as the account page does;
-it refuses while one of its imports is queued or running.
+it refuses while one of its imports is queued or running, or when one ran during
+the deletion (run it again then).
 
 ### OIDC login
 

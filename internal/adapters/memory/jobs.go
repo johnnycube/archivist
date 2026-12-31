@@ -168,6 +168,9 @@ func (j *Jobs) deleteUser(userID string) {
 func (j *Jobs) deleteIdleUser(userID string, lastClaim int64) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.gone[userID] {
+		return true // by another deletion
+	}
 	if j.usage(userID).Active > 0 || j.served[userID] != lastClaim {
 		return false
 	}
